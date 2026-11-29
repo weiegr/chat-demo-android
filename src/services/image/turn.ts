@@ -96,7 +96,16 @@ export const runImageTurn = async ({
   const { gateways, defaultProvider, modes } = useImageGateway.getState()
   const gatewayEnabled = (provider: BuiltinImageProvider) =>
     imageGatewayMode(provider, { gateways, modes }) === 'gateway'
-  const activeDefault = defaultProvider && gatewayEnabled(defaultProvider) ? defaultProvider : null
+  const activeGateways = BUILTIN_IMAGE_PROVIDERS.filter(
+    (provider) => gateways[provider] && gatewayEnabled(provider)
+  )
+  // 只有一个启用中的网关时直接用它；多个时才需要「默认网关」来消除歧义。
+  const activeDefault =
+    defaultProvider && activeGateways.includes(defaultProvider)
+      ? defaultProvider
+      : activeGateways.length === 1
+        ? activeGateways[0]
+        : null
   const target = command?.gateway
   const commandModelId =
     !chosen && !target && command?.explicit ? /^\S+/.exec(command.prompt)?.[0] : undefined
@@ -149,6 +158,9 @@ export const runImageTurn = async ({
       key: 'imageGenerationKeyMissing',
       params: { provider: translate(IMAGE_PROVIDER_LABELS[chosen.provider]) },
     })
+  }
+  if (!keys.length && !customModel && activeGateways.length > 1) {
+    throw new ApiError('protocol', { key: 'imageGatewayAmbiguous' })
   }
   if (!keys.length && !customModel) {
     throw new ApiError('protocol', { key: 'imageGenerationNoKey' })
