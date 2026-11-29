@@ -12,9 +12,13 @@ export type ImageGateway = {
   apiKey: string | null
 }
 
+export type ImageConnectionMode = 'official' | 'gateway'
+
 type GatewaySettings = {
   gateways: Partial<Record<BuiltinImageProvider, ImageGateway>>
   defaultProvider: BuiltinImageProvider | null
+  /** 缺省时按是否已保存网关推导，兼容旧数据。 */
+  modes: Partial<Record<BuiltinImageProvider, ImageConnectionMode>>
 }
 
 export const normalizeImageGatewayUrl = (value: string): string | undefined => {
@@ -63,7 +67,7 @@ export const parseImageGatewayModelIds = (text: string) =>
       .filter(Boolean)
   )
 
-const emptySettings: GatewaySettings = { gateways: {}, defaultProvider: null }
+const emptySettings: GatewaySettings = { gateways: {}, defaultProvider: null, modes: {} }
 
 const readGateway = (value: unknown): ImageGateway => {
   const record = value as Partial<ImageGateway> & { id?: unknown }
@@ -76,6 +80,27 @@ const readGateway = (value: unknown): ImageGateway => {
     throw new Error('Invalid image gateway settings')
   }
   return { baseUrl: url, modelIds, apiKey: record.apiKey }
+}
+
+const readModes = (value: unknown): GatewaySettings['modes'] => {
+  const modes: GatewaySettings['modes'] = {}
+  if (value === undefined || value === null) {
+    return modes
+  }
+  if (typeof value !== 'object') {
+    throw new Error('Invalid image gateway settings')
+  }
+  for (const provider of BUILTIN_IMAGE_PROVIDERS) {
+    const mode = (value as Record<string, unknown>)[provider]
+    if (mode === undefined) {
+      continue
+    }
+    if (mode !== 'official' && mode !== 'gateway') {
+      throw new Error('Invalid image gateway settings')
+    }
+    modes[provider] = mode
+  }
+  return modes
 }
 
 const readSettings = (value: string | null): GatewaySettings => {
@@ -97,7 +122,7 @@ const readSettings = (value: string | null): GatewaySettings => {
       throw new Error('Invalid image gateway settings')
     }
     gateways[protocol] = readGateway(record)
-    return { gateways, defaultProvider: useAsDefault ? protocol : null }
+    return { gateways, defaultProvider: useAsDefault ? protocol : null, modes: {} }
   }
   for (const provider of BUILTIN_IMAGE_PROVIDERS) {
     const gateway = record.gateways[provider]
@@ -114,7 +139,41 @@ const readSettings = (value: string | null): GatewaySettings => {
   ) {
     throw new Error('Invalid default image gateway')
   }
-  return { gateways, defaultProvider }
+  return { gateways, defaultProvider, modes: readModes(record.modes) }
+}
+
+/** 未显式保存过连接方式时，按「是否已保存网关」推导，兼容旧版本数据。 */
+export const imageGatewayMode = (
+  provider: BuiltinImageProvider,
+  settings: {
+    gateways: Partial<Record<BuiltinImageProvider, ImageGateway>>
+    modes: Partial<Record<BuiltinImageProvider, ImageConnectionMode>>
+  }
+): ImageConnectionMode =>
+  settings.modes[provider] ?? (settings.gateways[provider] ? 'gateway' : 'official')
+
+/** 只记录与推导值不同的连接方式，避免把界面状态写进网关配置。 */
+const serializeSettings = (settings: GatewaySettings): string | null => {
+  const modes: GatewaySettings['modes'] = {}
+  for (const provider of BUILTIN_IMAGE_PROVIDERS) {
+    const mode = settings.modes[provider]
+    const fallback = settings.gateways[provider] ? 'gateway' : 'official'
+    if (mode && mode !== fallback) {
+      modes[provider] = mode
+    }
+  }
+  if (
+    !Object.values(settings.gateways).some(Boolean) &&
+    settings.defaultProvider === null &&
+    !Object.values(modes).some(Boolean)
+  ) {
+    return null
+  }
+  return JSON.stringify({
+    gateways: settings.gateways,
+    defaultProvider: settings.defaultProvider,
+    modes,
+  })
 }
 
 type GatewayState = GatewaySettings & { mode: ApiKeyStorageMode | 'loading' | 'error' }
@@ -137,17 +196,41 @@ export const setImageGateway = (
     await initializeImageGateway()
     const current = useImageGateway.getState()
     const gateways = { ...current.gateways, [provider]: gateway ?? undefined }
+    const modes = { ...current.modes }
+    // 保存即启用、清除即停用，都回到由配置推导的默认连接方式。
+    modes[provider] = undefined
     const defaultProvider =
       gateway && useAsDefault
         ? provider
         : current.defaultProvider === provider
           ? null
           : current.defaultProvider
-    const value = Object.values(gateways).some(Boolean)
-      ? JSON.stringify({ gateways, defaultProvider })
-      : null
-    const mode = await saveStoredImageKey('custom', value)
-    useImageGateway.setState({ gateways, defaultProvider, mode })
+    const next = { gateways, defaultProvider, modes }
+    const mode = await saveStoredImageKey('custom', serializeSettings(next))
+    useImageGateway.setState({ ...next, mode })
+  })
+  writes = write.catch(() => {})
+  return write
+}
+
+/** 只切换连接方式，保留该提供商的官方 Key 与网关配置。 */
+export const setImageGatewayMode = (
+  provider: BuiltinImageProvider,
+  connection: ImageConnectionMode
+) => {
+  const write = writes.then(async () => {
+    await initializeImageGateway()
+    const current = useImageGateway.getState()
+    const modes = { ...current.modes }
+    const fallback = current.gateways[provider] ? 'gateway' : 'official'
+    if (connection === fallback) {
+      modes[provider] = undefined
+    } else {
+      modes[provider] = connection
+    }
+    const next = { gateways: current.gateways, defaultProvider: current.defaultProvider, modes }
+    const mode = await saveStoredImageKey('custom', serializeSettings(next))
+    useImageGateway.setState({ ...next, mode })
   })
   writes = write.catch(() => {})
   return write

@@ -2,7 +2,13 @@ import clsx from 'clsx'
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
-import { initializeImageGateway, useImageGateway } from '../../services/image/gateway.js'
+import {
+  imageGatewayMode,
+  initializeImageGateway,
+  setImageGatewayMode,
+  useImageGateway,
+  type ImageConnectionMode,
+} from '../../services/image/gateway.js'
 import { initializeImageKeys, setImageKey, useImageKeys } from '../../services/image/keys.js'
 import {
   availableImageProviders,
@@ -22,11 +28,12 @@ export const ImageModelsPage = () => {
   const isMobile = useIsMobile()
   const inputId = useId()
   const [provider, setProvider] = useState<BuiltinImageProvider>('ark')
-  const [modeOverride, setModeOverride] = useState<'official' | 'gateway' | undefined>(undefined)
   const [value, setValue] = useState('')
   const [editing, setEditing] = useState(false)
   const [animateConfigured, setAnimateConfigured] = useState(false)
   const [pending, setPending] = useState<'save' | 'clear' | null>(null)
+  const [modePending, setModePending] = useState(false)
+  const [modeFailed, setModeFailed] = useState(false)
   const [failed, setFailed] = useState(false)
   const [cleared, setCleared] = useState(false)
   const saving = useRef(false)
@@ -37,8 +44,8 @@ export const ImageModelsPage = () => {
   const hasKey = Boolean(credential.apiKey)
   const collapsed = !loading && hasKey && !editing
   const expanded = !loading && (!hasKey || editing)
-  const gatewayConfigured = useImageGateway((state) => Boolean(state.gateways[provider]))
-  const gatewayMode = modeOverride ?? (gatewayConfigured ? 'gateway' : 'official')
+  const gatewayMode = useImageGateway((state) => imageGatewayMode(provider, state))
+  const gatewayLoading = useImageGateway((state) => state.mode === 'loading')
   const providerAvailable = availableImageProviders().includes(provider)
 
   useEffect(() => {
@@ -68,6 +75,21 @@ export const ImageModelsPage = () => {
     } finally {
       saving.current = false
       setPending(null)
+    }
+  }
+
+  const changeMode = async (next: ImageConnectionMode) => {
+    if (next === gatewayMode || modePending) {
+      return
+    }
+    setModePending(true)
+    setModeFailed(false)
+    try {
+      await setImageGatewayMode(provider, next)
+    } catch {
+      setModeFailed(true)
+    } finally {
+      setModePending(false)
     }
   }
 
@@ -136,11 +158,11 @@ export const ImageModelsPage = () => {
             }
             setAnimateConfigured(true)
             setProvider(next)
-            setModeOverride(undefined)
             setEditing(false)
             setValue('')
             setFailed(false)
             setCleared(false)
+            setModeFailed(false)
             inputRef.current?.blur()
           }}
         />
@@ -157,10 +179,16 @@ export const ImageModelsPage = () => {
             { value: 'official', label: t('imageConnectionOfficial') },
             { value: 'gateway', label: t('imageConnectionGateway') },
           ]}
-          disabled={pending !== null}
-          onChange={(next) => setModeOverride(next === 'gateway' ? 'gateway' : 'official')}
+          disabled={pending !== null || modePending || gatewayLoading}
+          onChange={(next) => void changeMode(next === 'gateway' ? 'gateway' : 'official')}
         />
       </div>
+
+      {modeFailed ? (
+        <div className={clsx(styles.status, settingsStyles.error)} role="alert">
+          {t('apiKeyStorageWriteFailed')}
+        </div>
+      ) : null}
 
       {gatewayMode === 'official' &&
         (providerAvailable ? (

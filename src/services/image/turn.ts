@@ -3,7 +3,7 @@ import { throwIfAborted, waitForAbortable } from '../../utils/abort.js'
 import { ApiError } from '../api/client.js'
 import { getAudioSpectrogramIds } from '../audio/metadata.js'
 import type { CloudGeneratedImage, Message, UserMessage } from '../chat/types.js'
-import { initializeImageGateway, useImageGateway } from './gateway.js'
+import { imageGatewayMode, initializeImageGateway, useImageGateway } from './gateway.js'
 import { generateImage, type ImageReference } from './generate.js'
 import { configuredImageKeys, initializeImageKeys } from './keys.js'
 import {
@@ -93,7 +93,10 @@ export const runImageTurn = async ({
   await waitForAbortable(Promise.all([initializeImageKeys(), initializeImageGateway()]), signal)
   const keys = configuredImageKeys()
   const chosen = command?.model
-  const { gateways, defaultProvider } = useImageGateway.getState()
+  const { gateways, defaultProvider, modes } = useImageGateway.getState()
+  const gatewayEnabled = (provider: BuiltinImageProvider) =>
+    imageGatewayMode(provider, { gateways, modes }) === 'gateway'
+  const activeDefault = defaultProvider && gatewayEnabled(defaultProvider) ? defaultProvider : null
   const target = command?.gateway
   const commandModelId =
     !chosen && !target && command?.explicit ? /^\S+/.exec(command.prompt)?.[0] : undefined
@@ -101,6 +104,7 @@ export const runImageTurn = async ({
     const gateway = gateways[provider]
     return (
       gateway &&
+      gatewayEnabled(provider) &&
       (target
         ? gateway.baseUrl === target.baseUrl
         : !!commandModelId && gateway.modelIds.includes(commandModelId))
@@ -111,7 +115,7 @@ export const runImageTurn = async ({
     : []
   const specifiedProvider = chooseGateway(
     matchingModel.length ? matchingModel : matches,
-    defaultProvider
+    activeDefault
   )
   const specifiedId = target?.id ?? (specifiedProvider ? commandModelId : undefined)
   if (command?.unknownModel && !specifiedId) {
@@ -127,7 +131,7 @@ export const runImageTurn = async ({
   if (imageCommand && !imageCommand.prompt) {
     throw new ApiError('protocol', { key: 'imageGenerationPromptMissing' })
   }
-  const protocol = specifiedProvider ?? (!target && !chosen ? defaultProvider : null)
+  const protocol = specifiedProvider ?? (!target && !chosen ? activeDefault : null)
   const savedGateway = protocol ? gateways[protocol] : undefined
   const baseUrl = target?.baseUrl ?? savedGateway?.baseUrl
   const gatewayModels = specifiedId ? [specifiedId] : savedGateway?.modelIds
