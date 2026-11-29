@@ -1,29 +1,23 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { create } from 'zustand'
 import { createId } from '../utils/id.js'
-import { isEphemeralStorage } from './chat/db.js'
-
-const DB_NAME = 'chat-demo-backgrounds'
-const DB_VERSION = 1
-const STORE_NAME = 'customBackgrounds'
-const SELECTED_KEY = 'chat-demo:chat-background-id'
+import { getPortableRevision } from './chat/db.js'
+import {
+  PORTABLE_BACKGROUND_KEY,
+  readPortableMedia,
+  readPortablePreference,
+  writePortableMedia,
+  writePortablePreference,
+} from './portableData.js'
 
 const IMAGE_MAX_SIDE = 1600
 const THUMB_MAX_SIDE = 360
 const MAX_IMAGE_FILE_BYTES = 20 * 1024 * 1024
 
-interface StoredChatBackground {
+export interface StoredChatBackground {
   id: string
   imageBlob: Blob
   thumbBlob: Blob
   createdAt: number
-}
-
-interface ChatBackgroundDB extends DBSchema {
-  customBackgrounds: {
-    key: string
-    value: StoredChatBackground
-  }
 }
 
 export interface ChatBackgroundItem {
@@ -41,26 +35,8 @@ interface ChatBackgroundState {
   customs: ChatBackgroundItem[]
 }
 
-const readStoredSelectedId = (): string | null => {
-  try {
-    const saved = localStorage.getItem(SELECTED_KEY)
-    return saved && saved.trim() ? saved.trim() : null
-  } catch {
-    return null
-  }
-}
-
-const persistSelectedId = (id: string | null) => {
-  try {
-    if (id === null) {
-      localStorage.removeItem(SELECTED_KEY)
-    } else {
-      localStorage.setItem(SELECTED_KEY, id)
-    }
-  } catch {
-    // 存储不可用时仅在内存中生效
-  }
-}
+const readStoredSelectedId = (): string | null =>
+  readPortablePreference(PORTABLE_BACKGROUND_KEY)?.trim() || null
 
 export const useChatBackground = create<ChatBackgroundState>(() => ({
   ready: false,
@@ -68,30 +44,7 @@ export const useChatBackground = create<ChatBackgroundState>(() => ({
   customs: [],
 }))
 
-let dbPromise: Promise<IDBPDatabase<ChatBackgroundDB> | null> | null = null
-let initPromise: Promise<void> | null = null
-
-const openBackgroundDB = (): Promise<IDBPDatabase<ChatBackgroundDB> | null> => {
-  if (isEphemeralStorage || typeof indexedDB === 'undefined') {
-    return Promise.resolve(null)
-  }
-  return openDB<ChatBackgroundDB>(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' })
-      }
-    },
-    blocking() {
-      void dbPromise?.then((db) => db?.close())
-      dbPromise = null
-    },
-    terminated() {
-      dbPromise = null
-    },
-  }).catch(() => null)
-}
-
-const getBackgroundDB = () => (dbPromise ??= openBackgroundDB())
+let initPromise: Promise<void> | undefined
 
 const toItem = (record: StoredChatBackground): ChatBackgroundItem => ({
   id: record.id,
@@ -105,63 +58,41 @@ const revokeItemUrls = (item: ChatBackgroundItem) => {
   URL.revokeObjectURL(item.thumbUrl)
 }
 
-/** 初始化读取 IndexedDB 中已保存的自定义聊天背景，并校准当前选中 ID */
+export const isValidStoredChatBackground = (record: StoredChatBackground | undefined) =>
+  Boolean(record?.id) && record?.imageBlob instanceof Blob && record.thumbBlob instanceof Blob
+
+export const refreshChatBackgrounds = (records: StoredChatBackground[]): void => {
+  const previous = useChatBackground.getState().customs
+  const customs = records
+    .filter(isValidStoredChatBackground)
+    .map(toItem)
+    .sort((a, b) => b.createdAt - a.createdAt)
+  const saved = readStoredSelectedId()
+  const selectedId = customs.some((item) => item.id === saved) ? saved : null
+  useChatBackground.setState({ ready: true, customs, selectedId })
+  previous.forEach(revokeItemUrls)
+}
+
+/** 初始化读取已保存的自定义聊天背景，并校准当前选中 ID */
 export const initChatBackgrounds = (): Promise<void> => {
-  if (initPromise) {
-    return initPromise
+  if (useChatBackground.getState().ready) {
+    return Promise.resolve()
   }
-  initPromise = (async () => {
-    try {
-      const db = await getBackgroundDB()
-      if (!db) {
-        const current = useChatBackground.getState()
-        const valid =
-          current.selectedId !== null &&
-          current.customs.some((item) => item.id === current.selectedId)
-        if (!valid && current.selectedId !== null) {
-          persistSelectedId(null)
-        }
-        useChatBackground.setState({
-          ready: true,
-          selectedId: valid ? current.selectedId : null,
-        })
-        return
+  return (initPromise ??= readPortableMedia('customBackgrounds').then(
+    (records) => {
+      if (!useChatBackground.getState().ready) {
+        refreshChatBackgrounds(records)
       }
-      const records = await db.getAll(STORE_NAME)
-      records.sort((a, b) => b.createdAt - a.createdAt)
-      const existing = useChatBackground.getState().customs
-      const existingById = new Map(existing.map((item) => [item.id, item]))
-      const loaded = records.map((record) => existingById.get(record.id) ?? toItem(record))
-      // 保留初始化前刚刚在内存中添加但尚未出现在快照中的条目
-      const loadedIds = new Set(loaded.map((item) => item.id))
-      const merged = [...existing.filter((item) => !loadedIds.has(item.id)), ...loaded].sort(
-        (a, b) => b.createdAt - a.createdAt
-      )
-      const currentSelected = useChatBackground.getState().selectedId
-      const validSelected =
-        currentSelected !== null && merged.some((item) => item.id === currentSelected)
-          ? currentSelected
-          : null
-      if (validSelected !== currentSelected) {
-        persistSelectedId(validSelected)
-      }
-      useChatBackground.setState({
-        ready: true,
-        customs: merged,
-        selectedId: validSelected,
-      })
-    } catch {
-      useChatBackground.setState({ ready: true })
-    }
-  })()
-  return initPromise
+    },
+    () => useChatBackground.setState({ ready: true })
+  ))
 }
 
 /** 选择聊天背景：传入 null 切回默认背景，传入自定义背景 ID 启用对应背景 */
 export const selectChatBackground = (id: string | null) => {
   const { customs } = useChatBackground.getState()
   const resolved = id !== null && customs.some((item) => item.id === id) ? id : null
-  persistSelectedId(resolved)
+  void writePortablePreference(PORTABLE_BACKGROUND_KEY, resolved)
   useChatBackground.setState({ selectedId: resolved })
 }
 
@@ -258,6 +189,7 @@ export const addCustomChatBackground = async (file: File): Promise<ChatBackgroun
   if (file.size > MAX_IMAGE_FILE_BYTES) {
     throw new Error('Background image is too large')
   }
+  const revision = getPortableRevision()
   await initChatBackgrounds()
   const image = await loadImageFromFile(file)
   const width = image.naturalWidth || image.width
@@ -278,13 +210,9 @@ export const addCustomChatBackground = async (file: File): Promise<ChatBackgroun
     createdAt: Date.now(),
   }
 
-  const db = await getBackgroundDB()
-  if (db) {
-    await db.put(STORE_NAME, record)
-  }
+  await writePortableMedia({ store: 'customBackgrounds', record, select: true }, revision)
 
   const item = toItem(record)
-  persistSelectedId(item.id)
   useChatBackground.setState((state) => ({
     ready: true,
     selectedId: item.id,
@@ -295,17 +223,11 @@ export const addCustomChatBackground = async (file: File): Promise<ChatBackgroun
 
 /** 删除指定自定义聊天背景；若删除的是当前生效背景，则自动切回默认背景 */
 export const removeCustomChatBackground = async (id: string): Promise<void> => {
-  const db = await getBackgroundDB()
-  if (db) {
-    await db.delete(STORE_NAME, id)
-  }
+  await writePortableMedia({ store: 'customBackgrounds', remove: id }, getPortableRevision())
   const state = useChatBackground.getState()
   const target = state.customs.find((item) => item.id === id)
   const nextCustoms = state.customs.filter((item) => item.id !== id)
   const nextSelectedId = state.selectedId === id ? null : state.selectedId
-  if (nextSelectedId !== state.selectedId) {
-    persistSelectedId(nextSelectedId)
-  }
   useChatBackground.setState({
     customs: nextCustoms,
     selectedId: nextSelectedId,

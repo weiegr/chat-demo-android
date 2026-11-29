@@ -586,14 +586,27 @@ const FindRow = ({ step, isLast }: { step: FindStep; isLast: boolean }) => {
   )
 }
 
-/** 阅读用户消息中的链接：视图只保留仍在读取的链接。 */
+const readLinkLabels = {
+  wip: 'readingLink',
+  done: 'toolReadLinkDone',
+  failed: 'toolOpenFail',
+  stopped: 'toolReadLinkStopped',
+} as const
+
+/** 独立抓取的网页标题和最终状态保留在时间线上。 */
 const ReadLinkRow = ({ step, isLast }: { step: ReadLinkStep; isLast: boolean }) => {
   const t = useTranslate()
+  const label = t(readLinkLabels[step.status])
   return (
-    <ToolRow icon={<IconLinkOutline16 />} isLast={isLast}>
-      <span className={clsx(styles.intro, styles.shimmer)}>{t('readingLink')}</span>
+    <ToolRow
+      icon={step.status === 'failed' ? <IconBrowseWarningOutline16 /> : <IconLinkOutline16 />}
+      isLast={isLast}
+    >
+      <span role="status" className={clsx(styles.intro, step.status === 'wip' && styles.shimmer)}>
+        {label}
+      </span>
       {step.links.map((link) => (
-        <PageLink key={link.id} page={link} />
+        <PageLink key={link.id} page={link} failedTip={label} />
       ))}
     </ToolRow>
   )

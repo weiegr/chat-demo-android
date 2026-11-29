@@ -1,17 +1,21 @@
 import type { ServerToolUseBlock } from '../../api/types.js'
+import { imageExtension } from '../../image/models.js'
 import { getVisibleMessages, normalizeSession } from '../branches.js'
 import { describeReply } from '../describe.js'
-import type {
-  AssistantMessage,
-  Message,
-  ReplyBlock,
-  Session,
-  SessionMemoryState,
-  UserMessage,
+import {
+  CLIENT_FETCH_ID_PREFIX,
+  type AssistantMessage,
+  type GeneratedImage,
+  type Message,
+  type ReplyBlock,
+  type Session,
+  type SessionMemoryState,
+  type UserMessage,
 } from '../types.js'
 import { readWritingLengthTarget } from '../writingLength.js'
 import { fail } from './errors.js'
 import type {
+  ArchiveCloudImage,
   ChatMessage,
   ChatMessageStatus,
   FileEntry,
@@ -22,6 +26,11 @@ import type {
 
 /** 返回原件在 ZIP 里的条目名；无原件时只导出元数据。 */
 type ExportOriginal = (file: { id: string; name: string }) => string | null
+type ExportGeneratedImage = (
+  image: GeneratedImage,
+  name: string,
+  insertedAt: string
+) => (FileEntry & { export_path: string }) | undefined
 
 const iso = (ms: number) => new Date(ms).toISOString()
 
@@ -88,6 +97,18 @@ const toolFragment = (tool: ServerToolUseBlock, result: ReplyBlock | undefined):
   }
   // 成功结果的 URL / 标题用于展示，加密页面签名原样保存供后续请求恢复上下文。
   if (input.action === 'read_link') {
+    if (
+      tool.id.startsWith(CLIENT_FETCH_ID_PREFIX) &&
+      input.url &&
+      !(result?.type === 'web_fetch_tool_result' && result.content.type === 'web_fetch_result')
+    ) {
+      return [
+        {
+          type: 'READ_LINK',
+          results: [{ url: input.url, signature: '', api_demo_status: result ? 'FAILED' : 'WIP' }],
+        },
+      ]
+    }
     return result?.type === 'web_fetch_tool_result' &&
       result.kind === 'read_link' &&
       result.content.type === 'web_fetch_result' &&
@@ -241,9 +262,71 @@ const numberMessages = (messages: Message[]) => {
   return { ordered, ids }
 }
 
+const archiveGeneratedImages = (
+  message: AssistantMessage,
+  messageId: number,
+  insertedAt: string,
+  exportImage: ExportGeneratedImage,
+  exportOriginal: ExportOriginal
+) => {
+  const images: NonNullable<ChatMessage['api_demo_generated_images']> = []
+  const cloudImages: ArchiveCloudImage[] = []
+  const fragments: Fragment[] = []
+  const files: FileEntry[] = []
+  const addFile = (file: FileEntry, label: string) => {
+    files.push(file)
+    if (!file.export_path) {return}
+    const relativePath = file.export_path.split('/').slice(1).map(encodeURIComponent).join('/')
+    const alt = label.replace(/[\r\n]+/g, ' ').replace(/[\\[\]]/g, '\\$&')
+    fragments.push({
+      type: 'RESPONSE',
+      content: `\n\n![${alt}](<${relativePath}>)`,
+      api_demo_image_file_id: file.id,
+    })
+  }
+  for (const block of message.blocks) {
+    if (block.type !== 'client_tool_result' || block.status !== 'done') {
+      continue
+    }
+    const cloud = block.cloudImage
+    if (cloud && !block.is_error && message.stopReason !== 'refusal') {
+      const name = `generated-image-${messageId}-${cloudImages.length + 1}.${imageExtension(cloud.mimeType)}`
+      const id = cloud.fileId
+      addFile({
+        id,
+        file_name: name,
+        file_size: cloud.size,
+        token_usage: null,
+        inserted_at: insertedAt,
+        export_path: exportOriginal({ id, name }),
+        is_image: true,
+        width: cloud.width,
+        height: cloud.height,
+      }, cloud.model)
+      cloudImages.push({ file_id: id, model: cloud.model, provider: cloud.provider, mime_type: cloud.mimeType })
+    }
+    if (block.image?.stage !== 'refine') {
+      continue
+    }
+    const { dataUrl, title } = block.image
+    const name = `pixel-art-${messageId}-${images.length + 1}.png`
+    const file =
+      message.stopReason === 'refusal' ? undefined : exportImage(block.image, name, insertedAt)
+    images.push({ data_url: dataUrl, ...(title && { title }), ...(file && { file_id: file.id }) })
+    if (file) {
+      addFile(file, title || name)
+    }
+  }
+  if (files.length > 0) {
+    fragments.push({ type: 'FILE', files })
+  }
+  return { images, cloudImages, fragments }
+}
+
 export const toSessionFile = (
   original: Session,
   exportOriginal: ExportOriginal,
+  exportImage: ExportGeneratedImage,
   memory?: SessionMemoryState
 ): SessionFile => {
   const session = normalizeSession(original)
@@ -257,6 +340,7 @@ export const toSessionFile = (
     }
   }
   const messages = ordered.map((message): ChatMessage => {
+    const insertedAt = iso(message.createdAt)
     const tree = {
       id: id(message),
       parent_id: message.parentId ? (ids.get(message.parentId) ?? null) : null,
@@ -273,19 +357,8 @@ export const toSessionFile = (
           : undefined
     const generatedImages =
       message.role === 'assistant'
-        ? message.blocks.flatMap((block) =>
-            block.type === 'client_tool_result' &&
-            block.status === 'done' &&
-            block.image?.stage === 'refine'
-              ? [
-                  {
-                    data_url: block.image.dataUrl,
-                    ...(block.image.title && { title: block.image.title }),
-                  },
-                ]
-              : []
-          )
-        : []
+        ? archiveGeneratedImages(message, tree.id, insertedAt, exportImage, exportOriginal)
+        : undefined
     return {
       ...tree,
       role: message.role === 'user' ? 'USER' : 'ASSISTANT',
@@ -293,17 +366,21 @@ export const toSessionFile = (
       thinking_enabled: reply?.thinking ?? false,
       search_enabled: reply?.search ?? false,
       accumulated_token_usage: message.role === 'user' ? 0 : contextTokens(message),
-      inserted_at: iso(message.createdAt),
+      inserted_at: insertedAt,
       fragments:
         message.role === 'user'
           ? userFragments(message, exportOriginal)
-          : assistantFragments(message),
+          : [...assistantFragments(message), ...(generatedImages?.fragments ?? [])],
       ...(__BETA__ &&
         message.role === 'assistant' &&
         message.rpSummary && {
           api_demo_rp_summary: message.rpSummary,
         }),
-      ...(generatedImages.length > 0 && { api_demo_generated_images: generatedImages }),
+      ...(generatedImages?.images.length && { api_demo_generated_images: generatedImages.images }),
+      ...(generatedImages?.cloudImages.length && { api_demo_cloud_images: generatedImages.cloudImages }),
+      ...(message.role === 'assistant' && message.stopReason !== 'refusal' && message.imageGeneration && {
+        api_demo_image_generation: message.imageGeneration,
+      }),
       ...(writingLength !== undefined && { api_demo_writing_length: writingLength }),
       ...(message.role === 'user' &&
         message.video && {

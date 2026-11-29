@@ -1,7 +1,17 @@
+import {
+  getAbortReason,
+  throwIfAborted,
+  waitForAbortable,
+  withAbortDeadline,
+} from '../../utils/abort.js'
 import { hasPersistentStorage, onMemoryChange, onSessionChange } from './db.js'
 import type { MemorySearchHit } from './memorySearch.js'
 import type { ChatSearchHit } from './search.js'
 import type { SearchRequest, SearchResponse, SearchResults } from './searchIndex.js'
+
+const WORKER_RESPONSE_TIMEOUT_MS = 10_000
+const LOCAL_SEARCH_TIMEOUT_MS = 15_000
+const MEMORY_SEARCH_TIMEOUT_MS = 30_000
 
 let searchWorker: Worker | null | undefined
 let searchQueue = Promise.resolve()
@@ -45,29 +55,44 @@ export const subscribeToSearchChanges = (listener: () => void) => {
   return () => listeners.delete(listener)
 }
 
-const getSearchWorker = async () => {
+const getSearchWorker = async (signal: AbortSignal) => {
   if (searchWorker !== undefined) {
     return searchWorker
   }
-  searchWorker = null
-  if (!__SINGLE_FILE__ && typeof Worker !== 'undefined' && (await hasPersistentStorage())) {
+  if (
+    !__SINGLE_FILE__ &&
+    typeof Worker !== 'undefined' &&
+    (await waitForAbortable(hasPersistentStorage(), signal))
+  ) {
+    throwIfAborted(signal)
     try {
       searchWorker = new Worker(new URL('./searchWorker.ts', import.meta.url), {
         name: 'chat-history-search',
       })
+      return searchWorker
     } catch {
       // 文件来源或受限环境不一定允许加载 Worker，使用当前页面的存储。
     }
   }
+  searchWorker = null
   return searchWorker
 }
 
-const queryWorker = (worker: Worker, request: SearchRequest): Promise<SearchResults> =>
+const queryWorker = (
+  worker: Worker,
+  request: SearchRequest,
+  signal: AbortSignal
+): Promise<SearchResults> =>
   new Promise((resolve, reject) => {
     const cleanup = () => {
       worker.removeEventListener('message', onMessage)
       worker.removeEventListener('error', onError)
       worker.removeEventListener('messageerror', onError)
+      signal.removeEventListener('abort', onAbort)
+    }
+    const fail = (error: unknown) => {
+      cleanup()
+      reject(error)
     }
     const onMessage = ({ data }: MessageEvent<SearchResponse>) => {
       cleanup()
@@ -79,17 +104,17 @@ const queryWorker = (worker: Worker, request: SearchRequest): Promise<SearchResu
     }
     const onError = (event: Event) => {
       event.preventDefault()
-      cleanup()
-      reject(new Error('Search Worker failed'))
+      fail(new Error('Search Worker failed'))
     }
+    const onAbort = () => fail(getAbortReason(signal))
     worker.addEventListener('message', onMessage)
     worker.addEventListener('error', onError)
     worker.addEventListener('messageerror', onError)
+    signal.addEventListener('abort', onAbort, { once: true })
     try {
       worker.postMessage(request)
     } catch (error) {
-      cleanup()
-      reject(error)
+      fail(error)
     }
   })
 
@@ -100,10 +125,12 @@ const queryIndex = (
   signal: AbortSignal,
   excludeId?: string
 ) => {
+  // 侧栏连续输入时允许已开始的索引构建完成，下一次能复用缓存。
+  const activeSignal = scope === 'memory' ? signal : undefined
   const task = searchQueue.then(async () => {
-    signal.throwIfAborted()
-    const worker = await getSearchWorker()
-    signal.throwIfAborted()
+    throwIfAborted(signal)
+    const worker = await withAbortDeadline(activeSignal, LOCAL_SEARCH_TIMEOUT_MS, getSearchWorker)
+    throwIfAborted(signal)
     const index = indexes[scope]
     const request: SearchRequest = {
       scope,
@@ -117,17 +144,25 @@ const queryIndex = (
     try {
       if (worker) {
         try {
-          return await queryWorker(worker, request)
+          return await withAbortDeadline(activeSignal, WORKER_RESPONSE_TIMEOUT_MS, (deadline) =>
+            queryWorker(worker, request, deadline)
+          )
         } catch {
           worker.terminate()
-          searchWorker = null
+          searchWorker = activeSignal?.aborted ? undefined : null
           indexes.chat.reset = true
           indexes.memory.reset = true
+          throwIfAborted(activeSignal)
           request.reset = true
+          index.reset = false
+          index.changedIds.clear()
         }
       }
-      const { runSearchIndex } = await import('./searchIndex.js')
-      return await runSearchIndex(request)
+      return await withAbortDeadline(activeSignal, LOCAL_SEARCH_TIMEOUT_MS, async (deadline) => {
+        const { runSearchIndex } = await waitForAbortable(import('./searchIndex.js'), deadline)
+        throwIfAborted(deadline)
+        return waitForAbortable(runSearchIndex(request, deadline), deadline)
+      })
     } catch (error) {
       index.reset = true
       index.changedIds.clear()
@@ -138,7 +173,7 @@ const queryIndex = (
     () => {},
     () => {}
   )
-  return task
+  return waitForAbortable(task, signal)
 }
 
 export const queryChatHistory = async (
@@ -154,7 +189,9 @@ export const queryMemoryHistory = async (
   signal: AbortSignal,
   excludeId?: string
 ): Promise<MemorySearchHit[]> => {
-  const result = await queryIndex('memory', query, signal, excludeId)
-  signal.throwIfAborted()
+  const result = await withAbortDeadline(signal, MEMORY_SEARCH_TIMEOUT_MS, (deadline) =>
+    queryIndex('memory', query, deadline, excludeId)
+  )
+  throwIfAborted(signal)
   return 'memoryHits' in result ? result.memoryHits : []
 }

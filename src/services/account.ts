@@ -1,4 +1,9 @@
 import { create } from 'zustand'
+import {
+  PORTABLE_ACCOUNT_KEY,
+  readPortablePreference,
+  writePortablePreference,
+} from './portableData.js'
 
 export type MockAccountProfile = {
   /** 可选邮箱，昵称为空时作为展示名称 */
@@ -13,7 +18,6 @@ export type MockAccountProfile = {
   coverDataUrl: string | null
 }
 
-const STORAGE_KEY = 'chat-demo:mock-account-profile'
 const AVATAR_SIZE = 256
 const COVER_MAX_SIDE = 1080
 const MAX_IMAGE_FILE_BYTES = 20 * 1024 * 1024
@@ -35,7 +39,7 @@ export const DEFAULT_MOCK_ACCOUNT: MockAccountProfile = {
 
 const readStoredProfile = (): MockAccountProfile => {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = readPortablePreference(PORTABLE_ACCOUNT_KEY)
     if (!raw) {
       return DEFAULT_MOCK_ACCOUNT
     }
@@ -61,39 +65,36 @@ const readStoredProfile = (): MockAccountProfile => {
   }
 }
 
-const persistProfile = (profile: MockAccountProfile): boolean => {
+/** 模拟账号本地资料状态，供侧边栏与设置页共享 */
+export const useMockAccount = create<MockAccountProfile>(() => readStoredProfile())
+
+export const refreshPortableAccount = () => useMockAccount.setState(readStoredProfile())
+
+/** 返回已设置的展示名称（昵称优先，其次邮箱）；都未设置时返回空字符串，由界面显示「未设置」 */
+export const getAccountDisplayLabel = (profile: MockAccountProfile): string =>
+  profile.nickname.trim() || profile.email.trim()
+
+export const updateMockAccount = async (patch: Partial<MockAccountProfile>): Promise<boolean> => {
+  const next: MockAccountProfile = { ...useMockAccount.getState(), ...patch }
+  useMockAccount.setState(next)
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(profile))
+    await writePortablePreference(PORTABLE_ACCOUNT_KEY, JSON.stringify(next))
     return true
   } catch {
     return false
   }
 }
 
-/** 模拟账号本地资料状态，供侧边栏与设置页共享 */
-export const useMockAccount = create<MockAccountProfile>(() => readStoredProfile())
-
-/** 返回已设置的展示名称（昵称优先，其次邮箱）；都未设置时返回空字符串，由界面显示「未设置」 */
-export const getAccountDisplayLabel = (profile: MockAccountProfile): string =>
-  profile.nickname.trim() || profile.email.trim()
-
-export const updateMockAccount = (patch: Partial<MockAccountProfile>): boolean => {
-  const next: MockAccountProfile = { ...useMockAccount.getState(), ...patch }
-  const saved = persistProfile(next)
-  useMockAccount.setState(next)
-  return saved
-}
-
-export const setMockAccountNickname = (nickname: string): boolean =>
+export const setMockAccountNickname = (nickname: string) =>
   updateMockAccount({ nickname: normalizeNickname(nickname) })
 
-export const setMockAccountUseNicknameInReply = (useNicknameInReply: boolean): boolean =>
+export const setMockAccountUseNicknameInReply = (useNicknameInReply: boolean) =>
   updateMockAccount({ useNicknameInReply })
 
-export const setMockAccountAvatar = (avatarDataUrl: string | null): boolean =>
+export const setMockAccountAvatar = (avatarDataUrl: string | null) =>
   updateMockAccount({ avatarDataUrl })
 
-export const setMockAccountCover = (coverDataUrl: string | null): boolean =>
+export const setMockAccountCover = (coverDataUrl: string | null) =>
   updateMockAccount({ coverDataUrl })
 
 const loadImageFromFile = (file: File): Promise<HTMLImageElement> =>

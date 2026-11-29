@@ -60,6 +60,7 @@ let rebuildController: AbortController | undefined
 let rebuildSourceIds: Set<string> | undefined
 let checking = false
 let timer: number | undefined
+let snapshotSuspended = false
 
 const delay = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
@@ -78,7 +79,22 @@ const delay = (ms: number, signal?: AbortSignal) =>
 
 const schedule = (ms = 0) => {
   window.clearTimeout(timer)
-  timer = window.setTimeout(() => void advanceQueue(), ms)
+  if (!snapshotSuspended) {
+    timer = window.setTimeout(() => void advanceQueue(), ms)
+  }
+}
+
+export const suspendMemoryForSnapshot = () => {
+  snapshotSuspended = true
+  window.clearTimeout(timer)
+  autoController?.abort()
+  rebuildController?.abort()
+  return () => {
+    snapshotSuspended = false
+    if (getState().profile.enabled) {
+      schedule()
+    }
+  }
 }
 
 export const noteMemoryActivity = (sessionId: string, active: boolean) => {
@@ -394,6 +410,7 @@ const generateMemory = async (
 
 const advanceQueue = async () => {
   if (
+    snapshotSuspended ||
     checking ||
     rebuildController ||
     foregroundSessions.size > 0 ||
@@ -406,7 +423,7 @@ const advanceQueue = async () => {
   let nextCheck: number | undefined
   try {
     const [profile, source] = await Promise.all([loadMemoryProfile(), nextMemorySource()])
-    if (!profile.enabled || !source?.dueAt) {
+    if (snapshotSuspended || !profile.enabled || !source?.dueAt) {
       return
     }
     if (source.dueAt > Date.now()) {
@@ -430,6 +447,9 @@ const advanceQueue = async () => {
     }, 75_000)
     let finished = false
     try {
+      if (snapshotSuspended) {
+        return
+      }
       // Another tab could have consumed the first task before we acquired the lease.
       const current = await nextMemorySource()
       if (!current?.dueAt || current.dueAt > Date.now()) {
@@ -605,7 +625,7 @@ const rebuildIsCurrent = async (rebuild: MemoryRebuild) => {
 }
 
 export const regenerateMemory = async (rebuild: MemoryRebuild) => {
-  if (rebuildController || rebuild.versions.length === 0) {
+  if (snapshotSuspended || rebuildController || rebuild.versions.length === 0) {
     return
   }
   const controller = new AbortController()

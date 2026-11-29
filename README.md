@@ -10,7 +10,7 @@ An **Android WebView app and static chat client (`API demo`)** built on top of [
 - **Minimum / Target SDK**: Android 8.0+ (`minSdkVersion 26`, `targetSdkVersion 34`)
 - **Signing**: Gradle-free build using `~/.android/debug.keystore`, outputting `dist-apk/abyss.apk`
 
-Enter your DeepSeek API key in **Settings → Data** before starting your first chat.
+Enter your DeepSeek key in **Settings → API Key → Text model API key** before starting your first chat.
 
 ## Building the Android APK
 
@@ -51,11 +51,15 @@ pnpm build:single
 - Multiple conversations with automatic titles, renaming, and deletion; edit prompts, regenerate replies, and switch between message branches.
 - Three welcome modes: Fast mode (Flash), Expert mode (Pro with automatic DeepSeek OCR for images and pre-send bypass search), and RP mode (long-context mode beyond the 32K single-message limit, with local plain-text attachment inlining and configurable Flash/Pro model in RP mode settings).
 - Streaming replies, deep thinking, smart search (expert mode uses bypass search and shares the same source citations), link reading, and source citations; stop generation or continue eligible replies.
+- In Fast mode, configure a provider key under **Settings → API Key → Image generation models**, then describe an image or attach a reference. Use `/生成图片 gpt-image-2.6-flare Draw a cat` to choose a model for one turn. Android supports Volcengine Ark, Qwen (Mainland China), OpenAI, and Agnes. The static web client supports Ark, Qwen, and OpenAI.
+  - Try a custom gateway for one turn with `/生成图片 https://example.com/v1 model-id Draw a cat`. Under **Image generation models**, choose a provider and open **Advanced options** to save a base URL, comma-separated model IDs, and a separate key for that protocol. Select a saved model with `/生成图片 model-id Draw a cat`. The first ID is the fallback for the default gateway. Unsaved gateways use OpenAI Images. Custom gateways need to allow cross-origin requests from the app.
+- In Fast mode, send `/pixel-art an orange cat` to draw 64×64 pixel art on the device.
 - Attachment uploads (local inlining for plain-text files, automatic OCR for images on Pro, plus documents and code), voice input (ASR), and read-aloud playback (TTS, with optional auto read-aloud when a reply finishes) with a live audio spectrum while recording on mobile.
 - Fast mode accepts one video of up to 60 seconds per message after **Allow video uploads** is enabled in chat settings. Each video sends 16 evenly sampled frames arranged into four 2×2 images. Original videos play in the app, and Android can transcribe their dialogue when you send them.
 - Start a **DeepSeek Live** voice call from the Fast mode attachment menu. Calls can continue an existing text conversation, support interruptions, and save the transcript to a separate chat.
 - Editable system prompts per mode (Fast, Expert, and RP), each with one-tap restore to defaults.
 - Markdown, Prism syntax highlighting, KaTeX math, and Mermaid diagrams.
+- Open a decorative LaTeX block with `$$ display-only` and close it with `$$` to keep the formula local to the display. Use `$$ display-only: short fact` to keep a state or value in later chat context.
 - Simplified Chinese and English, light and dark themes, location settings, and ZIP chat history import/export.
 
 ### Android & Mobile Enhancements

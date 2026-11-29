@@ -535,6 +535,24 @@
   -webkit-user-drag: none;
 }
 
+.cloudImageCard {
+  width: min(100%, 420px);
+  flex-direction: column;
+  align-items: stretch;
+}
+
+.cloudImageThumb {
+  width: 100%;
+  height: auto;
+}
+
+.cloudImage {
+  display: block;
+  width: 100%;
+  max-height: min(56vh, 420px);
+  object-fit: contain;
+}
+
 .imageMeta {
   display: flex;
   flex-direction: column;

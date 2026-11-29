@@ -6,11 +6,12 @@ import type {
   WebSearchResult,
   WebSearchToolResultBlock,
 } from '../api/types.js'
-import type {
-  AssistantMessage,
-  ClientToolResultBlock,
-  MemoryToolStepBlock,
-  ThinkingPart,
+import {
+  CLIENT_FETCH_ID_PREFIX,
+  type AssistantMessage,
+  type ClientToolResultBlock,
+  type MemoryToolStepBlock,
+  type ThinkingPart,
 } from './types.js'
 
 /**
@@ -64,7 +65,11 @@ export type FindStep = {
   patterns: { id: string; pattern: string; status: ToolStatus }[]
 }
 
-export type ReadLinkStep = { type: 'read_link'; links: PageItem[] }
+export type ReadLinkStep = {
+  type: 'read_link'
+  links: PageItem[]
+  status: ToolStatus | 'stopped'
+}
 
 export type LocationStep = {
   type: 'location'
@@ -523,16 +528,11 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
       return
     }
     const result = results.get(block.id)
+    const fetchResult = result?.type === 'web_fetch_tool_result' ? result : undefined
+    const fetched =
+      fetchResult?.content.type === 'web_fetch_result' ? fetchResult.content : undefined
     // 只有签名、没有明文 URL 的网页仍用于请求，但没有可展示的链接。
-    if (
-      block.input.action === 'read_link' &&
-      !block.input.url &&
-      !(
-        result?.type === 'web_fetch_tool_result' &&
-        result.content.type === 'web_fetch_result' &&
-        result.content.url
-      )
-    ) {
+    if (block.input.action === 'read_link' && !block.input.url && !fetched?.url) {
       return
     }
     flushPreamble()
@@ -577,22 +577,26 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
       return
     }
 
-    const fetched = result?.type === 'web_fetch_tool_result' ? result.content : null
+    const url = input.url || fetched?.url || ''
     const page: PageItem = {
       id: block.id,
-      url: input.url || (fetched?.type === 'web_fetch_result' ? fetched.url : ''),
-      title: (fetched?.type === 'web_fetch_result' ? fetched.content.title : null) || input.url,
+      url,
+      title: fetched?.content.title || url,
       status,
     }
     if (input.action === 'read_link') {
-      // 阅读链接仅展示进行态；成功、失败或中止后隐藏，原始结果仍保留用于后续请求。
-      if (status !== 'wip') {
+      // 独立 Fetch 保留最终状态。旧导入记录通过无签名的网页摘录识别。
+      const clientFetch =
+        block.id.startsWith(CLIENT_FETCH_ID_PREFIX) ||
+        (fetched?.content.source?.data && !fetchResult?.signature?.trim())
+      if (status !== 'wip' && !clientFetch) {
         return
       }
-      if (last?.type === 'read_link') {
+      const readStatus = !result && !streaming && reply.status === 'stopped' ? 'stopped' : status
+      if (last?.type === 'read_link' && last.status === readStatus) {
         last.links.push(page)
       } else {
-        steps.push({ type: 'read_link', links: [page] })
+        steps.push({ type: 'read_link', links: [page], status: readStatus })
       }
     } else if (input.action === 'open_page') {
       if (last?.type === 'open') {
@@ -667,7 +671,7 @@ export const getAreaTitle = (
   ) {
     return translate('groupTitleToolOpen')
   }
-  if (last?.type === 'read_link' && last.links.some((link) => link.status === 'wip')) {
+  if (last?.type === 'read_link' && last.status === 'wip') {
     return translate('readingLink')
   }
   if (last?.type === 'location' && last.status === 'wip') {

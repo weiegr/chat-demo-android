@@ -9,6 +9,7 @@ import type {
   ToolResultBlockParam,
 } from '../api/types.js'
 import { audioContextText, getAudioSpectrogramIds } from '../audio/metadata.js'
+import { omitDisplayOnlyMath } from '../markdown/displayOnlyMath.js'
 import { isTextAttachment } from './inlineFiles.js'
 import type {
   AssistantMessage,
@@ -423,7 +424,7 @@ const toUserParam = (
  * - 历史思考及其签名不回传；同一轮工具循环或开启思考时续写保留思考及其签名；
  * - 文本块去掉 citations（服务端忽略）。相邻文本直接拼接，被思考或工具隔开的文本用空行连接；
  * - 同轮续接回传完整工具块，并把已配对的客户端结果放在紧随其后的 user 消息；
- * - 普通历史仅回传正文与协议所需的 read_link，客户端工具另用简短记录。
+ * - 普通历史仅回传正文与协议所需的 read_link，排版公式和客户端工具使用简短记录。
  */
 const toReplyParams = (
   { blocks }: AssistantMessage,
@@ -452,7 +453,13 @@ const toReplyParams = (
   let pendingToolResults: ToolResultBlockParam[] = []
 
   const flushAssistant = () => {
-    const cleaned = content.filter((block) => block.type !== 'text' || block.text !== '')
+    const cleaned = content.flatMap((block): AssistantBlockParam[] => {
+      if (block.type !== 'text') {
+        return [block]
+      }
+      const value = prefix ? block.text : omitDisplayOnlyMath(block.text, blocks)
+      return value ? [{ type: 'text', text: value }] : []
+    })
     if (cleaned.length > 0) {
       messages.push({ role: 'assistant', content: cleaned })
     }

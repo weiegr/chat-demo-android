@@ -10,7 +10,7 @@ export { BackupError } from './history/errors.js'
 // 导入、导出与全部删除串行处理，避免读取归档时数据被清空或两个替换事务交错。
 let backupQueue: Promise<unknown> = Promise.resolve()
 
-const enqueueBackup = <T>(run: () => Promise<T>): Promise<T> => {
+export const enqueueBackup = <T>(run: () => Promise<T>): Promise<T> => {
   const task = backupQueue.then(run)
   backupQueue = task.catch(() => {})
   return task
@@ -37,16 +37,15 @@ const createSessionSnapshotReader = () => {
   }
 }
 
+const buildHistoryExport = async (date: Date) => {
+  const readSessions = createSessionSnapshotReader()
+  const { exportArchive } = await import('./history/exportArchive.js')
+  const memoryStates = __BETA__ ? await listSessionMemoryStates() : undefined
+  return { name: backupFileName(date), blob: await exportArchive(readSessions(), memoryStates) }
+}
+
 /** 导出为历史会话导出格式的 ZIP，可再次导入。 */
-export const exportHistory = (): Promise<{ name: string; blob: Blob }> =>
-  enqueueBackup(async () => {
-    const readSessions = createSessionSnapshotReader()
-    const { exportArchive } = await import('./history/exportArchive.js')
-    const memoryStates = __BETA__ ? await listSessionMemoryStates() : undefined
-    const now = new Date()
-    const blob = await exportArchive(readSessions(), memoryStates)
-    return { name: backupFileName(now), blob }
-  })
+export const exportHistory = () => enqueueBackup(() => buildHistoryExport(new Date()))
 
 export type ExportRecord = {
   exportedAt: number
@@ -223,51 +222,43 @@ const waitExportFinish = (
     }
   })
 
-const exportStreamToAndroid = (
-  bridge: AndroidChunkedExportBridge
-): Promise<{ fileName: string; path: string }> =>
-  enqueueBackup(async () => {
-    const readSessions = createSessionSnapshotReader()
-    const { exportArchiveStream } = await import('./history/exportArchive.js')
-    const memoryStates = __BETA__ ? await listSessionMemoryStates() : undefined
-    const name = backupFileName(new Date())
-    const requestId = nextExportRequestId++
-    let opened = false
-    let seq = 1
-    try {
-      await waitExportStep(requestId, 0, () => {
-        bridge.beginExportFile(requestId, name, 'application/zip')
-      })
-      opened = true
-      await exportArchiveStream(
-        readSessions(),
-        async (chunk) => {
-          if (chunk.byteLength === 0) {
-            return
-          }
-          const currentSeq = seq++
-          const base64Chunk = bytesToBase64(chunk)
-          await waitExportStep(requestId, currentSeq, () => {
-            bridge.writeExportChunk(requestId, currentSeq, base64Chunk)
-          })
-        },
-        memoryStates
-      )
-      opened = false
-      return await waitExportFinish(requestId, name, () => {
-        bridge.finishExportFile(requestId)
-      })
-    } catch (error) {
-      if (opened) {
-        try {
-          bridge.abortExportFile(requestId)
-        } catch {
-          // 忽略清理异常，保留原始导出错误
-        }
+type ArchiveSink = (chunk: Uint8Array) => Promise<void> | void
+type StreamExport = (sink: ArchiveSink) => Promise<void>
+
+const exportStreamToAndroid = async (
+  bridge: AndroidChunkedExportBridge,
+  name: string,
+  write: StreamExport,
+  mimeType: string
+): Promise<{ fileName: string; path: string }> => {
+  const requestId = nextExportRequestId++
+  let seq = 1
+  try {
+    await waitExportStep(requestId, 0, () => {
+      bridge.beginExportFile(requestId, name, mimeType)
+    })
+    await write(async (chunk) => {
+      if (chunk.byteLength === 0) {
+        return
       }
-      throw error
+      const currentSeq = seq++
+      const base64Chunk = bytesToBase64(chunk)
+      await waitExportStep(requestId, currentSeq, () => {
+        bridge.writeExportChunk(requestId, currentSeq, base64Chunk)
+      })
+    })
+    return await waitExportFinish(requestId, name, () => {
+      bridge.finishExportFile(requestId)
+    })
+  } catch (error) {
+    try {
+      bridge.abortExportFile(requestId)
+    } catch {
+      // 忽略清理异常，保留原始导出错误
     }
-  })
+    throw error
+  }
+}
 
 const blobToBase64 = (blob: Blob): Promise<string> =>
   new Promise((resolve, reject) => {
@@ -331,45 +322,73 @@ const triggerBrowserDownload = (name: string, blob: Blob) => {
   setTimeout(() => URL.revokeObjectURL(url), 10_000)
 }
 
-/** 导出全部历史会话并保存到设备（Android 流式分片直写系统下载目录并返回真实路径，Web 触发浏览器下载） */
-export const exportAndSaveHistory = async (): Promise<ExportRecord> => {
+export const saveArchiveExport = async (
+  name: string,
+  write: StreamExport,
+  buildBlob: () => Promise<Blob>,
+  mimeType = 'application/zip'
+): Promise<ExportRecord> => {
   const bridge = getAndroidExportBridge()
   if (hasChunkedAndroidExport(bridge)) {
-    const saved = await exportStreamToAndroid(bridge)
-    const record: ExportRecord = {
+    const saved = await exportStreamToAndroid(bridge, name, write, mimeType)
+    return {
       exportedAt: Date.now(),
       fileName: saved.fileName,
       path: saved.path,
       isAndroid: true,
     }
-    saveLastExportRecord(record)
-    return record
   }
-  const { name, blob } = await exportHistory()
+  const blob = await buildBlob()
   if (bridge?.saveExportFile) {
     const saved = await saveBlobInAndroid(
       bridge as Required<Pick<AndroidExportBridge, 'saveExportFile'>>,
       name,
       blob
     )
-    const record: ExportRecord = {
+    return {
       exportedAt: Date.now(),
       fileName: saved.fileName,
       path: saved.path,
       isAndroid: true,
     }
-    saveLastExportRecord(record)
-    return record
   }
   triggerBrowserDownload(name, blob)
-  const record: ExportRecord = {
+  return {
     exportedAt: Date.now(),
     fileName: name,
     isAndroid: false,
   }
-  saveLastExportRecord(record)
-  return record
 }
+
+export const saveDownloadBlob = (name: string, blob: Blob) =>
+  saveArchiveExport(name, async (write) => {
+    const reader = blob.stream().getReader()
+    try {
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        await write(chunk.value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }, async () => blob, blob.type)
+
+/** 导出全部历史会话并保存到设备。 */
+export const exportAndSaveHistory = (): Promise<ExportRecord> =>
+  enqueueBackup(async () => {
+    const date = new Date()
+    const record = await saveArchiveExport(
+      backupFileName(date),
+      async (sink) => {
+        const readSessions = createSessionSnapshotReader()
+        const { exportArchiveStream } = await import('./history/exportArchive.js')
+        const memoryStates = __BETA__ ? await listSessionMemoryStates() : undefined
+        await exportArchiveStream(readSessions(), sink, memoryStates)
+      },
+      async () => (await buildHistoryExport(date)).blob
+    )
+    saveLastExportRecord(record)
+    return record
+  })
 
 /** 是否支持在当前宿主打开系统下载目录（Android 原生桥接可用时返回 true） */
 export const canOpenExportFolder = (): boolean =>

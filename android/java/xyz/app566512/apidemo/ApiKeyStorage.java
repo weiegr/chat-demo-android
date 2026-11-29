@@ -38,10 +38,10 @@ final class ApiKeyStorage {
     private static final ExecutorService STORAGE = Executors.newSingleThreadExecutor();
 
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final AtomicFile file;
+    private final File noBackupDir;
 
     ApiKeyStorage(File noBackupDir) {
-        file = new AtomicFile(new File(noBackupDir, "api-key-v1"));
+        this.noBackupDir = noBackupDir;
     }
 
     void connect(WebView view, Uri origin, String requestId) {
@@ -71,16 +71,20 @@ final class ApiKeyStorage {
                 new WebMessagePort[]{ports[1]}), origin);
     }
 
-    private String handleRequest(String payload) {
+    private synchronized String handleRequest(String payload) {
         try {
             JSONObject request = new JSONObject(payload);
             String apiKey = request.isNull("apiKey") ? null : request.getString("apiKey");
+            String provider = request.optString("provider", "");
+            AtomicFile file = fileForProvider(provider);
+            String alias = aliasForProvider(provider);
             switch (request.getString("operation")) {
                 case "load":
                     return new JSONObject().put("ok", true)
-                            .put("apiKey", JSONObject.wrap(loadOrMigrate(apiKey))).toString();
+                            .put("apiKey", JSONObject.wrap(loadOrMigrate(
+                                    file, alias, provider.isEmpty() ? apiKey : null))).toString();
                 case "save":
-                    save(apiKey);
+                    save(file, alias, apiKey);
                     return "{\"ok\":true,\"apiKey\":null}";
                 default:
                     return "{\"ok\":false}";
@@ -91,7 +95,31 @@ final class ApiKeyStorage {
         }
     }
 
-    private String loadOrMigrate(String legacyKey) throws IOException, GeneralSecurityException {
+    private AtomicFile fileForProvider(String provider) {
+        switch (provider) {
+            case "":
+                return new AtomicFile(new File(noBackupDir, "api-key-v1"));
+            case "ark":
+            case "qwen":
+            case "openai":
+            case "agnes":
+            case "custom":
+                return new AtomicFile(new File(noBackupDir, "image-key-v1-" + provider));
+            default:
+                throw new IllegalArgumentException("Unknown image provider");
+        }
+    }
+
+    private static String aliasForProvider(String provider) {
+        return provider.isEmpty() ? ALIAS : ALIAS + "-image-" + provider;
+    }
+
+    synchronized String loadImageKey(String provider) throws IOException, GeneralSecurityException {
+        return loadOrMigrate(fileForProvider(provider), aliasForProvider(provider), null);
+    }
+
+    private String loadOrMigrate(AtomicFile file, String alias, String legacyKey)
+            throws IOException, GeneralSecurityException {
         byte[] record;
         try {
             record = file.readFully();
@@ -100,7 +128,7 @@ final class ApiKeyStorage {
                 throw missing;
             }
             if (legacyKey != null) {
-                save(legacyKey);
+                save(file, alias, legacyKey);
             }
             return legacyKey;
         }
@@ -111,7 +139,7 @@ final class ApiKeyStorage {
         if (record.length <= IV_BYTES + TAG_BITS / 8) {
             throw new IOException("Invalid API key record");
         }
-        SecretKey key = (SecretKey) openKeyStore().getKey(ALIAS, null);
+        SecretKey key = (SecretKey) openKeyStore().getKey(alias, null);
         if (key == null) {
             throw new GeneralSecurityException("API key encryption key is unavailable");
         }
@@ -121,8 +149,9 @@ final class ApiKeyStorage {
                 StandardCharsets.UTF_8);
     }
 
-    private void save(String apiKey) throws IOException, GeneralSecurityException {
-        byte[] record = apiKey == null ? new byte[0] : encrypt(apiKey);
+    private void save(AtomicFile file, String alias, String apiKey)
+            throws IOException, GeneralSecurityException {
+        byte[] record = apiKey == null ? new byte[0] : encrypt(alias, apiKey);
         FileOutputStream stream = file.startWrite();
         try {
             stream.write(record);
@@ -137,15 +166,15 @@ final class ApiKeyStorage {
         }
     }
 
-    private byte[] encrypt(String apiKey) throws IOException, GeneralSecurityException {
+    private byte[] encrypt(String alias, String apiKey) throws IOException, GeneralSecurityException {
         KeyStore store = openKeyStore();
-        SecretKey key = (SecretKey) store.getKey(ALIAS, null);
+        SecretKey key = (SecretKey) store.getKey(alias, null);
         Cipher cipher = Cipher.getInstance(CIPHER);
         try {
-            cipher.init(Cipher.ENCRYPT_MODE, key == null ? generateKey() : key);
+            cipher.init(Cipher.ENCRYPT_MODE, key == null ? generateKey(alias) : key);
         } catch (KeyPermanentlyInvalidatedException invalidated) {
-            store.deleteEntry(ALIAS);
-            cipher.init(Cipher.ENCRYPT_MODE, generateKey());
+            store.deleteEntry(alias);
+            cipher.init(Cipher.ENCRYPT_MODE, generateKey(alias));
         }
         byte[] iv = cipher.getIV();
         byte[] ciphertext = cipher.doFinal(apiKey.getBytes(StandardCharsets.UTF_8));
@@ -160,9 +189,9 @@ final class ApiKeyStorage {
         return store;
     }
 
-    private static SecretKey generateKey() throws GeneralSecurityException {
+    private static SecretKey generateKey(String alias) throws GeneralSecurityException {
         KeyGenerator generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE);
-        generator.init(new KeyGenParameterSpec.Builder(ALIAS,
+        generator.init(new KeyGenParameterSpec.Builder(alias,
                 KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
                 .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)

@@ -268,6 +268,7 @@ export const ChatBackgroundPage = () => {
           <div className={settingsStyles.mobileCard}>
             <button
               type="button"
+              data-setting-id="chatBackground"
               className={settingsStyles.mobileNavRow}
               disabled={busy}
               onClick={() => triggerGalleryInput(inputRef.current)}
@@ -277,7 +278,7 @@ export const ChatBackgroundPage = () => {
                 <IconChevronRightOutline14 />
               </span>
             </button>
-            <div className={styles.mobileSwitchRow}>
+            <div data-setting-id="chatParallax" className={styles.mobileSwitchRow}>
               <span className={settingsStyles.label}>{t('settingsChatBackgroundParallax')}</span>
               <Switch
                 checked={chatParallaxEnabled}
@@ -292,6 +293,7 @@ export const ChatBackgroundPage = () => {
         <>
           <button
             type="button"
+            data-setting-id="chatBackground"
             className={styles.desktopEntryRow}
             disabled={busy}
             onClick={() => triggerGalleryInput(inputRef.current)}
@@ -301,7 +303,7 @@ export const ChatBackgroundPage = () => {
               <IconChevronRightOutline14 />
             </span>
           </button>
-          <div className={styles.desktopSwitchRow}>
+          <div data-setting-id="chatParallax" className={styles.desktopSwitchRow}>
             <span className={settingsStyles.label}>{t('settingsChatBackgroundParallax')}</span>
             <Switch
               checked={chatParallaxEnabled}

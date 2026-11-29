@@ -1,11 +1,7 @@
 declare const styles: {
-  readonly section: string
-  readonly sectionTitle: string
-  readonly defaultHeaderButton: string
-  readonly defaultHeaderButtonActive: string
-  readonly defaultShowcase: string
-  readonly defaultCarousel: string
-  readonly defaultSlide: string
+  readonly showcase: string
+  readonly showcaseCarousel: string
+  readonly showcaseSlide: string
   readonly liveOrbBox: string
   readonly liveOrb: string
   readonly liveLoadingRing: string
@@ -13,10 +9,10 @@ declare const styles: {
   readonly liveWaveBar: string
   readonly customOrbCircle: string
   readonly previewOrbImage: string
-  readonly defaultStatusLabel: string
-  readonly defaultDots: string
-  readonly defaultDot: string
-  readonly defaultDotActive: string
+  readonly showcaseStatusLabel: string
+  readonly showcaseDots: string
+  readonly showcaseDot: string
+  readonly showcaseDotActive: string
   readonly desktopGroupList: string
   readonly groupRow: string
   readonly groupRowPressing: string

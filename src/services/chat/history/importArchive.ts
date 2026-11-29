@@ -1,4 +1,6 @@
 import * as db from '../db.js'
+import { IMAGE_MIME_TYPES } from '../../image/models.js'
+import { SNAPSHOT_MANIFEST_PATH } from '../snapshot/archive.js'
 import type { Session } from '../types.js'
 import { BackupError, fail } from './errors.js'
 import type { SessionIndexEntry } from './format.js'
@@ -85,6 +87,9 @@ export const prepareArchiveImport = async (
   try {
     const first = await entries.next()
     const entry = first.done ? fail('backupUnrecognized') : first.value
+    if (entry.path === SNAPSHOT_MANIFEST_PATH) {
+      fail('snapshotOfficialRequired')
+    }
     if (entry.path !== MANIFEST_PATH) {
       fail('backupUnrecognized')
     }
@@ -113,7 +118,7 @@ const importArchive = async (
 ): Promise<void> => {
   const originals: LocalSession['originals'] = new Map()
   /** 普通附件与只用于本地播放的音视频原件不得共用文件 ID。 */
-  type FileKind = 'attachment' | 'audio' | 'video'
+  type FileKind = 'attachment' | 'audio' | 'video' | 'generated-image'
   const fileKinds = new Map<string, FileKind>()
   /** 已保存的原件：文件 ID → MIME。同一图片出现在多个会话目录时只保存一次。 */
   const stored = new Map<string, string>()
@@ -140,6 +145,9 @@ const importArchive = async (
     }
     const data = await readEntry(entry)
     const type = mediaType ?? imageType(new Uint8Array(await data.slice(0, 16).arrayBuffer()))
+    if (fileKinds.get(id) === 'generated-image' && !IMAGE_MIME_TYPES.some((mime) => mime === type)) {
+      fail('backupInvalidFiles')
+    }
     await db.saveStagingFiles([{ id, blob: new Blob([data], { type }) }])
     stored.set(id, type)
   }
@@ -173,6 +181,12 @@ const importArchive = async (
             )
             if (message.video) {
               registerFile(message.video.id, 'video')
+            }
+          } else {
+            for (const block of message.blocks) {
+              if (block.type === 'client_tool_result' && block.cloudImage) {
+                registerFile(block.cloudImage.fileId, 'generated-image')
+              }
             }
           }
         }

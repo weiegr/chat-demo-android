@@ -144,7 +144,7 @@ export const AiLocationSetting = () => {
   )
 
   return (
-    <div className={clsx(styles.cell, styles.switchHeader)}>
+    <div data-setting-id="aiLocation" className={clsx(styles.cell, styles.switchHeader)}>
       <div className={styles.labelRow}>
         <span className={styles.label}>{t('settingsAiLocation')}</span>
         <InfoModalButton
@@ -343,6 +343,7 @@ export const MobileLocationPage = () => {
 
       <div className={styles.mobileCard}>
         <div
+          data-setting-id="locationManual"
           className={clsx(
             styles.cell,
             styles.locationSwitchCell,
@@ -419,7 +420,7 @@ export const LocationSetting = () => {
   const showCitySelect = !province || province.cities.length > 0
 
   return (
-    <div className={clsx(styles.cell, styles.locationSwitchCell)}>
+    <div data-setting-id="locationManual" className={clsx(styles.cell, styles.locationSwitchCell)}>
       <div className={styles.switchHeader}>
         <div className={styles.labelRow}>
           <span className={styles.label}>{t('settingsLocationManual')}</span>

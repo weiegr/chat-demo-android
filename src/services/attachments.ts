@@ -190,10 +190,15 @@ export const uploadAttachment = (
   setTask(id, { status: 'uploading' })
   const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal)
     .then((serverId) => {
-      setTask(id, { status: 'done', serverId })
+      if (pending.get(id)?.controller === controller) {
+        setTask(id, { status: 'done', serverId })
+      }
       return serverId
     })
     .catch((error: unknown) => {
+      if (pending.get(id)?.controller !== controller) {
+        throw error
+      }
       if (controller.signal.aborted) {
         setTask(id, null)
       } else {
@@ -211,7 +216,11 @@ export const uploadAttachment = (
       }
       throw error
     })
-    .finally(() => pending.delete(id))
+    .finally(() => {
+      if (pending.get(id)?.controller === controller) {
+        pending.delete(id)
+      }
+    })
   pending.set(id, { promise, controller })
   return promise
 }
@@ -219,6 +228,14 @@ export const uploadAttachment = (
 export const cancelUpload = (id: string) => {
   pending.get(id)?.controller.abort()
   setTask(id, null)
+}
+
+export const clearUploadTasks = () => {
+  for (const { controller } of pending.values()) {
+    controller.abort()
+  }
+  pending.clear()
+  useUploads.setState({ tasks: {} })
 }
 
 /** 检查旧图片的 file_id。超限返回 null 以触发补传，无法读取原件时保留原 ID。 */

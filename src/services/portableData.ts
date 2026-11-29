@@ -1,0 +1,449 @@
+import { openDB } from 'idb'
+import {
+  abortTransaction,
+  assertPortableRevision,
+  getDB,
+  getPortableRevision,
+  hasPersistentStorage,
+  readPortableRevision,
+  reportStorageError,
+  setPortableRevision,
+  type ChatDB,
+  type SnapshotMeta,
+} from './chat/db.js'
+import type { StoredChatBackground } from './chatBackground.js'
+import type { StoredLiveAvatarSet } from './liveAvatar.js'
+import { normalizeLocation } from './location.js'
+
+export const PORTABLE_SETTING_KEYS = {
+  locale: 'chat-demo:locale',
+  location: 'chat-demo:location',
+  locationEnabled: 'chat-demo:location-enabled',
+  allowAiLocation: 'chat-demo:allow-ai-location',
+  allowVideoUpload: 'chat-demo:allow-video-upload',
+  videoAudioEnabled: 'chat-demo:transcribe-video-audio',
+  quickCameraShortcut: 'chat-demo:quick-camera-shortcut',
+  themePreference: 'chat-demo:theme-preference',
+  ttsVoice: 'chat-demo:tts-voice',
+  autoReadAloud: 'chat-demo:auto-read-aloud',
+  fastSystemPrompt: 'chat-demo:fast-system-prompt',
+  expertSystemPrompt: 'chat-demo:expert-system-prompt',
+  rpSystemPrompt: 'chat-demo:rp-system-prompt',
+  legacySystemPrompt: 'chat-demo:system-prompt',
+  chatMode: 'chat-demo:chat-mode',
+  rpModel: 'chat-demo:rp-model',
+  thinking: 'chat-demo:thinking',
+  search: 'chat-demo:search',
+  siderCollapsed: 'chat-demo:sider-collapsed',
+  chatParallaxEnabled: 'chat-demo:chat-parallax',
+  personalCenterEnabled: 'chat-demo:personal-center-enabled',
+} as const
+
+export const PORTABLE_ACCOUNT_KEY = 'chat-demo:mock-account-profile'
+export const PORTABLE_BACKGROUND_KEY = 'chat-demo:chat-background-id'
+export const PORTABLE_AVATAR_KEY = 'chat-demo:live-avatar-id'
+export const PORTABLE_MIGRATION_VERSION = 1
+
+type SelectionKey = typeof PORTABLE_BACKGROUND_KEY | typeof PORTABLE_AVATAR_KEY
+type PortableKey =
+  | (typeof PORTABLE_SETTING_KEYS)[keyof typeof PORTABLE_SETTING_KEYS]
+  | typeof PORTABLE_ACCOUNT_KEY
+  | SelectionKey
+
+const keys = PORTABLE_SETTING_KEYS
+const booleanValue = (value: string) => value === 'true' || value === 'false'
+const anyString = () => true
+const oneOf =
+  (...options: string[]) =>
+  (value: string) =>
+    options.includes(value)
+const selectionValue = (value: string) => value.length > 0 && value.length <= 256
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value)
+
+const accountFields = {
+  email: (value: unknown) => typeof value === 'string',
+  nickname: (value: unknown) => typeof value === 'string',
+  useNicknameInReply: (value: unknown) => typeof value === 'boolean',
+  avatarDataUrl: (value: unknown) =>
+    value === null || (typeof value === 'string' && value.startsWith('data:image/')),
+  coverDataUrl: (value: unknown) =>
+    value === null || (typeof value === 'string' && value.startsWith('data:image/')),
+}
+
+const validators: Record<PortableKey, (value: string) => boolean> = {
+  [keys.locale]: oneOf('zh-CN', 'en-US'),
+  [keys.location]: (value) => {
+    const location: unknown = JSON.parse(value)
+    return (
+      isRecord(location) &&
+      Object.keys(location).every(
+        (key) => key === 'region' || key === 'province' || key === 'city'
+      ) &&
+      normalizeLocation(location) !== null
+    )
+  },
+  [keys.locationEnabled]: booleanValue,
+  [keys.allowAiLocation]: booleanValue,
+  [keys.allowVideoUpload]: booleanValue,
+  [keys.videoAudioEnabled]: booleanValue,
+  [keys.quickCameraShortcut]: oneOf('on', 'when-occupied', 'off'),
+  [keys.themePreference]: oneOf('light', 'dark', 'system'),
+  [keys.ttsVoice]: oneOf('stella', 'tide'),
+  [keys.autoReadAloud]: booleanValue,
+  [keys.fastSystemPrompt]: anyString,
+  [keys.expertSystemPrompt]: anyString,
+  [keys.rpSystemPrompt]: anyString,
+  [keys.legacySystemPrompt]: anyString,
+  [keys.chatMode]: oneOf('fast', 'expert', 'rp'),
+  [keys.rpModel]: oneOf('deepseek-flash', 'deepseek-v4-pro'),
+  [keys.thinking]: booleanValue,
+  [keys.search]: booleanValue,
+  [keys.siderCollapsed]: booleanValue,
+  [keys.chatParallaxEnabled]: booleanValue,
+  [keys.personalCenterEnabled]: booleanValue,
+  [PORTABLE_ACCOUNT_KEY]: (value) => {
+    const profile: unknown = JSON.parse(value)
+    return (
+      isRecord(profile) &&
+      Object.entries(profile).every(
+        ([key, field]) =>
+          Object.hasOwn(accountFields, key) &&
+          accountFields[key as keyof typeof accountFields](field)
+      )
+    )
+  },
+  [PORTABLE_BACKGROUND_KEY]: selectionValue,
+  [PORTABLE_AVATAR_KEY]: selectionValue,
+}
+
+const validPreference = (key: string, value: unknown): value is string =>
+  typeof value === 'string' &&
+  Object.hasOwn(validators, key) &&
+  validators[key as PortableKey](value)
+
+/** Snapshot preferences are deliberately allowlisted. The credential stores are independent. */
+export const parsePortablePreferences = (values: unknown): Record<string, string> => {
+  if (!isRecord(values)) {
+    throw new Error('Invalid snapshot preferences')
+  }
+  const preferences: Record<string, string> = {}
+  for (const [key, value] of Object.entries(values)) {
+    if (!validPreference(key, value)) {
+      throw new Error('Invalid snapshot preference')
+    }
+    preferences[key] = value
+  }
+  return preferences
+}
+
+const readLegacyPreference = (key: PortableKey): string | null => {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+let preferences: Record<string, string> | undefined
+
+export const readPortablePreference = (key: PortableKey): string | null =>
+  preferences === undefined ? readLegacyPreference(key) : (preferences[key] ?? null)
+
+const pendingWrites = new Set<Promise<unknown>>()
+
+const trackWrite = <T>(write: Promise<T>): Promise<T> => {
+  pendingWrites.add(write)
+  void write.then(
+    () => pendingWrites.delete(write),
+    (error: unknown) => {
+      pendingWrites.delete(write)
+      reportStorageError('save portable data')(error)
+    }
+  )
+  return write
+}
+
+export const waitForPortableWrites = async (): Promise<void> => {
+  while (pendingWrites.size > 0) {
+    await Promise.all(pendingWrites)
+  }
+}
+
+const withPreference = (
+  current: Record<string, string>,
+  key: PortableKey,
+  value: string | null
+) => {
+  return value === null
+    ? Object.fromEntries(Object.entries(current).filter(([existing]) => existing !== key))
+    : { ...current, [key]: value }
+}
+
+type MigrationMetaReader = {
+  objectStore(name: 'snapshotMeta'): {
+    get(key: 'portableMigration'): Promise<SnapshotMeta | undefined>
+  }
+}
+
+const assertMigrated = async (tx: MigrationMetaReader) => {
+  const migration = await tx.objectStore('snapshotMeta').get('portableMigration')
+  if (migration?.value !== PORTABLE_MIGRATION_VERSION) {
+    throw new Error('Local settings migration is incomplete')
+  }
+}
+
+export const writePortablePreference = (key: PortableKey, value: string | null): Promise<void> => {
+  const revision = getPortableRevision()
+  return trackWrite(
+    (async () => {
+      if (!(await hasPersistentStorage())) {
+        if (value === null) {
+          localStorage.removeItem(key)
+        } else {
+          localStorage.setItem(key, value)
+        }
+        return
+      }
+      const mediaStore =
+        key === PORTABLE_BACKGROUND_KEY
+          ? 'customBackgrounds'
+          : key === PORTABLE_AVATAR_KEY
+            ? 'customAvatarSets'
+            : undefined
+      const stores = ['portablePreferences', 'snapshotMeta'] as const
+      const tx = (await getDB()).transaction(
+        mediaStore ? ([...stores, mediaStore] as const) : stores,
+        'readwrite'
+      )
+      const [next] = await Promise.all([
+        (async () => {
+          try {
+            await assertPortableRevision(tx, revision)
+            await assertMigrated(tx)
+            const store = tx.objectStore('portablePreferences')
+            const current = (await store.get('preferences'))?.values ?? {}
+            const selected =
+              mediaStore && value !== null && !(await tx.objectStore(mediaStore).getKey(value))
+                ? null
+                : value
+            const values = withPreference(current, key, selected)
+            await store.put({ id: 'preferences', values })
+            return values
+          } catch (error) {
+            abortTransaction(tx)
+            throw error
+          }
+        })(),
+        tx.done,
+      ])
+      if (revision === getPortableRevision()) {
+        preferences = next
+      }
+    })()
+  )
+}
+
+type MediaStore = 'customBackgrounds' | 'customAvatarSets'
+type PortableMediaChange =
+  | { store: 'customBackgrounds'; record: StoredChatBackground; select: boolean }
+  | { store: 'customAvatarSets'; record: StoredLiveAvatarSet; select: boolean }
+  | { store: MediaStore; remove: string }
+
+export const writePortableMedia = (change: PortableMediaChange, revision: number): Promise<void> =>
+  trackWrite(
+    (async () => {
+      const persistent = await hasPersistentStorage()
+      const database = await getDB()
+      const tx = database.transaction(
+        [change.store, 'portablePreferences', 'snapshotMeta'],
+        'readwrite'
+      )
+      const key =
+        change.store === 'customBackgrounds' ? PORTABLE_BACKGROUND_KEY : PORTABLE_AVATAR_KEY
+      const [next] = await Promise.all([
+        (async () => {
+          try {
+            await assertPortableRevision(tx, revision)
+            if (persistent) {
+              await assertMigrated(tx)
+            }
+            const prefs = tx.objectStore('portablePreferences')
+            const current = (await prefs.get('preferences'))?.values ?? {}
+            let selected: string | null | undefined
+            if ('remove' in change) {
+              await tx.objectStore(change.store).delete(change.remove)
+              if (current[key] === change.remove) {
+                selected = null
+              }
+            } else {
+              const { record } = change
+              if (change.store === 'customBackgrounds') {
+                await tx.objectStore('customBackgrounds').put(change.record)
+              } else {
+                await tx.objectStore('customAvatarSets').put(change.record)
+              }
+              if (change.select) {
+                selected = record.id
+              }
+            }
+            if (selected === undefined) {
+              return undefined
+            }
+            const values = withPreference(current, key, selected)
+            await prefs.put({ id: 'preferences', values })
+            return values
+          } catch (error) {
+            abortTransaction(tx)
+            throw error
+          }
+        })(),
+        tx.done,
+      ])
+      if (next !== undefined && preferences !== undefined && revision === getPortableRevision()) {
+        preferences = next
+      }
+    })()
+  )
+
+const readLegacyMedia = async <Store extends MediaStore>(store: Store) => {
+  const name = store === 'customBackgrounds' ? 'chat-demo-backgrounds' : 'chat-demo-live-avatars'
+  let absent = false
+  const database = await openDB<ChatDB>(name, 1, {
+    upgrade(_database, oldVersion, _newVersion, tx) {
+      if (oldVersion === 0) {
+        absent = true
+        void tx.done.catch(() => {})
+        tx.abort()
+      }
+    },
+  }).catch((error: unknown) => {
+    if (absent) {
+      return null
+    }
+    throw error
+  })
+  if (!database) {
+    return []
+  }
+  try {
+    return await database.getAll(store)
+  } finally {
+    database.close()
+  }
+}
+
+/** Before a successful migration, allow the old media to be displayed as read-only. */
+export const readPortableMedia = async <Store extends MediaStore>(store: Store) => {
+  const database = await getDB()
+  if (await hasPersistentStorage()) {
+    const migration = await database.get('snapshotMeta', 'portableMigration')
+    if (migration?.value !== PORTABLE_MIGRATION_VERSION) {
+      return readLegacyMedia(store)
+    }
+  }
+  return database.getAll(store)
+}
+
+const migratePortableData = async (): Promise<void> => {
+  const database = await getDB()
+  if (await database.get('snapshotMeta', 'portableMigration')) {
+    return
+  }
+  const values: Record<string, string> = {}
+  for (const key of Object.keys(validators) as PortableKey[]) {
+    const value = readLegacyPreference(key)
+    try {
+      if (validPreference(key, value)) {
+        values[key] = value
+      }
+    } catch {
+      // Preserve the old reader's default when a legacy value is malformed.
+    }
+  }
+  const readMedia = await Promise.all([
+    readLegacyMedia('customBackgrounds'),
+    readLegacyMedia('customAvatarSets'),
+    import('./chatBackground.js'),
+    import('./liveAvatar.js'),
+  ])
+  const tx = database.transaction(
+    ['portablePreferences', 'customBackgrounds', 'customAvatarSets', 'snapshotMeta'],
+    'readwrite'
+  )
+  await Promise.all([
+    (async () => {
+      try {
+        const meta = tx.objectStore('snapshotMeta')
+        if (await meta.get('portableMigration')) {
+          return
+        }
+        const [backgroundData, avatarData, backgroundsModule, avatarsModule] = readMedia
+        const backgrounds = backgroundData.filter(backgroundsModule.isValidStoredChatBackground)
+        const avatars = avatarData.filter(avatarsModule.isValidStoredLiveAvatarSet)
+        for (const record of backgrounds) {
+          await tx.objectStore('customBackgrounds').add(record)
+        }
+        for (const record of avatars) {
+          await tx.objectStore('customAvatarSets').add(record)
+        }
+        const backgroundSelection = values[PORTABLE_BACKGROUND_KEY]?.trim()
+        const avatarSelection = values[PORTABLE_AVATAR_KEY]?.trim()
+        const validSelections = withPreference(
+          withPreference(
+            values,
+            PORTABLE_BACKGROUND_KEY,
+            backgrounds.some(({ id }) => id === backgroundSelection) ? backgroundSelection : null
+          ),
+          PORTABLE_AVATAR_KEY,
+          avatars.some(({ id }) => id === avatarSelection) ? avatarSelection : null
+        )
+        await tx
+          .objectStore('portablePreferences')
+          .add({ id: 'preferences', values: validSelections })
+        await meta.add({ id: 'portableMigration', value: PORTABLE_MIGRATION_VERSION })
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+}
+
+/** Replace the current page's portable caches without loading or saving credentials. */
+export const refreshPortableData = async (): Promise<void> => {
+  const [settings, account, backgrounds, avatars] = await Promise.all([
+    import('./settings.js'),
+    import('./account.js'),
+    import('./chatBackground.js'),
+    import('./liveAvatar.js'),
+  ])
+  const tx = (await getDB()).transaction([
+    'portablePreferences',
+    'customBackgrounds',
+    'customAvatarSets',
+    'snapshotMeta',
+  ])
+  const [stored, backgroundRecords, avatarRecords, revision] = await Promise.all([
+    tx.objectStore('portablePreferences').get('preferences'),
+    tx.objectStore('customBackgrounds').getAll(),
+    tx.objectStore('customAvatarSets').getAll(),
+    readPortableRevision(tx),
+    tx.done,
+  ])
+  preferences = stored?.values ?? {}
+  setPortableRevision(revision)
+  settings.refreshPortableSettings()
+  account.refreshPortableAccount()
+  backgrounds.refreshChatBackgrounds(backgroundRecords)
+  avatars.refreshLiveAvatars(avatarRecords)
+}
+
+export const initPortableData = async (): Promise<void> => {
+  if (await hasPersistentStorage()) {
+    await migratePortableData()
+    await refreshPortableData()
+  }
+}

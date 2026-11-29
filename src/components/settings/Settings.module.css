@@ -1,5 +1,7 @@
 .settingsOverlay {
   /* 桌面端沿用 Modal 遮罩淡入淡出；移动端拆为 ::before 独立遮罩以防污染全屏卡片实心度 */
+  overflow: hidden;
+  overflow: clip;
 }
 
 .settingsOverlayVisible {
@@ -9,7 +11,7 @@
 .dialog.dialog {
   --modal-header-gap: 7px;
   width: 760px;
-  height: 500px;
+  height: 548px;
   max-height: calc(100vh - 32px);
   padding: 19px 24px 22px;
   opacity: 0;
@@ -600,8 +602,11 @@
 
   .dialog.dialog {
     --settings-page-bg: #eef0f5;
+    --settings-page-bg-soft: rgba(238, 240, 245, 0.86);
+    --settings-page-bg-clear: rgba(238, 240, 245, 0);
     --settings-card-bg: #ffffff;
     --settings-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.045);
+    --settings-float-shadow: 0 2px 14px rgba(15, 23, 42, 0.08), 0 0 0 0.5px rgba(15, 23, 42, 0.04);
     position: relative;
     z-index: 1;
     align-self: stretch;
@@ -609,7 +614,7 @@
     max-width: none;
     height: 100%;
     max-height: none;
-    padding: calc(12px + var(--safe-top)) 16px 0;
+    padding: 0;
     border-radius: 0;
     background-color: var(--settings-page-bg);
     opacity: 1;
@@ -623,8 +628,12 @@
 
     [data-ds-dark-theme] & {
       --settings-page-bg: #000000;
+      --settings-page-bg-soft: rgba(0, 0, 0, 0.84);
+      --settings-page-bg-clear: rgba(0, 0, 0, 0);
       --settings-card-bg: #1c1d22;
       --settings-card-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+      --settings-float-shadow:
+        0 4px 18px rgba(0, 0, 0, 0.44), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
       background-color: var(--settings-page-bg);
       box-shadow: -4px 0 16px rgba(0, 0, 0, 0.34);
     }
@@ -638,62 +647,51 @@
     &.dialogVisible:not([data-animating='true']) {
       box-shadow: none;
     }
+  }
 
-    > div:first-child {
-      position: relative;
-      justify-content: center;
-      min-height: 36px;
+  .mobileModalHeaderHidden {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+    pointer-events: none;
+  }
 
-      > button {
-        position: absolute;
-        right: 0;
-        margin-right: 0;
-      }
-    }
+  .mobileMainHeader {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 20;
+    box-sizing: border-box;
+    padding: calc(10px + var(--safe-top)) 16px 10px;
+    pointer-events: none;
   }
 
   .mobileSubHeader {
+    position: relative;
+    z-index: 1;
     display: flex;
     align-items: center;
     justify-content: center;
     width: 100%;
+    min-height: 36px;
   }
 
-  .mobileTitleStack {
-    display: grid;
-    place-items: center;
-    min-width: 0;
+  .mobileHeaderTitle {
     max-width: calc(100% - 88px);
-  }
-
-  .mobileTitleItem {
-    grid-area: 1 / 1;
     overflow: hidden;
+    font-size: 16px;
+    font-weight: 500;
+    line-height: 24px;
+    color: var(--dsw-alias-label-primary);
     text-overflow: ellipsis;
     white-space: nowrap;
-    transition:
-      opacity 0.12s ease-out 0s,
-      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1) 0s;
-  }
-
-  .mobileTitleActive {
-    opacity: 1;
-    transform: translate3d(0, 0, 0);
-    transition:
-      opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1) 0.05s,
-      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.03s;
-  }
-
-  .mobileTitleExitLeft {
-    opacity: 0;
-    transform: translate3d(-14px, 0, 0);
-    pointer-events: none;
-  }
-
-  .mobileTitleEnterRight {
-    opacity: 0;
-    transform: translate3d(18px, 0, 0);
-    pointer-events: none;
   }
 
   .mobileBackButton {
@@ -702,16 +700,20 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     border: none;
     border-radius: 50%;
     background-color: var(--settings-card-bg);
-    box-shadow: var(--settings-card-shadow);
+    box-shadow: var(--settings-float-shadow);
     color: var(--dsw-alias-label-primary);
+    pointer-events: auto;
     cursor: pointer;
-    transition: transform 0.14s ease;
+    transition:
+      transform 0.14s ease,
+      background-color 0.2s ease,
+      box-shadow 0.2s ease;
 
     &:active {
       transform: scale(0.92);
@@ -734,8 +736,9 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    margin: 0 -16px;
+    margin: 0;
     overflow: hidden;
+    overflow: clip;
   }
 
   .mobileMainPage,
@@ -759,7 +762,7 @@
     content: '';
     position: absolute;
     inset: 0;
-    z-index: 10;
+    z-index: 40;
     background-color: rgba(0, 0, 0, 0.08);
     opacity: 0;
     pointer-events: none;
@@ -772,13 +775,57 @@
   }
 
   .mobileMainPage > .content,
-  .mobileSubPage > .content {
+  .mobileSubPageBody > .content {
     margin: 0;
   }
 
+  .mobileSubPageBody > .content {
+    padding-top: calc(var(--safe-top) + 68px);
+  }
+
   .mobileMainPage {
+    z-index: 1;
     transform: translate3d(0, 0, 0);
     transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* 子页悬浮羽化顶栏：整页跟随滑入且与滚动内容柔和过渡无硬割裂 */
+  .mobileSubPageHeader {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+    z-index: 20;
+    box-sizing: border-box;
+    padding: calc(10px + var(--safe-top)) 16px 10px;
+    pointer-events: none;
+
+    &::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      right: 0;
+      bottom: -18px;
+      left: 0;
+      z-index: 0;
+      background: linear-gradient(
+        to bottom,
+        var(--settings-page-bg) 0%,
+        var(--settings-page-bg) 56%,
+        var(--settings-page-bg-soft) 78%,
+        var(--settings-page-bg-clear) 100%
+      );
+      pointer-events: none;
+    }
+  }
+
+  .mobileSubPageBody {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
   }
 
   .mobileMainPagePushed {
@@ -950,6 +997,14 @@
     &:disabled {
       cursor: default;
     }
+  }
+
+  .mobileActionCardNoHighlight .mobileActionHit {
+    transition: none;
+  }
+
+  .mobileActionCardNoHighlight .mobileActionHit:active:not(:disabled) {
+    background-color: transparent;
   }
 
   .mobileActionBody {
@@ -1710,53 +1765,20 @@
     max-width: 100%;
   }
 
-  /* Beta 移动端沉浸式头图设置页：背景图铺满状态栏顶部，顶栏绝对悬浮，头像跟手缩小飞向右上角 */
-  .dialog.dialog.dialogImmersive {
-    padding: 0;
-
-    > div:first-child {
-      position: absolute;
-      top: 0;
-      right: 0;
-      left: 0;
-      z-index: 20;
-      min-height: 36px;
-      margin-bottom: 0;
-      padding: calc(10px + var(--safe-top)) 16px 10px;
-      pointer-events: none;
-
-      > div {
-        width: 100%;
-      }
-    }
-
-    .mobileSubHeader {
-      position: relative;
-      min-height: 36px;
-    }
-
-    .mobileBackButton {
-      pointer-events: auto;
-    }
-
-    .mobilePageViewport {
-      margin: 0;
-    }
-
-    .mobileSubPage {
-      box-sizing: border-box;
-      padding-top: calc(var(--safe-top) + 56px);
-    }
-  }
-
   .mobileHeaderBackdrop {
     position: absolute;
-    top: calc(-10px - var(--safe-top));
-    right: -16px;
-    bottom: -10px;
-    left: -16px;
-    z-index: -1;
-    background-color: var(--settings-page-bg);
+    top: 0;
+    right: 0;
+    bottom: -18px;
+    left: 0;
+    z-index: 0;
+    background: linear-gradient(
+      to bottom,
+      var(--settings-page-bg) 0%,
+      var(--settings-page-bg) 56%,
+      var(--settings-page-bg-soft) 78%,
+      var(--settings-page-bg-clear) 100%
+    );
     opacity: 0;
     pointer-events: none;
   }
@@ -1764,24 +1786,6 @@
   .mobileHeaderBackdropSolid {
     opacity: 1 !important;
     transition: opacity 0.2s ease;
-  }
-
-  /* 顶栏分割线：仅在当前页面离开顶部向下滚动时淡入，停在最顶部或不可滚页面自动隐藏 */
-  .mobileHeaderDivider {
-    position: absolute;
-    right: -16px;
-    bottom: -10px;
-    left: -16px;
-    z-index: -1;
-    height: 1px;
-    background-color: var(--dsw-alias-border-l2-darkmode-thin);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.18s ease;
-  }
-
-  .mobileHeaderDividerVisible {
-    opacity: 1;
   }
 
   .mobileBackButton.mobileBackButtonOverlay {
@@ -1808,7 +1812,7 @@
 
   .mobileBackButton.mobileBackButtonSolid {
     background-color: var(--settings-card-bg);
-    box-shadow: var(--settings-card-shadow);
+    box-shadow: var(--settings-float-shadow);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
@@ -1938,7 +1942,7 @@
   .mobilePlainScroll {
     box-sizing: border-box;
     padding: calc(var(--safe-top) + 64px) 16px
-      calc(28px + var(--safe-bottom) + var(--ime-settled, 0px));
+      calc(98px + var(--safe-bottom) + var(--ime-settled, 0px));
 
     > .mobileGroupTitle:first-child {
       margin-top: 4px;
@@ -1981,7 +1985,7 @@
     position: relative;
     box-sizing: border-box;
     min-height: calc(100% - var(--safe-top) - 56px);
-    padding: 4px 16px calc(28px + var(--safe-bottom) + var(--ime-settled, 0px));
+    padding: 4px 16px calc(98px + var(--safe-bottom) + var(--ime-settled, 0px));
     border-radius: 22px 22px 0 0;
     overflow: hidden;
   }
@@ -2477,13 +2481,553 @@
   color: var(--dsw-alias-state-error-primary);
 }
 
+.desktopSearchFooter.desktopSearchFooter {
+  justify-content: stretch;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.desktopSearchRow {
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.desktopSearchField {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  background-color: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-tertiary);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition:
+    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
+    box-shadow var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  &:focus-within {
+    background-color: var(--dsw-alias-bg-layer-2);
+    box-shadow: inset 0 0 0 1.5px var(--dsw-alias-button-primary-fill);
+  }
+}
+
+.desktopSearchInput {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  outline: none;
+
+  &::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+}
+
+.desktopSearchCancelButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  width: 0;
+  height: 36px;
+  margin-left: 0;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background-color: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+  opacity: 0;
+  overflow: hidden;
+  transform: scale(0.76);
+  pointer-events: none;
+  cursor: pointer;
+  transition:
+    width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.16s ease,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
+    color var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  svg {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--dsw-alias-interactive-bg-active);
+      color: var(--dsw-alias-label-primary);
+    }
+  }
+
+  &:focus-visible {
+    outline: none;
+    box-shadow: inset 0 0 0 1.5px var(--dsw-alias-button-primary-fill);
+  }
+}
+
+.desktopSearchCancelButtonVisible {
+  width: 36px;
+  margin-left: 8px;
+  opacity: 1;
+  transform: scale(1);
+  pointer-events: auto;
+}
+
+.desktopSearchResults {
+  display: flex;
+  flex: 1 0 0;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin-right: -24px;
+  padding: 0 24px 0 0;
+}
+
+.desktopSearchHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: 6px 4px 8px;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.desktopSearchList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-height: 0;
+  padding-right: 4px;
+  overflow-y: auto;
+  scrollbar-color: var(--scroll-color) transparent;
+}
+
+.desktopSearchItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: 10px;
+  background-color: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--dsw-alias-interactive-bg-hover);
+    }
+  }
+
+  &:focus-visible {
+    box-shadow: inset 0 0 0 1.5px var(--dsw-alias-button-primary-fill);
+  }
+}
+
+.desktopSearchItemActive {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+
+.desktopSearchItemDanger .desktopSearchItemTitle {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.desktopSearchItemMain {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.desktopSearchItemTitle {
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.desktopSearchItemPath {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.desktopSearchItemRight {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  max-width: 150px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.desktopSearchValue {
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 18px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.desktopSearchEmpty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px 16px;
+  text-align: center;
+  font-size: 14px;
+  line-height: 22px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.desktopSearchEmptyHint {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
+.searchMark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background-color: rgba(250, 204, 21, 0.36);
+  color: inherit;
+
+  [data-ds-dark-theme] & {
+    background-color: rgba(250, 204, 21, 0.26);
+  }
+}
+
+@keyframes settingPulseHighlight {
+  0% {
+    box-shadow: inset 0 0 0 999px rgba(77, 107, 254, 0.18);
+  }
+  32% {
+    box-shadow: inset 0 0 0 999px rgba(77, 107, 254, 0.16);
+  }
+  100% {
+    box-shadow: inset 0 0 0 999px rgba(77, 107, 254, 0);
+  }
+}
+
+.dialog [data-search-highlight='true'] {
+  border-radius: 10px;
+  animation: settingPulseHighlight 1.45s cubic-bezier(0.22, 1, 0.36, 1);
+
+  [data-ds-dark-theme] & {
+    animation-name: settingPulseHighlightDark;
+  }
+}
+
+@keyframes settingPulseHighlightDark {
+  0% {
+    box-shadow: inset 0 0 0 999px rgba(96, 130, 255, 0.28);
+  }
+  32% {
+    box-shadow: inset 0 0 0 999px rgba(96, 130, 255, 0.24);
+  }
+  100% {
+    box-shadow: inset 0 0 0 999px rgba(96, 130, 255, 0);
+  }
+}
+
+@media not all and (min-width: 768px) {
+  .mobileMainPage > .content {
+    padding-bottom: calc(98px + var(--safe-bottom) + var(--ime-settled, 0px));
+  }
+
+  .mobileRootTitleInner.mobileRootTitleForceVisible {
+    opacity: 1 !important;
+    transform: translate3d(0, 0, 0) !important;
+    transition: opacity 0.18s ease;
+  }
+
+  .mobileBackButton.mobileBackButtonForceSolid {
+    background-color: var(--settings-card-bg);
+    box-shadow: var(--settings-float-shadow);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .mobileSearchOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--settings-page-bg);
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+    pointer-events: none;
+    transition:
+      opacity 0.2s ease,
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mobileSearchOverlayVisible {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+    pointer-events: auto;
+  }
+
+  .mobileSearchScroll {
+    flex: 1;
+    min-height: 0;
+    padding: calc(var(--safe-top) + 68px) 16px
+      calc(98px + var(--safe-bottom) + var(--ime-settled, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+
+  .mobileSearchPrompt {
+    padding: 44px 16px;
+    text-align: center;
+    font-size: 14px;
+    line-height: 22px;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  .mobileSearchCard {
+    overflow: hidden;
+    border-radius: 10px;
+    background-color: var(--settings-card-bg);
+    box-shadow: var(--settings-card-shadow);
+  }
+
+  .mobileSearchRow {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 52px;
+    padding: 10px 16px;
+    border: none;
+    background: none;
+    color: var(--dsw-alias-label-primary);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+
+    & + .mobileSearchRow {
+      border-top: 1px solid var(--dsw-alias-border-l1);
+    }
+
+    &:active {
+      background-color: var(--dsw-alias-interactive-bg-active);
+    }
+  }
+
+  .mobileSearchRowDanger .mobileSearchRowTitle {
+    color: var(--dsw-alias-state-error-primary);
+  }
+
+  .mobileSearchRowBody {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+  }
+
+  .mobileSearchRowTitle {
+    overflow: hidden;
+    font-size: 14px;
+    line-height: 20px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .mobileSearchRowPath {
+    overflow: hidden;
+    font-size: 12px;
+    line-height: 17px;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--dsw-alias-label-tertiary);
+  }
+
+  /* 移动端设置页底部悬浮搜索区：外层负责键盘 120Hz 平移与落定布局移交，底色完全透明 */
+  .mobileSearchDock {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 26;
+    background: transparent;
+    pointer-events: none;
+  }
+
+  .mobileSearchDockInner {
+    display: flex;
+    align-items: center;
+    padding: 0 16px calc(16px + var(--safe-bottom));
+    background: transparent;
+    opacity: 0;
+    visibility: hidden;
+    transform: translate3d(0, 20px, 0) scale(0.95);
+    pointer-events: none;
+    transition:
+      opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0.22s;
+  }
+
+  .mobileSearchDockInnerVisible {
+    opacity: 1;
+    visibility: visible;
+    transform: translate3d(0, 0, 0) scale(1);
+    transition:
+      opacity 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s linear 0s;
+
+    .mobileSearchField {
+      pointer-events: auto;
+    }
+  }
+
+  .mobileSearchField {
+    display: flex;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    gap: 12px;
+    box-sizing: border-box;
+    height: 48px;
+    padding: 0 18px;
+    border-radius: 999px;
+    background-color: var(--settings-card-bg);
+    box-shadow: var(--settings-float-shadow);
+    color: var(--dsw-alias-label-tertiary);
+    pointer-events: none;
+
+    > svg {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+  }
+
+  .mobileSearchInput {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: none;
+    color: var(--dsw-alias-label-primary);
+    caret-color: var(--dsw-alias-brand-primary);
+    font: inherit;
+    font-size: 16px;
+    line-height: 22px;
+    outline: none;
+
+    &::placeholder {
+      color: var(--dsw-alias-label-tertiary);
+    }
+  }
+
+  /* 外层驱动平滑收展占位，内层维持 48x48 正圆纯 GPU 缩放淡入淡出，收回时完整不压扁不裁投影 */
+  .mobileSearchCancelWrap {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 0;
+    height: 48px;
+    margin-left: 0;
+    pointer-events: none;
+    transition:
+      width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+      margin-left 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .mobileSearchCancelWrapVisible {
+    width: 48px;
+    margin-left: 12px;
+  }
+
+  .mobileSearchCancelButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    box-sizing: border-box;
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background-color: var(--settings-card-bg);
+    box-shadow: var(--settings-float-shadow);
+    color: var(--dsw-alias-label-primary);
+    opacity: 0;
+    transform: scale(0.68);
+    transform-origin: center center;
+    pointer-events: none;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      opacity 0.18s ease,
+      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+
+    svg {
+      width: 18px;
+      height: 18px;
+      flex-shrink: 0;
+    }
+
+    &:active {
+      transform: scale(0.92);
+    }
+  }
+
+  .mobileSearchCancelButtonVisible {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .settingsOverlay::before,
   .dialog.dialog,
   .dialog.dialogVisible,
   .dialog.dialog.dialogVisible,
-  .mobileTitleItem,
-  .mobileTitleActive,
   .mobileBackButton,
   .mobileBackButton.mobileBackButtonOverlay,
   .mobileMainPage,
@@ -2495,7 +3039,14 @@
   .floatingAvatarLayer,
   .floatingAvatarLayerHidden,
   .mobileHeaderBackdropSolid,
-  .mobileHeaderDivider,
+  .mobileSearchOverlay,
+  .mobileSearchDockInner,
+  .mobileSearchCancelWrap,
+  .mobileSearchCancelButton,
+  .mobileRootTitleInner.mobileRootTitleForceVisible,
+  .desktopSearchField,
+  .desktopSearchCancelButton,
+  .desktopSearchItem,
   .themeModal.themeModal,
   .themeModal.themeModalVisible,
   .ttsSheet.ttsSheet,
@@ -2505,6 +3056,7 @@
     transition: none;
   }
 
+  .dialog [data-search-highlight='true'],
   .ttsEnterNext,
   .ttsEnterPrev,
   .ttsExitNext,

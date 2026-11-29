@@ -1,8 +1,18 @@
 import clsx from 'clsx'
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { create } from 'zustand'
 import {
   IconChevronRightOutline14,
+  IconCloseOutline16,
   IconDarkOutline16,
   IconDataOutline16,
   IconDownloadOutline16,
@@ -10,6 +20,7 @@ import {
   IconFollowsystemOutline16,
   IconLightOutline16,
   IconRightUpOutline14,
+  IconSearchOutline16,
   IconSettingsOutline16,
   IconUploadOutline14,
 } from '../base/icons.js'
@@ -27,8 +38,10 @@ import {
   type HistoryImportProgress,
   type HistoryUrlImportProgress,
 } from '../../services/chat/backup.js'
+import type { SnapshotProgress } from '../../services/chat/snapshot/service.js'
 import { formatSize } from '../../services/attachments.js'
 import { useIsMobile } from '../../app/viewport.js'
+import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
 import {
   MAX_ACCOUNT_NICKNAME_LENGTH,
   getAccountDisplayLabel,
@@ -68,6 +81,7 @@ import {
   useCoverPicker,
 } from './AccountAvatar.js'
 import { ApiKeySetting } from './ApiKeyField.js'
+import { ImageModelsPage } from './ImageModelsPage.js'
 import { AppBackgroundPage, ChatBackgroundPage } from './ChatBackgroundSettings.js'
 import { LiveAvatarPage } from './LiveAvatarSettings.js'
 import { GlobalMemoryPage, MemoryFilePage } from './GlobalMemorySettings.js'
@@ -88,6 +102,13 @@ import {
 import { closeSettings, useSettingsDialog, type SettingsSection } from './settingsDialogState.js'
 import { useHeroMagneticSnap } from './useHeroMagneticSnap.js'
 import {
+  buildSettingsSearchItems,
+  searchSettingsItems,
+  type SearchTextSegment,
+  type SettingsSearchItemId,
+} from './settingsSearch.js'
+import { dismissKeyboard } from '../sider/mobileSiderState.js'
+import {
   desktopSettingsPage,
   mobileSettingsPath,
   settingsPageSection,
@@ -96,6 +117,7 @@ import styles from './Settings.module.css'
 
 type MobileRootSubPage =
   | 'data'
+  | 'apiKey'
   | 'personalCenter'
   | 'nickname'
   | 'appBackground'
@@ -108,9 +130,11 @@ type MobileRootSubPage =
   | 'systemPrompt'
   | 'globalMemory'
 type MemoryPage = 'globalMemory' | 'memoryFile'
-type MobileL2SubPage = MemoryPage | 'chatBackground'
+type MobileL2SubPage = MemoryPage | 'chatBackground' | 'imageModels'
 type DesktopSubPage =
   | MemoryPage
+  | 'apiKey'
+  | 'imageModels'
   | 'personalCenter'
   | 'appBackground'
   | 'chatBackground'
@@ -385,6 +409,8 @@ const readSafeTop = () => {
 
 const MOBILE_SUB_TITLE_KEY: Record<MobileSubPage, TranslationKey> = {
   data: 'settingDialogAsideDataOptionLabel',
+  apiKey: 'apiKeyLabel',
+  imageModels: 'imageGenerationSettings',
   personalCenter: 'settingsPersonalCenter',
   nickname: 'settingsNickname',
   appBackground: 'settingsAppBackground',
@@ -400,49 +426,30 @@ const MOBILE_SUB_TITLE_KEY: Record<MobileSubPage, TranslationKey> = {
   memoryFile: 'memoryFile',
 }
 
-/** 移动端二级/三级推入页面层：负责视差压栈、滚动顶栏分割线感知与底层 inert 隔离 */
+/** 移动端二级/三级推入页面层：自带独立羽化悬浮顶栏，确保推入/退场与标题栏完全同步零割裂 */
 const MobileSubLayer = ({
+  title,
   visible,
   pushed,
   level,
-  onScrolledChange,
+  onBack,
   children,
 }: {
+  title: string
   visible: boolean
   pushed: boolean
   level: 1 | 2 | 3
-  onScrolledChange?: (level: 1 | 2 | 3, scrolled: boolean) => void
+  onBack: () => void
   children: ReactNode
 }) => {
+  const t = useTranslate()
   const ref = useRef<HTMLDivElement>(null)
-  const prevPushedRef = useRef(pushed)
-  const onScrolledChangeRef = useRef(onScrolledChange)
-  onScrolledChangeRef.current = onScrolledChange
 
   useEffect(() => {
     if (ref.current) {
       ref.current.inert = pushed
     }
   }, [pushed])
-
-  // 仅在从更深层级退栈回到本层时重新读取真实滚动位置，避免首次推入动画首帧触发同步强制布局
-  useEffect(() => {
-    const returnedToTop = prevPushedRef.current && !pushed
-    prevPushedRef.current = pushed
-    if (!visible) {
-      onScrolledChangeRef.current?.(level, false)
-      return
-    }
-    if (!returnedToTop) {
-      return
-    }
-    const scroller = ref.current?.firstElementChild
-    const scrolled =
-      scroller instanceof HTMLElement &&
-      scroller.scrollTop > 2 &&
-      scroller.scrollHeight > scroller.clientHeight + 1
-    onScrolledChangeRef.current?.(level, scrolled)
-  }, [visible, pushed, level])
 
   return (
     <div
@@ -454,19 +461,43 @@ const MobileSubLayer = ({
         visible && styles.mobileSubPageVisible,
         pushed && styles.mobileSubPagePushed
       )}
-      onScrollCapture={(event) => {
-        const target = event.target
-        if (!(target instanceof HTMLElement) || target.parentElement !== ref.current) {
-          return
-        }
-        const scrolled = target.scrollTop > 2 && target.scrollHeight > target.clientHeight + 1
-        onScrolledChangeRef.current?.(level, scrolled)
-      }}
     >
-      {children}
+      <div className={styles.mobileSubPageHeader}>
+        <div className={styles.mobileSubHeader}>
+          <button
+            type="button"
+            className={styles.mobileBackButton}
+            aria-label={t('back')}
+            onClick={() => {
+              if (!visible || pushed) {
+                return
+              }
+              onBack()
+            }}
+          >
+            <IconChevronRightOutline14 />
+          </button>
+          <span className={styles.mobileHeaderTitle}>{title}</span>
+        </div>
+      </div>
+      <div className={styles.mobileSubPageBody}>{children}</div>
     </div>
   )
 }
+
+const SearchHighlightText = ({ segments }: { segments: readonly SearchTextSegment[] }) => (
+  <>
+    {segments.map((segment, index) =>
+      segment.hit ? (
+        <mark key={`${index}-hit`} className={styles.searchMark}>
+          {segment.text}
+        </mark>
+      ) : (
+        <span key={`${index}-plain`}>{segment.text}</span>
+      )
+    )}
+  </>
+)
 
 /**
  * 设置弹窗：分「通用设置」（主题、语言、朗读音色、位置）与「数据管理」（API Key、导入、导出、删除）。
@@ -496,6 +527,18 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const t = useTranslate()
   const isMobile = useIsMobile()
   const personalCenterEnabled = useSettings((state) => state.personalCenterEnabled)
+  const locale = useSettings((state) => state.locale)
+  const themePreference = useSettings((state) => state.themePreference)
+  const ttsVoice = useSettings((state) => state.ttsVoice)
+  const autoReadAloud = useSettings((state) => state.autoReadAloud)
+  const allowVideoUpload = useSettings((state) => state.allowVideoUpload)
+  const videoAudioEnabled = useSettings((state) => state.videoAudioEnabled)
+  const quickCameraShortcut = useSettings((state) => state.quickCameraShortcut)
+  const locationEnabled = useSettings((state) => state.locationEnabled)
+  const allowAiLocation = useSettings((state) => state.allowAiLocation)
+  const chatParallaxEnabled = useSettings((state) => state.chatParallaxEnabled)
+  const apiKey = useSettings((state) => state.apiKey)
+  const apiKeyStorageMode = useSettings((state) => state.apiKeyStorageMode)
   const betaMobile = __BETA__ && isMobile
   const immersiveMobile = betaMobile && personalCenterEnabled
   const account = useMockAccount()
@@ -512,9 +555,28 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const [renderedL2, setRenderedL2] = useState<MobileL2SubPage | null>(null)
   const [renderedL3, setRenderedL3] = useState<'memoryFile' | null>(null)
   const [desktopSubPage, setDesktopSubPage] = useState<DesktopSubPage | null>(null)
+  const [searchQuery, setSearchQuery] = useState('')
+  const [mobileSearchFocused, setMobileSearchFocused] = useState(false)
+  const [inMobileSettingsView, setInMobileSettingsView] = useState(false)
+  const [desktopSearchActiveIndex, setDesktopSearchActiveIndex] = useState(0)
+  const [pendingFocusSettingId, setPendingFocusSettingId] = useState<string | null>(null)
+  const [localeTrigger, setLocaleTrigger] = useState(0)
+  const [themeTrigger, setThemeTrigger] = useState(0)
   const memoryEnabled = useGlobalMemory((state) => state.profile.enabled)
   const prevOpenRef = useRef(false)
   const dialogRef = useRef<HTMLDivElement | null>(null)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+  const mobileSearchBarRef = useRef<HTMLDivElement>(null)
+  const searchPrewarmTimerRef = useRef<number | null>(null)
+  const desktopSearchListRef = useRef<HTMLDivElement>(null)
+  const mobileSearchTouchStartYRef = useRef<number | null>(null)
+  const mainTouchStartYRef = useRef<number | null>(null)
+  const inMobileSettingsViewRef = useRef(false)
+  const trimmedSearch = searchQuery.trim()
+  const hasSearchInput = searchQuery.length > 0
+  const hasSearchQuery = trimmedSearch.length > 0
+  const searchQueryRef = useRef('')
+  searchQueryRef.current = searchQuery
   const mobileMainRef = useRef<HTMLDivElement>(null)
   const mobileScrollRef = useRef<HTMLDivElement>(null)
   const mobilePlainScrollRef = useRef<HTMLDivElement>(null)
@@ -529,39 +591,11 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const dataCardRef = useRef<HTMLDivElement>(null)
   const backButtonRef = useRef<HTMLButtonElement>(null)
   const headerBgRef = useRef<HTMLDivElement>(null)
-  const headerDividerRef = useRef<HTMLDivElement>(null)
   const rootTitleRef = useRef<HTMLSpanElement>(null)
   const heroMetricsRef = useRef({ containerWidth: 0, safeTop: 0 })
   const heroScrollRafRef = useRef(0)
   const pendingHeroScrollTopRef = useRef(0)
   const lastHeroScrollTopRef = useRef(-1)
-  const layerScrolledRef = useRef<Record<0 | 1 | 2 | 3, boolean>>({
-    0: false,
-    1: false,
-    2: false,
-    3: false,
-  })
-  const activeDepthRef = useRef<0 | 1 | 2 | 3>(0)
-
-  const syncHeaderDivider = useCallback(() => {
-    const divider = headerDividerRef.current
-    if (!divider) {
-      return
-    }
-    const depth = activeDepthRef.current
-    divider.classList.toggle(styles.mobileHeaderDividerVisible, layerScrolledRef.current[depth])
-  }, [])
-
-  const handleSubLayerScrolledChange = useCallback(
-    (level: 1 | 2 | 3, scrolled: boolean) => {
-      if (layerScrolledRef.current[level] === scrolled) {
-        return
-      }
-      layerScrolledRef.current[level] = scrolled
-      syncHeaderDivider()
-    },
-    [syncHeaderDivider]
-  )
   const floatingAvatarRef = useRef<HTMLDivElement>(null)
   const avatar3dRef = useRef<HTMLDivElement>(null)
   const avatarShadowRef = useRef<HTMLDivElement>(null)
@@ -692,8 +726,11 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         headerBgRef.current.style.opacity = barOpacity.toFixed(3)
       }
 
-      layerScrolledRef.current[0] = scrollTop > 2 && progress >= 0.88
-      syncHeaderDivider()
+      const nextInSettings = inMobileSettingsViewRef.current ? progress > 0.62 : progress >= 0.78
+      if (inMobileSettingsViewRef.current !== nextInSettings) {
+        inMobileSettingsViewRef.current = nextInSettings
+        setInMobileSettingsView(nextInSettings)
+      }
 
       if (rootTitleRef.current) {
         const titleProgress = clamp01((progress - 0.62) / 0.38)
@@ -735,7 +772,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         weight
       )
     },
-    [getMobileParallaxTargets, hasAccountLabel, refreshHeroMetrics, syncHeaderDivider]
+    [getMobileParallaxTargets, hasAccountLabel, refreshHeroMetrics]
   )
 
   const {
@@ -745,7 +782,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     cancelSnap: cancelHeroSnap,
   } = useHeroMagneticSnap({
     scrollRef: mobileScrollRef,
-    enabled: immersiveMobile && open && mobileStack.length === 0,
+    enabled: immersiveMobile && open && mobileStack.length === 0 && !hasSearchQuery,
     collapseDistance: HERO_COLLAPSE_DISTANCE,
     onFrame: applyHeroScroll,
     prefersReducedMotion,
@@ -781,6 +818,12 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     if (open && (!prevOpenRef.current || storePage !== null)) {
       const page = storePage
       setSection(page ? settingsPageSection(page, isMobile) : storeSection)
+      setSearchQuery('')
+      setMobileSearchFocused(false)
+      setInMobileSettingsView(false)
+      setDesktopSearchActiveIndex(0)
+      setPendingFocusSettingId(null)
+      inMobileSettingsViewRef.current = false
       if (page) {
         const path = isMobile ? mobileSettingsPath(page) : []
         setMobileStack(path as MobileSubPage[])
@@ -802,8 +845,6 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       if (mobilePlainScrollRef.current) {
         mobilePlainScrollRef.current.scrollTop = 0
       }
-      layerScrolledRef.current[0] = false
-      syncHeaderDivider()
       if (immersiveMobile) {
         refreshHeroMetrics()
         applyHeroScroll(0, true)
@@ -819,20 +860,19 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     refreshHeroMetrics,
     applyHeroScroll,
     cancelHeroSnap,
-    syncHeaderDivider,
   ])
 
   useLayoutEffect(() => {
     if (!immersiveMobile) {
       lastHeroScrollTopRef.current = -1
       collapseProgressRef.current = 0
+      inMobileSettingsViewRef.current = false
+      setInMobileSettingsView(false)
       headerBgRef.current?.style.removeProperty('opacity')
       backButtonRef.current?.classList.remove(styles.mobileBackButtonSolid)
       if (mobilePlainScrollRef.current) {
         mobilePlainScrollRef.current.scrollTop = 0
       }
-      layerScrolledRef.current[0] = false
-      syncHeaderDivider()
       return
     }
     refreshHeroMetrics()
@@ -849,7 +889,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [immersiveMobile, refreshHeroMetrics, applyHeroScroll, syncHeaderDivider])
+  }, [immersiveMobile, refreshHeroMetrics, applyHeroScroll])
 
   // 设置页滑入/滑出及子页进退栈期间（320ms）同步挂载 data-animating，暂停巨幅实时模糊以保障高刷满帧
   useLayoutEffect(() => {
@@ -873,26 +913,371 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const historyImport = useHistoryImport()
   const historyUrlImport = useHistoryUrlImport()
   const historyDelete = useHistoryDelete()
+  const snapshot = useSnapshotActions()
   const replacingHistory = useChatStore((state) => state.importingHistory)
   const historyBusy =
-    historyImport.busy || historyUrlImport.busy || historyDelete.busy || replacingHistory
+    historyImport.busy ||
+    historyUrlImport.busy ||
+    historyDelete.busy ||
+    snapshot.busy ||
+    replacingHistory
   const hasL1 = isMobile && mobileStack.length >= 1
   const hasL2 = isMobile && mobileStack.length >= 2
   const hasL3 = isMobile && mobileStack.length >= 3
   const l1Presence = usePresence(hasL1, 280)
   const l2Presence = usePresence(hasL2, 280)
   const l3Presence = usePresence(hasL3, 280)
+  const mobileSearchPresence = usePresence(isMobile && hasSearchQuery && !hasL1, 220)
+  const showMobileSearchBar =
+    !immersiveMobile || inMobileSettingsView || mobileSearchFocused || hasSearchInput
+  const showMobileCancel = mobileSearchFocused || hasSearchInput
+
+  const apiKeyStatus =
+    apiKeyStorageMode === 'loading'
+      ? t('apiKeyStorageLoading')
+      : apiKeyStorageMode === 'error'
+        ? t('apiKeyStorageReadFailed')
+        : apiKey
+          ? t(apiKeyStorageMode === 'temporary' ? 'apiKeyStatusTemporary' : 'apiKeyStatusSet')
+          : t('apiKeyStatusUnset')
+
+  const hasVideoAudio = hasVideoAudioSupport()
+  const searchItems = useMemo(
+    () =>
+      buildSettingsSearchItems({
+        t,
+        isMobile,
+        beta: __BETA__,
+        hasVideoAudio,
+        apiKeyStatus,
+        locale,
+        themePreference,
+        ttsVoice,
+        autoReadAloud,
+        allowVideoUpload,
+        videoAudioEnabled,
+        quickCameraShortcut,
+        locationEnabled,
+        allowAiLocation,
+        personalCenterEnabled,
+        nickname: account.nickname,
+        useNicknameInReply: account.useNicknameInReply,
+        chatParallaxEnabled,
+        memoryEnabled,
+      }),
+    [
+      t,
+      isMobile,
+      hasVideoAudio,
+      apiKeyStatus,
+      locale,
+      themePreference,
+      ttsVoice,
+      autoReadAloud,
+      allowVideoUpload,
+      videoAudioEnabled,
+      quickCameraShortcut,
+      locationEnabled,
+      allowAiLocation,
+      personalCenterEnabled,
+      account.nickname,
+      account.useNicknameInReply,
+      chatParallaxEnabled,
+      memoryEnabled,
+    ]
+  )
+  const searchHits = useMemo(
+    () => searchSettingsItems(searchItems, searchQuery),
+    [searchItems, searchQuery]
+  )
+  const showDesktopSearchResults = !isMobile && hasSearchQuery
+
+  useEffect(() => {
+    setDesktopSearchActiveIndex(0)
+  }, [trimmedSearch])
+
+  const resetSearchAncestorScroll = useCallback(() => {
+    if (window.scrollY !== 0 || window.scrollX !== 0) {
+      window.scrollTo(0, 0)
+    }
+    const main = mobileMainRef.current
+    if (main && main.scrollTop !== 0) {
+      main.scrollTop = 0
+    }
+    const viewport = main?.parentElement
+    if (viewport && viewport.scrollTop !== 0) {
+      viewport.scrollTop = 0
+    }
+    const overlay = dialogRef.current?.parentElement
+    if (overlay && overlay.scrollTop !== 0) {
+      overlay.scrollTop = 0
+    }
+  }, [])
+
+  // 手指刚触碰搜索框时提前预热合成层（早于系统 IME onPrepare ~50ms），消除冷启动首帧滞后回追
+  const prewarmSearchImeLayer = useCallback(() => {
+    if (!isMobile || !hasNativeImeMotion()) {
+      return
+    }
+    const bar = mobileSearchBarRef.current
+    if (!bar) {
+      return
+    }
+    bar.style.willChange = 'transform'
+    if (searchPrewarmTimerRef.current !== null) {
+      window.clearTimeout(searchPrewarmTimerRef.current)
+    }
+    searchPrewarmTimerRef.current = window.setTimeout(() => {
+      searchPrewarmTimerRef.current = null
+      const ime = getImeMotionState()
+      if (!ime.animating && ime.shift <= 0.05) {
+        mobileSearchBarRef.current?.style.removeProperty('will-change')
+      }
+    }, 500)
+  }, [isMobile])
+
+  // Android 原生键盘动效：运动期纯 GPU translate3d 120Hz 跟手，落定后无感移交至 bottom 真实布局，彻底杜绝焦点弹跳
+  useLayoutEffect(() => {
+    const bar = mobileSearchBarRef.current
+    if (!isMobile || !open || !hasNativeImeMotion() || !bar) {
+      return
+    }
+    let smoothTimer: number | null = null
+    let settledBottom = 0
+    let visualShift = 0
+    let hadImeOpen = false
+
+    const clearSmooth = () => {
+      if (smoothTimer !== null) {
+        window.clearTimeout(smoothTimer)
+        smoothTimer = null
+      }
+      bar.style.removeProperty('transition')
+    }
+
+    const enterTransformMode = () => {
+      if (settledBottom > 0.05) {
+        const current = settledBottom
+        settledBottom = 0
+        bar.style.removeProperty('bottom')
+        bar.style.willChange = 'transform'
+        bar.style.transform = `translate3d(0, ${(-current).toFixed(2)}px, 0)`
+        visualShift = current
+      }
+    }
+
+    const applyLiveTransform = (shift: number) => {
+      clearSmooth()
+      enterTransformMode()
+      bar.style.willChange = 'transform'
+      if (shift > 0.05) {
+        bar.style.transform = `translate3d(0, ${(-shift).toFixed(2)}px, 0)`
+        visualShift = shift
+      } else {
+        bar.style.removeProperty('transform')
+        visualShift = 0
+      }
+    }
+
+    const commitSettledBottom = (shift: number) => {
+      clearSmooth()
+      bar.style.removeProperty('will-change')
+      bar.style.removeProperty('transform')
+      if (shift > 0.05) {
+        bar.style.bottom = `${shift.toFixed(2)}px`
+        settledBottom = shift
+        visualShift = shift
+      } else {
+        bar.style.removeProperty('bottom')
+        settledBottom = 0
+        visualShift = 0
+      }
+      resetSearchAncestorScroll()
+    }
+
+    const settle = (shift: number, smoothSettle: boolean) => {
+      const target = shift > 0.05 ? shift : 0
+      const delta = Math.abs(target - visualShift)
+      if ((smoothSettle || delta > 2) && !prefersReducedMotion()) {
+        clearSmooth()
+        enterTransformMode()
+        bar.style.willChange = 'transform'
+        void bar.offsetHeight
+        void window.getComputedStyle(bar).transform
+        const duration = smoothSettle ? 180 : 120
+        bar.style.transition = `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`
+        bar.style.transform =
+          target > 0.05 ? `translate3d(0, ${(-target).toFixed(2)}px, 0)` : 'translate3d(0, 0, 0)'
+        visualShift = target
+        smoothTimer = window.setTimeout(() => {
+          smoothTimer = null
+          commitSettledBottom(target)
+        }, duration + 20)
+        return
+      }
+      commitSettledBottom(target)
+    }
+
+    const initial = getImeMotionState()
+    if (initial.animating) {
+      applyLiveTransform(initial.shift)
+    } else {
+      commitSettledBottom(initial.shift)
+    }
+    if (initial.shift > 20 || initial.settled > 20) {
+      hadImeOpen = true
+    }
+
+    const unsubscribe = subscribeImeMotion((phase, ime) => {
+      if (searchPrewarmTimerRef.current !== null) {
+        window.clearTimeout(searchPrewarmTimerRef.current)
+        searchPrewarmTimerRef.current = null
+      }
+      if (ime.opening || ime.shift > 20 || ime.settled > 20) {
+        hadImeOpen = true
+      }
+      if (phase === 'prepare') {
+        clearSmooth()
+        enterTransformMode()
+        bar.style.willChange = 'transform'
+        resetSearchAncestorScroll()
+        return
+      }
+      if (phase === 'start') {
+        if (ime.animating) {
+          enterTransformMode()
+          bar.style.willChange = 'transform'
+        }
+        resetSearchAncestorScroll()
+        return
+      }
+      if (phase === 'progress') {
+        applyLiveTransform(ime.shift)
+        return
+      }
+      settle(ime.shift, ime.smoothSettle)
+      if (
+        hadImeOpen &&
+        !ime.opening &&
+        ime.settled <= 0.5 &&
+        !searchQueryRef.current &&
+        document.activeElement === searchInputRef.current
+      ) {
+        hadImeOpen = false
+        searchInputRef.current?.blur()
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      clearSmooth()
+      if (searchPrewarmTimerRef.current !== null) {
+        window.clearTimeout(searchPrewarmTimerRef.current)
+        searchPrewarmTimerRef.current = null
+      }
+      bar.style.removeProperty('bottom')
+      bar.style.removeProperty('transform')
+      bar.style.removeProperty('will-change')
+    }
+  }, [isMobile, open, resetSearchAncestorScroll])
+
+  // 桌面端设置页内支持 Ctrl+F 或 / 快速聚焦底部设置搜索框；有搜索词时按 Escape 优先退出搜索
+  useEffect(() => {
+    if (isMobile || !open) {
+      return
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) {
+        return
+      }
+      if (event.key === 'Escape' && searchQueryRef.current.length > 0) {
+        const activeModals = document.querySelectorAll('[aria-modal="true"]')
+        if (activeModals.length === 1 && activeModals[0] === dialogRef.current) {
+          event.preventDefault()
+          event.stopPropagation()
+          setSearchQuery('')
+        }
+        return
+      }
+      const dialog = dialogRef.current
+      if (!dialog) {
+        return
+      }
+      const target = event.target instanceof Element ? event.target : null
+      if (target && !dialog.contains(target)) {
+        return
+      }
+      const isCtrlF = (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'f'
+      const isSlash =
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        event.key === '/' &&
+        (!target || !target.closest('input, textarea, select, [contenteditable="true"]'))
+      if (!isCtrlF && !isSlash) {
+        return
+      }
+      event.preventDefault()
+      searchInputRef.current?.focus({ preventScroll: true })
+      searchInputRef.current?.select()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [isMobile, open])
+
+  // 跳转目标设置项后滚动入视口并播放一次柔和高亮闪烁
+  useEffect(() => {
+    if (!pendingFocusSettingId || !open) {
+      return
+    }
+    const targetId = pendingFocusSettingId
+    let highlightTimer = 0
+    const frame = requestAnimationFrame(() => {
+      const dialog = dialogRef.current
+      if (!dialog) {
+        setPendingFocusSettingId(null)
+        return
+      }
+      const candidates = Array.from(
+        dialog.querySelectorAll<HTMLElement>(`[data-setting-id="${CSS.escape(targetId)}"]`)
+      )
+      const targetEl = candidates.find((el) => !el.closest('[aria-hidden="true"]')) ?? candidates[0]
+      setPendingFocusSettingId(null)
+      if (!targetEl) {
+        return
+      }
+      targetEl.scrollIntoView({
+        block: 'center',
+        behavior: prefersReducedMotion() ? 'auto' : 'smooth',
+      })
+      if (!prefersReducedMotion()) {
+        targetEl.removeAttribute('data-search-highlight')
+        void targetEl.offsetWidth
+        targetEl.setAttribute('data-search-highlight', 'true')
+        highlightTimer = window.setTimeout(() => {
+          targetEl.removeAttribute('data-search-highlight')
+        }, 1500)
+      }
+    })
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(highlightTimer)
+    }
+  }, [pendingFocusSettingId, open, section, desktopSubPage, mobileStack])
+
+  const exitMobileSearch = useCallback(() => {
+    searchInputRef.current?.blur()
+    dismissKeyboard()
+    setSearchQuery('')
+    setMobileSearchFocused(false)
+  }, [])
 
   const openMobileSubPage = (page: MobileRootSubPage) => {
-    layerScrolledRef.current[1] = false
-    layerScrolledRef.current[2] = false
-    layerScrolledRef.current[3] = false
     setRenderedL1(page)
     setMobileStack([page])
   }
 
   const openMobileChatBackground = () => {
-    layerScrolledRef.current[2] = false
     setRenderedL2('chatBackground')
     setMobileStack((prev) =>
       prev[0] === 'appBackground' ? ['appBackground', 'chatBackground'] : prev
@@ -904,19 +1289,16 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       openMobileSubPage('globalMemory')
       return
     }
-    layerScrolledRef.current[2] = false
     setRenderedL2('globalMemory')
     setMobileStack((prev) => (prev[0] === 'data' ? ['data', 'globalMemory'] : prev))
   }
 
   const openMobileMemoryFile = () => {
     if (__BETA__) {
-      layerScrolledRef.current[2] = false
       setRenderedL2('memoryFile')
       setMobileStack((prev) => (prev[0] === 'globalMemory' ? ['globalMemory', 'memoryFile'] : prev))
       return
     }
-    layerScrolledRef.current[3] = false
     setRenderedL3('memoryFile')
     setMobileStack((prev) =>
       prev[1] === 'globalMemory' ? ['data', 'globalMemory', 'memoryFile'] : prev
@@ -926,21 +1308,6 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const backFromMobilePage = () => {
     setMobileStack((prev) => prev.slice(0, -1))
   }
-
-  useEffect(() => {
-    const depth = (isMobile ? Math.min(3, mobileStack.length) : 0) as 0 | 1 | 2 | 3
-    activeDepthRef.current = depth
-    if (depth < 1) {
-      layerScrolledRef.current[1] = false
-    }
-    if (depth < 2) {
-      layerScrolledRef.current[2] = false
-    }
-    if (depth < 3) {
-      layerScrolledRef.current[3] = false
-    }
-    syncHeaderDivider()
-  }, [isMobile, mobileStack.length, open, syncHeaderDivider])
 
   useEffect(() => {
     if (!memoryEnabled) {
@@ -965,6 +1332,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       !visible ||
       hasL1 ||
       l1Presence.mounted ||
+      hasSearchQuery ||
       prefersReducedMotion()
     ) {
       tiltTargetRef.current.x = 0
@@ -1002,9 +1370,259 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     visible,
     hasL1,
     l1Presence.mounted,
+    hasSearchQuery,
     wakeTiltLoop,
     getMobileParallaxTargets,
   ])
+
+  const openMobileSettingStack = (stack: MobileSubPage[], focusId?: string) => {
+    setRenderedL1((stack[0] as MobileRootSubPage | undefined) ?? null)
+    setRenderedL2((stack[1] as MobileL2SubPage | undefined) ?? null)
+    setRenderedL3(stack[2] === 'memoryFile' ? 'memoryFile' : null)
+    setMobileStack(stack)
+    if (focusId) {
+      setPendingFocusSettingId(focusId)
+    }
+  }
+
+  const handleSelectSearchHit = (id: SettingsSearchItemId) => {
+    searchInputRef.current?.blur()
+    dismissKeyboard()
+
+    if (isMobile) {
+      switch (id) {
+        case 'apiKey':
+          openMobileSettingStack(['apiKey'], 'apiKey')
+          return
+        case 'imageModels':
+          openMobileSettingStack(['apiKey', 'imageModels'])
+          return
+        case 'theme':
+          setThemeTrigger((n) => n + 1)
+          return
+        case 'locale':
+          setLocaleTrigger((n) => n + 1)
+          return
+        case 'accountAvatar':
+          avatarPicker.openPickerOrMenu()
+          return
+        case 'accountCover':
+          coverPicker.openPickerOrMenu()
+          return
+        case 'globalMemory':
+          openMobileMemory()
+          return
+        case 'memoryFile':
+          if (!memoryEnabled) {
+            openMobileMemory()
+          } else {
+            openMobileSettingStack(
+              __BETA__ ? ['globalMemory', 'memoryFile'] : ['data', 'globalMemory', 'memoryFile']
+            )
+          }
+          return
+        case 'historyImport':
+        case 'historyImportFromUrl':
+        case 'snapshotImport':
+          openMobileSettingStack([__BETA__ ? 'importSessions' : 'data'], id)
+          return
+        case 'exportAll':
+        case 'snapshotExport':
+        case 'deleteAllSessions':
+          openMobileSettingStack([__BETA__ ? 'exportInfo' : 'data'], id)
+          return
+        case 'personalCenter':
+          openMobileSubPage('personalCenter')
+          return
+        case 'nickname':
+        case 'nicknameForReply':
+          openMobileSettingStack(['nickname'], id)
+          return
+        case 'appBackground':
+          openMobileSubPage('appBackground')
+          return
+        case 'chatBackground':
+        case 'chatParallax':
+          openMobileSettingStack(['appBackground', 'chatBackground'], id)
+          return
+        case 'liveAvatar':
+          openMobileSubPage('liveAvatar')
+          return
+        case 'systemPrompt':
+        case 'fastSystemPrompt':
+        case 'expertSystemPrompt':
+        case 'rpSystemPrompt':
+          openMobileSettingStack(['systemPrompt'], id === 'systemPrompt' ? undefined : id)
+          return
+        case 'voiceBroadcast':
+        case 'autoReadAloud':
+        case 'ttsVoice':
+          openMobileSettingStack(['voiceBroadcast'], id === 'voiceBroadcast' ? undefined : id)
+          return
+        case 'videoUpload':
+        case 'videoAudio':
+        case 'quickCameraShortcut':
+          openMobileSettingStack(['videoUpload'], id)
+          return
+        case 'location':
+        case 'locationManual':
+        case 'aiLocation':
+          openMobileSettingStack(['location'], id === 'location' ? undefined : id)
+          return
+      }
+    }
+
+    setSearchQuery('')
+    switch (id) {
+      case 'theme':
+      case 'locale':
+      case 'ttsVoice':
+      case 'autoReadAloud':
+      case 'locationManual':
+      case 'aiLocation':
+      case 'fastSystemPrompt':
+      case 'expertSystemPrompt':
+      case 'rpSystemPrompt':
+      case 'videoUpload':
+      case 'videoAudio':
+        setSection('general')
+        setDesktopSubPage(null)
+        setPendingFocusSettingId(id)
+        return
+      case 'voiceBroadcast':
+        setSection('general')
+        setDesktopSubPage(null)
+        setPendingFocusSettingId('ttsVoice')
+        return
+      case 'location':
+        setSection('general')
+        setDesktopSubPage(null)
+        setPendingFocusSettingId('locationManual')
+        return
+      case 'systemPrompt':
+        setSection('general')
+        setDesktopSubPage(null)
+        setPendingFocusSettingId('fastSystemPrompt')
+        return
+      case 'nickname':
+      case 'nicknameForReply':
+      case 'historyImport':
+      case 'historyImportFromUrl':
+      case 'snapshotImport':
+      case 'exportAll':
+      case 'snapshotExport':
+      case 'deleteAllSessions':
+        setSection('data')
+        setDesktopSubPage(null)
+        setPendingFocusSettingId(id)
+        return
+      case 'apiKey':
+        setSection('data')
+        setDesktopSubPage('apiKey')
+        setPendingFocusSettingId('apiKey')
+        return
+      case 'imageModels':
+        setSection('data')
+        setDesktopSubPage('imageModels')
+        return
+      case 'accountAvatar':
+        setSection('data')
+        setDesktopSubPage(null)
+        avatarPicker.openPickerOrMenu()
+        return
+      case 'accountCover':
+        setSection('data')
+        setDesktopSubPage(null)
+        coverPicker.openPickerOrMenu()
+        return
+      case 'personalCenter':
+        setSection('data')
+        setDesktopSubPage('personalCenter')
+        return
+      case 'appBackground':
+        setSection('data')
+        setDesktopSubPage('appBackground')
+        return
+      case 'chatBackground':
+      case 'chatParallax':
+        setSection('data')
+        setDesktopSubPage('chatBackground')
+        setPendingFocusSettingId(id)
+        return
+      case 'liveAvatar':
+        setSection('data')
+        setDesktopSubPage('liveAvatar')
+        return
+      case 'globalMemory':
+        setSection('data')
+        setDesktopSubPage('globalMemory')
+        return
+      case 'memoryFile':
+        setSection('data')
+        setDesktopSubPage(memoryEnabled ? 'memoryFile' : 'globalMemory')
+        return
+      case 'quickCameraShortcut':
+        return
+    }
+  }
+
+  const safeDesktopSearchIndex =
+    searchHits.length > 0 ? Math.min(desktopSearchActiveIndex, searchHits.length - 1) : 0
+
+  const handleMainTouchStart = (clientY: number | undefined) => {
+    mainTouchStartYRef.current =
+      document.activeElement === searchInputRef.current && clientY !== undefined ? clientY : null
+  }
+
+  const handleMainTouchMove = (clientY: number | undefined) => {
+    const startY = mainTouchStartYRef.current
+    if (startY !== null && clientY !== undefined && Math.abs(clientY - startY) > 10) {
+      mainTouchStartYRef.current = null
+      searchInputRef.current?.blur()
+      dismissKeyboard()
+    }
+  }
+
+  const handleMainTouchEnd = () => {
+    mainTouchStartYRef.current = null
+  }
+
+  const handleDesktopSearchKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.nativeEvent.isComposing) {
+      return
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (searchHits.length === 0) {
+        return
+      }
+      event.preventDefault()
+      const delta = event.key === 'ArrowDown' ? 1 : -1
+      setDesktopSearchActiveIndex(
+        (prev) => (Math.min(prev, searchHits.length - 1) + delta + searchHits.length) % searchHits.length
+      )
+      requestAnimationFrame(() => {
+        desktopSearchListRef.current
+          ?.querySelector<HTMLElement>('[data-search-active="true"]')
+          ?.scrollIntoView({ block: 'nearest' })
+      })
+      return
+    }
+    if (event.key === 'Enter') {
+      if (showDesktopSearchResults && searchHits.length > 0) {
+        event.preventDefault()
+        const hit = searchHits[safeDesktopSearchIndex]
+        if (hit) {
+          handleSelectSearchHit(hit.item.id)
+        }
+      }
+      return
+    }
+    if (event.key === 'Escape' && searchQuery) {
+      event.preventDefault()
+      event.nativeEvent.stopImmediatePropagation()
+      setSearchQuery('')
+    }
+  }
 
   const handleFloatingAvatarClick = () => {
     if (collapseProgressRef.current > 0.55) {
@@ -1014,6 +1632,54 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     avatarPicker.openPickerOrMenu()
   }
 
+  const mobileApiKeyEntry = (
+    <MobileActionCard
+      embedded
+      label={t('apiKeyLabel')}
+      right={<span className={styles.mobileNavRight}><IconChevronRightOutline14 /></span>}
+      onAction={() => openMobileSubPage('apiKey')}
+    />
+  )
+
+  const renderApiKeyPage = () =>
+    isMobile ? (
+      <div className={clsx(styles.content, styles.mobileLocationContent)}>
+        <div className={styles.mobileCard}>
+          <ApiKeySetting />
+          <MobileActionCard
+            embedded
+            dataSettingId="imageModels"
+            label={t('imageGenerationSettings')}
+            right={
+              <span className={styles.mobileNavRight}>
+                <IconChevronRightOutline14 />
+              </span>
+            }
+            onAction={() => openMobileSettingStack(['apiKey', 'imageModels'])}
+          />
+        </div>
+      </div>
+    ) : (
+      <div className={styles.desktopSubScroll}>
+        <ApiKeySetting />
+        <SettingCell
+          dataSettingId="imageModels"
+          label={t('imageGenerationSettings')}
+          status={null}
+          action={
+            <Button
+              variant="outlined"
+              size="m"
+              className={styles.cellButton}
+              onClick={() => setDesktopSubPage('imageModels')}
+            >
+              {t('memoryManage')}
+            </Button>
+          }
+        />
+      </div>
+    )
+
   const renderBetaMobileGroups = (glassDataCard: boolean) => (
     <>
       <div className={styles.mobileGroupTitle}>{t('settingDialogAsideDataOptionLabel')}</div>
@@ -1021,7 +1687,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         ref={glassDataCard ? dataCardRef : undefined}
         className={clsx(styles.mobileCard, glassDataCard && styles.mobileGlassCard)}
       >
-        <ApiKeySetting />
+        {mobileApiKeyEntry}
         <MobileActionCard
           embedded
           label={t('globalMemory')}
@@ -1122,8 +1788,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       </div>
       <div className={styles.mobileGroupTitle}>{t('settingGroupApp')}</div>
       <div className={styles.mobileCard}>
-        <MobileLocaleSetting />
-        <MobileThemeSetting />
+        <MobileLocaleSetting openTrigger={localeTrigger} />
+        <MobileThemeSetting openTrigger={themeTrigger} />
         <MobileLocationNavRow onOpen={() => openMobileSubPage('location')} />
       </div>
       {APP_VERSION ? <div className={styles.version}>{`v${APP_VERSION}`}</div> : null}
@@ -1134,116 +1800,51 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     <>
       <Modal
         dialogRef={dialogRef}
-        title={
-          isMobile ? (
-            <div className={styles.mobileSubHeader}>
-              {betaMobile ? (
-                <>
-                  <div
-                    ref={headerBgRef}
-                    aria-hidden="true"
-                    className={clsx(
-                      styles.mobileHeaderBackdrop,
-                      (l1Presence.visible || !immersiveMobile) && styles.mobileHeaderBackdropSolid
-                    )}
-                  />
-                  <div
-                    ref={headerDividerRef}
-                    aria-hidden="true"
-                    className={styles.mobileHeaderDivider}
-                  />
-                </>
-              ) : null}
+        title={t('settings')}
+        headerClassName={isMobile ? styles.mobileModalHeaderHidden : undefined}
+        footer={
+          !isMobile ? (
+            <div className={styles.desktopSearchRow}>
+              <div className={styles.desktopSearchField}>
+                <IconSearchOutline16 />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  className={styles.desktopSearchInput}
+                  value={searchQuery}
+                  placeholder={t('settingsSearchPlaceholder')}
+                  aria-label={t('settingsSearchPlaceholder')}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  onKeyDown={handleDesktopSearchKeyDown}
+                />
+              </div>
               <button
-                ref={backButtonRef}
                 type="button"
+                tabIndex={hasSearchInput ? 0 : -1}
+                disabled={!hasSearchInput}
+                aria-hidden={!hasSearchInput || undefined}
+                aria-label={t('cancel')}
                 className={clsx(
-                  styles.mobileBackButton,
-                  immersiveMobile && !l1Presence.visible && styles.mobileBackButtonOverlay
+                  styles.desktopSearchCancelButton,
+                  hasSearchInput && styles.desktopSearchCancelButtonVisible
                 )}
-                aria-label={t(hasL1 ? 'back' : 'close')}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => {
-                  if (hasL1) {
-                    backFromMobilePage()
-                  } else if (!historyDelete.busy) {
-                    closeSettings()
-                  }
+                  setSearchQuery('')
+                  searchInputRef.current?.focus({ preventScroll: true })
                 }}
               >
-                <IconChevronRightOutline14 />
+                <IconCloseOutline16 />
               </button>
-              <span className={styles.mobileTitleStack}>
-                <span
-                  aria-hidden={hasL1}
-                  className={clsx(
-                    styles.mobileTitleItem,
-                    l1Presence.visible ? styles.mobileTitleExitLeft : styles.mobileTitleActive
-                  )}
-                >
-                  {immersiveMobile ? (
-                    <span ref={rootTitleRef} className={styles.mobileRootTitleInner}>
-                      {t('settings')}
-                    </span>
-                  ) : (
-                    t('settings')
-                  )}
-                </span>
-                {l1Presence.mounted && renderedL1 ? (
-                  <span
-                    aria-hidden={!hasL1 || hasL2}
-                    className={clsx(
-                      styles.mobileTitleItem,
-                      l2Presence.visible
-                        ? styles.mobileTitleExitLeft
-                        : l1Presence.visible
-                          ? styles.mobileTitleActive
-                          : styles.mobileTitleEnterRight
-                    )}
-                  >
-                    {t(MOBILE_SUB_TITLE_KEY[renderedL1])}
-                  </span>
-                ) : null}
-                {l2Presence.mounted && renderedL2 ? (
-                  <span
-                    aria-hidden={!hasL2 || hasL3}
-                    className={clsx(
-                      styles.mobileTitleItem,
-                      l3Presence.visible
-                        ? styles.mobileTitleExitLeft
-                        : l2Presence.visible
-                          ? styles.mobileTitleActive
-                          : styles.mobileTitleEnterRight
-                    )}
-                  >
-                    {t(MOBILE_SUB_TITLE_KEY[renderedL2])}
-                  </span>
-                ) : null}
-                {l3Presence.mounted && renderedL3 ? (
-                  <span
-                    aria-hidden={!hasL3}
-                    className={clsx(
-                      styles.mobileTitleItem,
-                      l3Presence.visible ? styles.mobileTitleActive : styles.mobileTitleEnterRight
-                    )}
-                  >
-                    {t(MOBILE_SUB_TITLE_KEY[renderedL3])}
-                  </span>
-                ) : null}
-              </span>
             </div>
-          ) : (
-            t('settings')
-          )
+          ) : undefined
         }
+        footerClassName={!isMobile ? styles.desktopSearchFooter : undefined}
         closable={!isMobile}
         visible={visible}
         fullscreen={isMobile}
         overlayClassName={clsx(styles.settingsOverlay, visible && styles.settingsOverlayVisible)}
-        className={clsx(
-          styles.dialog,
-          visible && styles.dialogVisible,
-          betaMobile && styles.dialogImmersive
-        )}
+        className={clsx(styles.dialog, visible && styles.dialogVisible)}
         mainClassName={styles.dialogMain}
         onClose={() => {
           if (historyDelete.busy) {
@@ -1253,70 +1854,15 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
             backFromMobilePage()
             return
           }
+          if (isMobile && hasSearchQuery) {
+            exitMobileSearch()
+            return
+          }
           closeSettings()
         }}
       >
         {isMobile ? (
           <div className={styles.mobilePageViewport}>
-            {immersiveMobile ? (
-              <div
-                className={clsx(
-                  styles.floatingAvatarLayer,
-                  l1Presence.visible && styles.floatingAvatarLayerHidden
-                )}
-                aria-hidden={hasL1 || undefined}
-              >
-                <div
-                  ref={floatingAvatarRef}
-                  className={clsx(
-                    styles.floatingAvatarAnchor,
-                    !hasAccountLabel && styles.floatingAvatarAnchorLarge
-                  )}
-                >
-                  <div
-                    ref={avatarShadowRef}
-                    className={styles.heroAvatarShadow}
-                    aria-hidden="true"
-                  />
-                  <div ref={avatar3dRef} className={styles.heroAvatar3d}>
-                    <button
-                      type="button"
-                      className={styles.floatingAvatarHit}
-                      aria-label={t('accountChangeAvatar')}
-                      onClick={handleFloatingAvatarClick}
-                    >
-                      <AccountAvatar
-                        src={account.avatarDataUrl}
-                        className={styles.heroAvatarCircle}
-                        iconClassName={styles.heroAvatarDefaultIcon}
-                      />
-                      <span
-                        ref={avatarSheenRef}
-                        className={styles.heroAvatarSheen}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </div>
-                  <button
-                    ref={editBadgeRef}
-                    type="button"
-                    className={clsx(
-                      styles.heroAvatarEditButton,
-                      account.coverDataUrl && styles.heroEditOnCover
-                    )}
-                    aria-label={t('accountChangeAvatar')}
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      avatarPicker.openPickerOrMenu()
-                    }}
-                  >
-                    <span ref={avatarEditParallaxRef} className={styles.heroParallaxLayer}>
-                      <IconEditOutline16 />
-                    </span>
-                  </button>
-                </div>
-              </div>
-            ) : null}
             <div
               ref={mobileMainRef}
               className={clsx(
@@ -1325,6 +1871,111 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
               )}
               aria-hidden={hasL1}
             >
+              <div className={styles.mobileMainHeader}>
+                <div
+                  ref={headerBgRef}
+                  aria-hidden="true"
+                  className={clsx(
+                    styles.mobileHeaderBackdrop,
+                    (!immersiveMobile || hasSearchQuery) && styles.mobileHeaderBackdropSolid
+                  )}
+                />
+                <div className={styles.mobileSubHeader}>
+                  <button
+                    ref={backButtonRef}
+                    type="button"
+                    className={clsx(
+                      styles.mobileBackButton,
+                      immersiveMobile && !hasSearchQuery && styles.mobileBackButtonOverlay,
+                      hasSearchQuery && styles.mobileBackButtonForceSolid
+                    )}
+                    aria-label={t(hasSearchQuery ? 'back' : 'close')}
+                    onClick={() => {
+                      if (hasSearchQuery) {
+                        exitMobileSearch()
+                      } else if (!historyDelete.busy) {
+                        closeSettings()
+                      }
+                    }}
+                  >
+                    <IconChevronRightOutline14 />
+                  </button>
+                  <span className={styles.mobileHeaderTitle}>
+                    {immersiveMobile ? (
+                      <span
+                        ref={rootTitleRef}
+                        className={clsx(
+                          styles.mobileRootTitleInner,
+                          hasSearchQuery && styles.mobileRootTitleForceVisible
+                        )}
+                      >
+                        {t('settings')}
+                      </span>
+                    ) : (
+                      t('settings')
+                    )}
+                  </span>
+                </div>
+              </div>
+              {immersiveMobile ? (
+                <div
+                  className={clsx(
+                    styles.floatingAvatarLayer,
+                    hasSearchQuery && styles.floatingAvatarLayerHidden
+                  )}
+                  aria-hidden={hasSearchQuery || undefined}
+                >
+                  <div
+                    ref={floatingAvatarRef}
+                    className={clsx(
+                      styles.floatingAvatarAnchor,
+                      !hasAccountLabel && styles.floatingAvatarAnchorLarge
+                    )}
+                  >
+                    <div
+                      ref={avatarShadowRef}
+                      className={styles.heroAvatarShadow}
+                      aria-hidden="true"
+                    />
+                    <div ref={avatar3dRef} className={styles.heroAvatar3d}>
+                      <button
+                        type="button"
+                        className={styles.floatingAvatarHit}
+                        aria-label={t('accountChangeAvatar')}
+                        onClick={handleFloatingAvatarClick}
+                      >
+                        <AccountAvatar
+                          src={account.avatarDataUrl}
+                          className={styles.heroAvatarCircle}
+                          iconClassName={styles.heroAvatarDefaultIcon}
+                        />
+                        <span
+                          ref={avatarSheenRef}
+                          className={styles.heroAvatarSheen}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </div>
+                    <button
+                      ref={editBadgeRef}
+                      type="button"
+                      className={clsx(
+                        styles.heroAvatarEditButton,
+                        account.coverDataUrl && styles.heroEditOnCover
+                      )}
+                      aria-label={t('accountChangeAvatar')}
+                      onClick={(event) => {
+                        event.stopPropagation()
+                        avatarPicker.openPickerOrMenu()
+                      }}
+                    >
+                      <span ref={avatarEditParallaxRef} className={styles.heroParallaxLayer}>
+                        <IconEditOutline16 />
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               {immersiveMobile ? (
                 <>
                   <div ref={heroBgRef} className={styles.mobileHeroBackdrop} aria-hidden="true">
@@ -1345,8 +1996,12 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   </div>
                   <div
                     ref={mobileScrollRef}
+                    aria-hidden={(hasSearchQuery && !hasL1) || undefined}
                     className={styles.mobileImmersiveScroll}
                     onScroll={(event) => handleImmersiveScroll(event.currentTarget.scrollTop)}
+                    onTouchStart={(event) => handleMainTouchStart(event.touches[0]?.clientY)}
+                    onTouchMove={(event) => handleMainTouchMove(event.touches[0]?.clientY)}
+                    onTouchEnd={handleMainTouchEnd}
                   >
                     <div className={styles.mobileHeroSpacer}>
                       {hasAccountLabel ? (
@@ -1398,26 +2053,28 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
               ) : betaMobile ? (
                 <div
                   ref={mobilePlainScrollRef}
+                  aria-hidden={(hasSearchQuery && !hasL1) || undefined}
                   className={clsx(styles.content, styles.mobilePlainScroll)}
-                  onScroll={(event) => {
-                    const target = event.currentTarget
-                    const scrolled =
-                      target.scrollTop > 2 && target.scrollHeight > target.clientHeight + 1
-                    if (layerScrolledRef.current[0] !== scrolled) {
-                      layerScrolledRef.current[0] = scrolled
-                      syncHeaderDivider()
-                    }
-                  }}
+                  onTouchStart={(event) => handleMainTouchStart(event.touches[0]?.clientY)}
+                  onTouchMove={(event) => handleMainTouchMove(event.touches[0]?.clientY)}
+                  onTouchEnd={handleMainTouchEnd}
                 >
                   {renderBetaMobileGroups(false)}
                 </div>
               ) : (
-                <div className={styles.content}>
+                <div
+                  ref={mobilePlainScrollRef}
+                  aria-hidden={(hasSearchQuery && !hasL1) || undefined}
+                  className={clsx(styles.content, styles.mobilePlainScroll)}
+                  onTouchStart={(event) => handleMainTouchStart(event.touches[0]?.clientY)}
+                  onTouchMove={(event) => handleMainTouchMove(event.touches[0]?.clientY)}
+                  onTouchEnd={handleMainTouchEnd}
+                >
                   <div className={styles.mobileGroupTitle}>
                     {t('settingDialogAsideDataOptionLabel')}
                   </div>
                   <div className={styles.mobileCard}>
-                    <ApiKeySetting />
+                    {mobileApiKeyEntry}
                     <button
                       type="button"
                       className={styles.mobileNavRow}
@@ -1431,8 +2088,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   </div>
                   <div className={styles.mobileGroupTitle}>{t('settingGroupApp')}</div>
                   <div className={styles.mobileCard}>
-                    <MobileLocaleSetting />
-                    <MobileThemeSetting />
+                    <MobileLocaleSetting openTrigger={localeTrigger} />
+                    <MobileThemeSetting openTrigger={themeTrigger} />
                     <MobileLocationNavRow onOpen={() => openMobileSubPage('location')} />
                   </div>
                   <div className={styles.mobileGroupTitle}>{t('settingGroupChat')}</div>
@@ -1462,19 +2119,171 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   {APP_VERSION ? <div className={styles.version}>{`v${APP_VERSION}`}</div> : null}
                 </div>
               )}
+              {mobileSearchPresence.mounted ? (
+                <div
+                  className={clsx(
+                    styles.mobileSearchOverlay,
+                    mobileSearchPresence.visible && styles.mobileSearchOverlayVisible
+                  )}
+                >
+                  <div
+                    className={styles.mobileSearchScroll}
+                    onTouchStart={(event) => {
+                      mobileSearchTouchStartYRef.current = event.touches[0]?.clientY ?? null
+                    }}
+                    onTouchMove={(event) => {
+                      const startY = mobileSearchTouchStartYRef.current
+                      const currentY = event.touches[0]?.clientY
+                      if (
+                        startY !== null &&
+                        currentY !== undefined &&
+                        Math.abs(currentY - startY) > 10
+                      ) {
+                        mobileSearchTouchStartYRef.current = null
+                        searchInputRef.current?.blur()
+                        dismissKeyboard()
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      mobileSearchTouchStartYRef.current = null
+                    }}
+                  >
+                    {searchHits.length === 0 ? (
+                      <div className={styles.mobileSearchPrompt}>
+                        <div>{t('settingsSearchNoResult')}</div>
+                        <div className={styles.desktopSearchEmptyHint}>
+                          {t('settingsSearchNoResultHint')}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className={styles.mobileSearchCard}>
+                        {searchHits.map((hit) => (
+                          <button
+                            key={hit.item.id}
+                            type="button"
+                            className={clsx(
+                              styles.mobileSearchRow,
+                              hit.item.danger && styles.mobileSearchRowDanger
+                            )}
+                            onClick={() => handleSelectSearchHit(hit.item.id)}
+                          >
+                            <span className={styles.mobileSearchRowBody}>
+                              <span className={styles.mobileSearchRowTitle}>
+                                <SearchHighlightText segments={hit.titleSegments} />
+                              </span>
+                              {hit.item.path ? (
+                                <span className={styles.mobileSearchRowPath}>
+                                  <SearchHighlightText segments={hit.pathSegments} />
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className={styles.mobileNavRight}>
+                              {hit.item.valueText ? (
+                                <span className={styles.mobileNavValue}>
+                                  {hit.item.valueText}
+                                </span>
+                              ) : null}
+                              <IconChevronRightOutline14 />
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : null}
+              <div ref={mobileSearchBarRef} className={styles.mobileSearchDock}>
+                <div
+                  aria-hidden={!showMobileSearchBar || undefined}
+                  className={clsx(
+                    styles.mobileSearchDockInner,
+                    showMobileSearchBar && styles.mobileSearchDockInnerVisible
+                  )}
+                >
+                  <div
+                    className={styles.mobileSearchField}
+                    onTouchStart={prewarmSearchImeLayer}
+                    onPointerDown={prewarmSearchImeLayer}
+                    onClick={(event) => {
+                      if (event.target !== searchInputRef.current) {
+                        searchInputRef.current?.focus({ preventScroll: true })
+                      }
+                    }}
+                  >
+                    <IconSearchOutline16 />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      enterKeyHint="search"
+                      tabIndex={showMobileSearchBar ? 0 : -1}
+                      className={styles.mobileSearchInput}
+                      value={searchQuery}
+                      placeholder={t('settingsSearchPlaceholder')}
+                      aria-label={t('settingsSearchPlaceholder')}
+                      onFocus={() => {
+                        prewarmSearchImeLayer()
+                        setMobileSearchFocused(true)
+                        requestAnimationFrame(resetSearchAncestorScroll)
+                      }}
+                      onBlur={() => setMobileSearchFocused(false)}
+                      onChange={(event) => setSearchQuery(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) {
+                          return
+                        }
+                        if (event.key === 'Enter') {
+                          event.preventDefault()
+                          searchInputRef.current?.blur()
+                          dismissKeyboard()
+                        } else if (event.key === 'Escape' && showMobileCancel) {
+                          event.preventDefault()
+                          event.nativeEvent.stopImmediatePropagation()
+                          exitMobileSearch()
+                        }
+                      }}
+                    />
+                  </div>
+                  <div
+                    className={clsx(
+                      styles.mobileSearchCancelWrap,
+                      showMobileCancel && styles.mobileSearchCancelWrapVisible
+                    )}
+                  >
+                    <button
+                      type="button"
+                      tabIndex={showMobileCancel ? 0 : -1}
+                      disabled={!showMobileCancel}
+                      aria-hidden={!showMobileCancel || undefined}
+                      aria-label={t('cancel')}
+                      className={clsx(
+                        styles.mobileSearchCancelButton,
+                        showMobileCancel && styles.mobileSearchCancelButtonVisible
+                      )}
+                      onPointerDown={(event) => event.preventDefault()}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={exitMobileSearch}
+                    >
+                      <IconCloseOutline16 />
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
             {l1Presence.mounted && renderedL1 ? (
               <MobileSubLayer
+                title={t(MOBILE_SUB_TITLE_KEY[renderedL1])}
                 visible={l1Presence.visible}
                 pushed={l2Presence.visible}
                 level={1}
-                onScrolledChange={handleSubLayerScrolledChange}
+                onBack={backFromMobilePage}
               >
                 {renderedL1 === 'data' ? (
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} />
+                    <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
+                    <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
                     {__BETA__ ? (
                       <MobileActionCard
                         label={t('globalMemory')}
@@ -1488,11 +2297,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     ) : null}
                     <MobileActionCard
                       danger
+                      dataSettingId="deleteAllSessions"
                       label={t('deleteAllSessions')}
                       disabled={historyBusy}
                       onAction={historyDelete.open}
                     />
                   </div>
+                ) : renderedL1 === 'apiKey' ? (
+                  renderApiKeyPage()
                 ) : renderedL1 === 'personalCenter' ? (
                   <PersonalCenterPage />
                 ) : renderedL1 === 'nickname' ? (
@@ -1505,12 +2317,15 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} />
+                    <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                   </div>
                 ) : renderedL1 === 'exportInfo' ? (
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ExportHistory disabled={historyBusy} />
+                    <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
                     <MobileActionCard
                       danger
+                      dataSettingId="deleteAllSessions"
                       label={t('deleteAllSessions')}
                       disabled={historyBusy}
                       onAction={historyDelete.open}
@@ -1541,15 +2356,18 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
             ) : null}
             {l2Presence.mounted && renderedL2 ? (
               <MobileSubLayer
+                title={t(MOBILE_SUB_TITLE_KEY[renderedL2])}
                 visible={l2Presence.visible}
                 pushed={l3Presence.visible}
                 level={2}
-                onScrolledChange={handleSubLayerScrolledChange}
+                onBack={backFromMobilePage}
               >
                 {renderedL2 === 'memoryFile' ? (
                   <MemoryFilePage disabled={historyBusy} />
                 ) : renderedL2 === 'chatBackground' ? (
                   <ChatBackgroundPage />
+                ) : renderedL2 === 'imageModels' ? (
+                  <ImageModelsPage />
                 ) : (
                   <GlobalMemoryPage disabled={historyBusy} onOpenFile={openMobileMemoryFile} />
                 )}
@@ -1557,10 +2375,11 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
             ) : null}
             {l3Presence.mounted && renderedL3 ? (
               <MobileSubLayer
+                title={t(MOBILE_SUB_TITLE_KEY[renderedL3])}
                 visible={l3Presence.visible}
                 pushed={false}
                 level={3}
-                onScrolledChange={handleSubLayerScrolledChange}
+                onBack={backFromMobilePage}
               >
                 <MemoryFilePage disabled={historyBusy} />
               </MobileSubLayer>
@@ -1574,9 +2393,15 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   key={item.value}
                   type="button"
                   role="tab"
-                  aria-selected={section === item.value}
-                  className={clsx(styles.navItem, section === item.value && styles.navItemActive)}
+                  aria-selected={!showDesktopSearchResults && section === item.value}
+                  className={clsx(
+                    styles.navItem,
+                    !showDesktopSearchResults &&
+                      section === item.value &&
+                      styles.navItemActive
+                  )}
                   onClick={() => {
+                    setSearchQuery('')
                     setSection(item.value)
                     setDesktopSubPage(null)
                   }}
@@ -1587,7 +2412,63 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
               ))}
               {APP_VERSION ? <div className={styles.version}>{`v${APP_VERSION}`}</div> : null}
             </div>
-            {section === 'data' && desktopSubPage ? (
+            {showDesktopSearchResults ? (
+              <div role="tabpanel" className={styles.desktopSearchResults}>
+                {searchHits.length === 0 ? (
+                  <div className={styles.desktopSearchEmpty}>
+                    <div>{t('settingsSearchNoResult')}</div>
+                    <div className={styles.desktopSearchEmptyHint}>
+                      {t('settingsSearchNoResultHint')}
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className={styles.desktopSearchHeader}>
+                      <span>{t('settingsSearchPlaceholder')}</span>
+                      <span>{searchHits.length}</span>
+                    </div>
+                    <div ref={desktopSearchListRef} className={styles.desktopSearchList}>
+                      {searchHits.map((hit, index) => {
+                        const active = index === safeDesktopSearchIndex
+                        return (
+                          <button
+                            key={hit.item.id}
+                            type="button"
+                            data-search-active={active ? 'true' : undefined}
+                            className={clsx(
+                              styles.desktopSearchItem,
+                              active && styles.desktopSearchItemActive,
+                              hit.item.danger && styles.desktopSearchItemDanger
+                            )}
+                            onMouseEnter={() => setDesktopSearchActiveIndex(index)}
+                            onClick={() => handleSelectSearchHit(hit.item.id)}
+                          >
+                            <span className={styles.desktopSearchItemMain}>
+                              <span className={styles.desktopSearchItemTitle}>
+                                <SearchHighlightText segments={hit.titleSegments} />
+                              </span>
+                              {hit.item.path ? (
+                                <span className={styles.desktopSearchItemPath}>
+                                  <SearchHighlightText segments={hit.pathSegments} />
+                                </span>
+                              ) : null}
+                            </span>
+                            <span className={styles.desktopSearchItemRight}>
+                              {hit.item.valueText ? (
+                                <span className={styles.desktopSearchValue}>
+                                  {hit.item.valueText}
+                                </span>
+                              ) : null}
+                              <IconChevronRightOutline14 />
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : section === 'data' && desktopSubPage ? (
               <div role="tabpanel" className={styles.desktopSubPanel}>
                 <div className={styles.desktopSubHeader}>
                   <IconButton
@@ -1602,7 +2483,9 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                           ? 'globalMemory'
                           : desktopSubPage === 'chatBackground'
                             ? 'appBackground'
-                            : null
+                            : desktopSubPage === 'imageModels'
+                              ? 'apiKey'
+                              : null
                       )
                     }
                   />
@@ -1625,6 +2508,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   />
                 ) : desktopSubPage === 'liveAvatar' ? (
                   <LiveAvatarPage />
+                ) : desktopSubPage === 'apiKey' ? (
+                  renderApiKeyPage()
+                ) : desktopSubPage === 'imageModels' ? (
+                  <ImageModelsPage />
                 ) : (
                   <ChatBackgroundPage />
                 )}
@@ -1658,6 +2545,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                           />
                         ) : null}
                         <SettingCell
+                          dataSettingId="personalCenter"
                           label={t('settingsPersonalCenter')}
                           status={null}
                           action={
@@ -1674,6 +2562,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                         <NicknameSetting />
                         <NicknameForReplySetting />
                         <SettingCell
+                          dataSettingId="appBackground"
                           label={t('settingsAppBackground')}
                           status={null}
                           action={
@@ -1688,6 +2577,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                           }
                         />
                         <SettingCell
+                          dataSettingId="liveAvatar"
                           label={t('settingsLiveAvatar')}
                           status={null}
                           action={
@@ -1703,12 +2593,28 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                         />
                       </>
                     ) : null}
-                    <ApiKeySetting />
+                    <SettingCell
+                      label={t('apiKeyLabel')}
+                      status={null}
+                      action={
+                        <Button
+                          variant="outlined"
+                          size="m"
+                          className={styles.cellButton}
+                          onClick={() => setDesktopSubPage('apiKey')}
+                        >
+                          {t('memoryManage')}
+                        </Button>
+                      }
+                    />
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} />
+                    <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
+                    <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
                     {__BETA__ ? (
                       <SettingCell
+                        dataSettingId="globalMemory"
                         label={t('globalMemory')}
                         status={null}
                         action={
@@ -1724,6 +2630,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                       />
                     ) : null}
                     <SettingCell
+                      dataSettingId="deleteAllSessions"
                       label={t('deleteAllSessions')}
                       status={null}
                       action={
@@ -1748,6 +2655,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       <AccountImagePickerControls picker={avatarPicker} />
       <AccountImagePickerControls picker={coverPicker} />
       <ImportConfirm historyImport={historyImport} />
+      <ImportConfirm historyImport={snapshot} snapshot disabled={historyBusy} />
       <UrlImportDialog urlImport={historyUrlImport} />
       <DeleteAllConfirm historyDelete={historyDelete} />
     </>
@@ -1906,7 +2814,12 @@ const NicknameSetting = ({
   return (
     <>
       {isMobile ? (
-        <button type="button" className={styles.mobileNavRow} onClick={openModal}>
+        <button
+          type="button"
+          data-setting-id="nickname"
+          className={styles.mobileNavRow}
+          onClick={openModal}
+        >
           <span className={styles.label}>{t(mobileLabelKey)}</span>
           <span className={styles.mobileNavRight}>
             <span className={styles.mobileNavValue}>{nickname || t('settingsNicknameNotSet')}</span>
@@ -1915,6 +2828,7 @@ const NicknameSetting = ({
         </button>
       ) : (
         <SettingCell
+          dataSettingId="nickname"
           label={t('settingsNickname')}
           description={nickname || t('settingsNicknameNotSet')}
           status={null}
@@ -1987,7 +2901,7 @@ const NicknameForReplySetting = () => {
 
   if (isMobile) {
     return (
-      <div className={clsx(styles.cell, styles.switchHeader)}>
+      <div data-setting-id="nicknameForReply" className={clsx(styles.cell, styles.switchHeader)}>
         <div className={styles.labelRow}>
           <span className={styles.label}>{label}</span>
           <InfoModalButton ariaLabel={label} description={description} />
@@ -2003,6 +2917,7 @@ const NicknameForReplySetting = () => {
 
   return (
     <SettingCell
+      dataSettingId="nicknameForReply"
       label={label}
       description={description}
       infoAsModal
@@ -2077,6 +2992,7 @@ const LocaleSetting = () => {
   const locale = useSettings((state) => state.locale)
   return (
     <SettingCell
+      dataSettingId="locale"
       label={t('settingsLocalePreference')}
       status={null}
       action={
@@ -2146,6 +3062,7 @@ const MobileTtsVoiceSetting = () => {
     <>
       <button
         type="button"
+        data-setting-id="ttsVoice"
         className={styles.mobileNavRow}
         onClick={() => {
           setDraftVoice(ttsVoice)
@@ -2265,7 +3182,7 @@ const MobileAutoReadAloudSetting = () => {
   const t = useTranslate()
   const autoReadAloud = useSettings((state) => state.autoReadAloud)
   return (
-    <div className={clsx(styles.cell, styles.switchHeader)}>
+    <div data-setting-id="autoReadAloud" className={clsx(styles.cell, styles.switchHeader)}>
       <div className={styles.labelRow}>
         <span className={styles.label}>{t('settingsAutoReadAloud')}</span>
         <InfoModalButton
@@ -2288,6 +3205,7 @@ const TtsVoiceSetting = () => {
   const ttsVoice = useSettings((state) => state.ttsVoice)
   return (
     <SettingCell
+      dataSettingId="ttsVoice"
       label={t('settingsTtsVoice')}
       status={null}
       action={
@@ -2311,6 +3229,7 @@ const AutoReadAloudSetting = () => {
   const autoReadAloud = useSettings((state) => state.autoReadAloud)
   return (
     <SettingCell
+      dataSettingId="autoReadAloud"
       label={t('settingsAutoReadAloud')}
       description={t('settingsAutoReadAloudDesc')}
       status={null}
@@ -2333,7 +3252,7 @@ const VideoSettings = () => {
   const audioLabel = t('settingsVideoAudio')
   return (
     <>
-      <div className={clsx(styles.cell, styles.switchHeader)}>
+      <div data-setting-id="videoUpload" className={clsx(styles.cell, styles.switchHeader)}>
         <div className={styles.labelRow}>
           <span className={styles.label}>{label}</span>
           <InfoModalButton
@@ -2345,6 +3264,7 @@ const VideoSettings = () => {
       </div>
       {hasVideoAudioSupport() ? (
         <SettingCell
+          dataSettingId="videoAudio"
           label={audioLabel}
           description={t('settingsVideoAudioDesc')}
           infoAsModal
@@ -2366,8 +3286,12 @@ const VideoSettings = () => {
 /** 覆盖导入的二次确认，叠在设置弹窗上 */
 const ImportConfirm = ({
   historyImport,
+  snapshot = false,
+  disabled = false,
 }: {
-  historyImport: ReturnType<typeof useHistoryImport>
+  historyImport: Pick<ReturnType<typeof useHistoryImport>, 'file' | 'cancel' | 'confirm'>
+  snapshot?: boolean
+  disabled?: boolean
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
@@ -2377,7 +3301,7 @@ const ImportConfirm = ({
   }
   return (
     <Modal
-      title={t('historyImportConfirmTitle')}
+      title={t(snapshot ? 'snapshotImportConfirmTitle' : 'historyImportConfirmTitle')}
       visible={presence.visible}
       className={styles.importConfirm}
       onClose={historyImport.cancel}
@@ -2389,7 +3313,7 @@ const ImportConfirm = ({
           <Button
             variant="dangerOutlined"
             size="m"
-            disabled={!historyImport.file}
+            disabled={!historyImport.file || disabled}
             onClick={() => void historyImport.confirm()}
           >
             {t('historyImportConfirm')}
@@ -2397,7 +3321,11 @@ const ImportConfirm = ({
         </>
       }
     >
-      <div className={styles.importConfirmText}>{t('historyImportConfirmDescription')}</div>
+      <div className={styles.importConfirmText}>
+        {snapshot
+          ? t('snapshotImportConfirmDescription', { fileName: historyImport.file?.name ?? '' })
+          : t('historyImportConfirmDescription')}
+      </div>
     </Modal>
   )
 }
@@ -2436,17 +3364,29 @@ function MobileRadioSetting<T extends string>({
   title,
   value,
   options,
+  openTrigger = 0,
   onConfirm,
 }: {
   title: string
   value: T
   options: { value: T; label: TranslationKey; lang?: string }[]
+  openTrigger?: number
   onConfirm: (next: T) => void
 }) {
   const t = useTranslate()
   const [modalOpen, setModalOpen] = useState(false)
   const modalPresence = usePresence(modalOpen, 220)
   const [draft, setDraft] = useState<T>(value)
+  const valueRef = useRef(value)
+  valueRef.current = value
+  const lastTriggerRef = useRef(openTrigger)
+  useEffect(() => {
+    if (openTrigger > 0 && openTrigger !== lastTriggerRef.current) {
+      lastTriggerRef.current = openTrigger
+      setDraft(valueRef.current)
+      setModalOpen(true)
+    }
+  }, [openTrigger])
   const currentOption = options.find((item) => item.value === value) ?? options[0]
 
   return (
@@ -2512,7 +3452,7 @@ function MobileRadioSetting<T extends string>({
 }
 
 /** 移动端语言设置：左侧标题，右侧当前语言 + 箭头，点击弹出单选确认框 */
-const MobileLocaleSetting = () => {
+const MobileLocaleSetting = ({ openTrigger = 0 }: { openTrigger?: number }) => {
   const t = useTranslate()
   const locale = useSettings((state) => state.locale)
   return (
@@ -2520,13 +3460,14 @@ const MobileLocaleSetting = () => {
       title={t('settingsLocalePreference')}
       value={locale}
       options={mobileLocaleOptions}
+      openTrigger={openTrigger}
       onConfirm={setLocale}
     />
   )
 }
 
 /** 移动端外观设置：左侧标题，右侧当前值 + 箭头，点击弹出单选确认框 */
-const MobileThemeSetting = () => {
+const MobileThemeSetting = ({ openTrigger = 0 }: { openTrigger?: number }) => {
   const t = useTranslate()
   const themePreference = useSettings((state) => state.themePreference)
   return (
@@ -2534,6 +3475,7 @@ const MobileThemeSetting = () => {
       title={t('avatarMenuSettingsDialogThemeItemLabel')}
       value={themePreference}
       options={mobileThemeOptions}
+      openTrigger={openTrigger}
       onConfirm={setThemePreference}
     />
   )
@@ -2548,7 +3490,7 @@ const ThemeSetting = () => {
   const themePreference = useSettings((state) => state.themePreference)
   const label = t('avatarMenuSettingsDialogThemeItemLabel')
   return (
-    <div className={styles.theme}>
+    <div data-setting-id="theme" className={styles.theme}>
       {label}
       <div role="radiogroup" aria-label={label} className={styles.themeOptions}>
         {themeOptions.map((option) => (
@@ -2590,7 +3532,9 @@ const SettingCell = ({
   infoAsModal = false,
   status,
   statusAction,
+  liveStatus = false,
   action,
+  dataSettingId,
   className,
 }: {
   label: string
@@ -2598,13 +3542,15 @@ const SettingCell = ({
   infoAsModal?: boolean
   status: Status
   statusAction?: ReactNode
+  liveStatus?: boolean
   action: ReactNode
+  dataSettingId?: string
   className?: string
 }) => {
   const t = useTranslate()
   const inlineDescription = infoAsModal ? undefined : description
   return (
-    <div className={clsx(styles.cell, styles.row, className)}>
+    <div data-setting-id={dataSettingId} className={clsx(styles.cell, styles.row, className)}>
       <div className={styles.text}>
         <div className={styles.labelRow}>
           <span className={styles.label}>{label}</span>
@@ -2616,7 +3562,7 @@ const SettingCell = ({
           <div className={clsx(styles.description, status?.error && styles.error)}>
             {status ? (
               <>
-                <span>
+                <span aria-live={liveStatus ? 'polite' : undefined}>
                   {t(status.key, status.reason ? { message: t(status.reason) } : status.params)}
                 </span>
                 {statusAction}
@@ -2714,9 +3660,15 @@ const useHistoryImport = () => {
       useHistoryImportState.setState({
         status: { key: count === 1 ? 'historyImportedOne' : 'historyImported', params: { count } },
       })
-    } catch {
+    } catch (error) {
       useHistoryImportState.setState({
-        status: { key: 'historyImportFailed', error: true },
+        status: {
+          key:
+            error instanceof BackupError && error.key === 'snapshotOfficialRequired'
+              ? error.key
+              : 'historyImportFailed',
+          error: true,
+        },
       })
     } finally {
       useHistoryImportState.setState({ busy: false })
@@ -2763,6 +3715,7 @@ const ImportHistory = ({
         <>
           <MobileActionCard
             embedded
+            dataSettingId="historyImport"
             label={t('historyImport')}
             description={t('historyImportDescription')}
             disabled={disabled}
@@ -2789,6 +3742,7 @@ const ImportHistory = ({
     return (
       <div className={styles.mobileActionGroup}>
         <MobileActionCard
+          dataSettingId="historyImport"
           label={t('historyImport')}
           description={t('historyImportDescription')}
           disabled={disabled}
@@ -2814,6 +3768,7 @@ const ImportHistory = ({
 
   return (
     <SettingCell
+      dataSettingId="historyImport"
       label={t('historyImport')}
       description={t('historyImportDescription')}
       infoAsModal
@@ -2928,6 +3883,7 @@ const ImportHistoryFromUrl = ({
     return (
       <MobileActionCard
         embedded={embedded}
+        dataSettingId="historyImportFromUrl"
         label={t('historyImportFromUrl')}
         description={t('historyImportFromUrlDescription')}
         disabled={disabled}
@@ -2938,6 +3894,7 @@ const ImportHistoryFromUrl = ({
 
   return (
     <SettingCell
+      dataSettingId="historyImportFromUrl"
       label={t('historyImportFromUrl')}
       description={t('historyImportFromUrlDescription')}
       infoAsModal
@@ -3075,6 +4032,261 @@ const exportRecordStatus = (record: ExportRecord | null): Status => {
   }
 }
 
+const OpenExportFolderLink = () => {
+  const t = useTranslate()
+  if (!canOpenExportFolder()) {
+    return null
+  }
+
+  const onClick = () => {
+    if (!openExportFolder()) {
+      showToast({ key: 'historyExportOpenFolderFailed' }, { placement: 'center' })
+    }
+  }
+
+  return (
+    <>
+      {' '}
+      <button type="button" className={styles.inlineActionLink} onClick={onClick}>
+        <span>{t('historyExportOpenFolder')}</span>
+        <span className={styles.inlineActionIcon} aria-hidden="true">
+          <IconRightUpOutline14 />
+        </span>
+      </button>
+    </>
+  )
+}
+
+const useSnapshotState = create(() => ({
+  busy: false,
+  importStatus: null as Status,
+  exportStatus: null as Status,
+}))
+
+const snapshotErrorStatus = (error: unknown, fallback: TranslationKey): Status =>
+  error instanceof BackupError
+    ? { key: error.key, params: error.params, error: true }
+    : { key: fallback, error: true }
+
+const reportSnapshotProgress = (key: 'importStatus' | 'exportStatus') => {
+  let lastPercent = -1
+  let lastWriteTime = -Infinity
+  return (progress: SnapshotProgress) => {
+    let status: Status
+    switch (progress.stage) {
+      case 'preparing':
+        return
+      case 'reading':
+        if (lastPercent === progress.percent) {
+          return
+        }
+        lastPercent = progress.percent
+        status = { key: 'snapshotImportingProgress', params: { percent: progress.percent } }
+        break
+      case 'saving':
+        status = { key: 'snapshotImportingSaving' }
+        break
+      case 'writing': {
+        const now = performance.now()
+        if (now - lastWriteTime < 125) {
+          return
+        }
+        lastWriteTime = now
+        status = {
+          key: 'snapshotExportingProgress',
+          params: { size: formatSize(progress.bytesWritten) },
+        }
+        break
+      }
+    }
+    useSnapshotState.setState({ [key]: status })
+  }
+}
+
+const useSnapshotActions = () => {
+  const [file, setFile] = useState<File | null>(null)
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const busy = useSnapshotState((state) => state.busy)
+  const importStatus = useSnapshotState((state) => state.importStatus)
+  const exportStatus = useSnapshotState((state) => state.exportStatus)
+
+  useEffect(() => {
+    let mounted = true
+    void import('../../services/chat/snapshot/service.js')
+      .then(({ isSnapshotAvailable }) => isSnapshotAvailable())
+      .then(
+        (supported) => {
+          if (mounted) {
+            setAvailable(supported)
+          }
+        },
+        () => {
+          if (mounted) {
+            setAvailable(false)
+          }
+        }
+      )
+    return () => {
+      mounted = false
+    }
+  }, [])
+
+  const confirm = async () => {
+    if (!file || !available || useSnapshotState.getState().busy) {
+      return
+    }
+    const target = file
+    setFile(null)
+    useSnapshotState.setState({ busy: true, importStatus: { key: 'snapshotImporting' } })
+    try {
+      const { importSnapshot } = await import('../../services/chat/snapshot/service.js')
+      const count = await importSnapshot(target, reportSnapshotProgress('importStatus'))
+      useSnapshotState.setState({ importStatus: { key: 'snapshotImported', params: { count } } })
+    } catch (error) {
+      useSnapshotState.setState({
+        importStatus: snapshotErrorStatus(error, 'snapshotImportFailed'),
+      })
+    } finally {
+      useSnapshotState.setState({ busy: false })
+    }
+  }
+
+  const save = async () => {
+    if (!available || useSnapshotState.getState().busy) {
+      return
+    }
+    useSnapshotState.setState({ busy: true, exportStatus: { key: 'snapshotExporting' } })
+    try {
+      const { exportAndSaveSnapshot } = await import('../../services/chat/snapshot/service.js')
+      const record = await exportAndSaveSnapshot(reportSnapshotProgress('exportStatus'))
+      useSnapshotState.setState({
+        exportStatus:
+          record.isAndroid && record.path
+            ? { key: 'snapshotExportedWithPath', params: { path: record.path } }
+            : { key: 'snapshotExportedBrowser', params: { fileName: record.fileName } },
+      })
+    } catch (error) {
+      useSnapshotState.setState({
+        exportStatus: snapshotErrorStatus(error, 'snapshotExportFailed'),
+      })
+    } finally {
+      useSnapshotState.setState({ busy: false })
+    }
+  }
+
+  return {
+    file,
+    busy,
+    available,
+    importStatus,
+    exportStatus,
+    select: setFile,
+    cancel: () => setFile(null),
+    confirm,
+    save,
+  }
+}
+
+const SnapshotAction = ({
+  kind,
+  snapshot,
+  disabled,
+}: {
+  kind: 'import' | 'export'
+  snapshot: ReturnType<typeof useSnapshotActions>
+  disabled: boolean
+}) => {
+  const t = useTranslate()
+  const isMobile = useIsMobile()
+  const inputRef = useRef<HTMLInputElement>(null)
+  const importing = kind === 'import'
+  const id = importing ? 'snapshotImport' : 'snapshotExport'
+  const label = t(id)
+  const description = t(importing ? 'snapshotImportDescription' : 'snapshotExportDescription')
+  const icon = importing ? <IconUploadOutline14 /> : <IconDownloadOutline16 />
+  const actionDisabled = disabled || snapshot.available !== true
+  const status: Status =
+    snapshot.available === false
+      ? { key: 'snapshotStorageUnavailable', error: true }
+      : importing
+        ? snapshot.importStatus
+        : snapshot.exportStatus
+  const openFolderLink =
+    status?.key === 'snapshotExportedWithPath' ? <OpenExportFolderLink /> : null
+  const onClick = () => {
+    if (importing) {
+      inputRef.current?.click()
+    } else {
+      void snapshot.save()
+    }
+  }
+  const fileInput = importing ? (
+    <input
+      ref={inputRef}
+      type="file"
+      accept=".zip,application/zip,application/x-zip-compressed"
+      hidden
+      onChange={(event) => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (!actionDisabled && file) {
+          snapshot.select(file)
+        }
+      }}
+    />
+  ) : null
+
+  if (isMobile) {
+    return (
+      <div className={styles.mobileActionGroup}>
+        <MobileActionCard
+          dataSettingId={id}
+          label={label}
+          description={description}
+          right={icon}
+          disabled={actionDisabled}
+          onAction={onClick}
+        >
+          {fileInput}
+        </MobileActionCard>
+        {status ? (
+          <div className={clsx(styles.mobileCardHint, status.error && styles.mobileCardHintError)}>
+            <span role="status">{renderStatusText(t, status)}</span>
+            {openFolderLink}
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  return (
+    <SettingCell
+      dataSettingId={id}
+      label={label}
+      description={description}
+      infoAsModal
+      liveStatus
+      status={status}
+      statusAction={openFolderLink}
+      action={
+        <>
+          <Button
+            variant="outlined"
+            size="m"
+            className={styles.cellButton}
+            disabled={actionDisabled}
+            onClick={onClick}
+          >
+            {icon}
+            {t(importing ? 'upload' : 'exportAllDownload')}
+          </Button>
+          {fileInput}
+        </>
+      }
+    />
+  )
+}
+
 /** 将全部会话及图片导出为 ZIP 文件并下载；导出结果与路径展示在卡片/标题下方 */
 const ExportHistory = ({
   disabled,
@@ -3103,25 +4315,8 @@ const ExportHistory = ({
     }
   }
 
-  const showOpenFolder = status?.key === 'historyExportSuccessWithPath' && canOpenExportFolder()
-
-  const onOpenFolder = () => {
-    if (!openExportFolder()) {
-      showToast({ key: 'historyExportOpenFolderFailed' }, { placement: 'center' })
-    }
-  }
-
-  const openFolderLink = showOpenFolder ? (
-    <>
-      {' '}
-      <button type="button" className={styles.inlineActionLink} onClick={onOpenFolder}>
-        <span>{t('historyExportOpenFolder')}</span>
-        <span className={styles.inlineActionIcon} aria-hidden="true">
-          <IconRightUpOutline14 />
-        </span>
-      </button>
-    </>
-  ) : null
+  const openFolderLink =
+    status?.key === 'historyExportSuccessWithPath' ? <OpenExportFolderLink /> : null
 
   if (isMobile) {
     const hintText = status
@@ -3133,6 +4328,7 @@ const ExportHistory = ({
         <>
           <MobileActionCard
             embedded
+            dataSettingId="exportAll"
             label={t('exportAllLabel')}
             description={t('historyExportDescription')}
             disabled={actionDisabled}
@@ -3156,6 +4352,7 @@ const ExportHistory = ({
     return (
       <div className={styles.mobileActionGroup}>
         <MobileActionCard
+          dataSettingId="exportAll"
           label={t('exportAllLabel')}
           description={t('historyExportDescription')}
           disabled={actionDisabled}
@@ -3173,6 +4370,7 @@ const ExportHistory = ({
 
   return (
     <SettingCell
+      dataSettingId="exportAll"
       label={t('exportAllLabel')}
       description={t('historyExportDescription')}
       infoAsModal

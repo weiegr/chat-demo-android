@@ -6,6 +6,7 @@ export type SettingsPage =
   | 'general'
   | 'data'
   | 'apiKey'
+  | 'imageModels'
   | 'personalCenter'
   | 'nickname'
   | 'appBackground'
@@ -24,6 +25,7 @@ const ALL_PAGES = new Set<string>([
   'general',
   'data',
   'apiKey',
+  'imageModels',
   'personalCenter',
   'nickname',
   'appBackground',
@@ -42,6 +44,7 @@ const ALL_PAGES = new Set<string>([
 /** 移动端「数据管理」分组下的入口；其余个性化/对话/应用设置都在「通用」 */
 const MOBILE_DATA_PAGES = new Set<SettingsPage>([
   'apiKey',
+  'imageModels',
   'globalMemory',
   'memoryFile',
   'importSessions',
@@ -56,6 +59,7 @@ const DESKTOP_DATA_PAGES = new Set<SettingsPage>([
   'chatBackground',
   'liveAvatar',
   'apiKey',
+  'imageModels',
   'globalMemory',
   'memoryFile',
   'importSessions',
@@ -81,8 +85,9 @@ export const mobileSettingsPath = (page: SettingsPage): SettingsPage[] => {
   switch (page) {
     case 'general':
     case 'data':
-    case 'apiKey':
       return []
+    case 'imageModels':
+      return ['apiKey', 'imageModels']
     case 'globalMemory':
       // Beta 的全局记忆是一级页；稳定版仍从「数据管理」二级页进入
       return __BETA__ ? ['globalMemory'] : ['data', 'globalMemory']
@@ -98,6 +103,8 @@ export const mobileSettingsPath = (page: SettingsPage): SettingsPage[] => {
 /** 桌面端真正有独立子页的入口；其余只需切到对应分组 */
 export const desktopSettingsPage = (page: SettingsPage): SettingsPage | null => {
   switch (page) {
+    case 'apiKey':
+    case 'imageModels':
     case 'personalCenter':
     case 'appBackground':
     case 'chatBackground':

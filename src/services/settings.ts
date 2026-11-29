@@ -3,6 +3,11 @@ import type { TtsVoice } from './api/speech.js'
 import type { ChatModel } from './api/types.js'
 import { loadStoredApiKey, saveStoredApiKey } from './apiKeyStorage.js'
 import { normalizeLocation, type UserLocation } from './location.js'
+import {
+  PORTABLE_SETTING_KEYS as KEYS,
+  readPortablePreference as read,
+  writePortablePreference,
+} from './portableData.js'
 
 export type Locale = 'zh-CN' | 'en-US'
 
@@ -34,7 +39,7 @@ export const resolveModeModel = (mode: ChatMode, rpModel: ChatModel): ChatModel 
   return 'deepseek-flash'
 }
 
-/** API Key 从加密存储载入，其他本机设置保存在 localStorage。 */
+/** API Key 从加密存储载入，可迁移偏好独立保存。 */
 type Settings = {
   apiKey: string | null
   apiKeyStorageMode: 'loading' | 'ready' | 'temporary' | 'error'
@@ -77,48 +82,8 @@ export const getModeSystemPrompt = (
   return settings.fastSystemPrompt
 }
 
-const KEYS = {
-  locale: 'chat-demo:locale',
-  location: 'chat-demo:location',
-  locationEnabled: 'chat-demo:location-enabled',
-  allowAiLocation: 'chat-demo:allow-ai-location',
-  allowVideoUpload: 'chat-demo:allow-video-upload',
-  videoAudioEnabled: 'chat-demo:transcribe-video-audio',
-  quickCameraShortcut: 'chat-demo:quick-camera-shortcut',
-  themePreference: 'chat-demo:theme-preference',
-  ttsVoice: 'chat-demo:tts-voice',
-  autoReadAloud: 'chat-demo:auto-read-aloud',
-  fastSystemPrompt: 'chat-demo:fast-system-prompt',
-  expertSystemPrompt: 'chat-demo:expert-system-prompt',
-  rpSystemPrompt: 'chat-demo:rp-system-prompt',
-  legacySystemPrompt: 'chat-demo:system-prompt',
-  chatMode: 'chat-demo:chat-mode',
-  rpModel: 'chat-demo:rp-model',
-  thinking: 'chat-demo:thinking',
-  search: 'chat-demo:search',
-  siderCollapsed: 'chat-demo:sider-collapsed',
-  chatParallaxEnabled: 'chat-demo:chat-parallax',
-  personalCenterEnabled: 'chat-demo:personal-center-enabled',
-} as const
-
-const read = (key: string) => {
-  try {
-    return localStorage.getItem(key)
-  } catch {
-    return null
-  }
-}
-
-const write = (key: string, value: string | null) => {
-  try {
-    if (value === null) {
-      localStorage.removeItem(key)
-    } else {
-      localStorage.setItem(key, value)
-    }
-  } catch {
-    // 存储不可用时只在内存中生效
-  }
+const write = (key: (typeof KEYS)[keyof typeof KEYS], value: string | null) => {
+  void writePortablePreference(key, value)
 }
 
 /** 位置选择模式跟随浏览器语言，与应用内选择的界面语言无关。 */
@@ -158,9 +123,6 @@ const initialThemePreference = (): ThemePreference => {
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
-/** 兼容老版本全局提示词：尚未分别保存新字段时沿用旧配置 */
-const legacySystemPrompt = read(KEYS.legacySystemPrompt)
-
 const initialChatMode = (): ChatMode => {
   const saved = read(KEYS.chatMode)
   return saved === 'expert' || saved === 'rp' ? saved : 'fast'
@@ -175,40 +137,51 @@ const initialQuickCameraShortcut = (): QuickCameraShortcut => {
 }
 
 /** 已设置过手动位置的老版本升级时默认保持开启，未配置过或显式关闭时为 false */
-const initialLocationValue = initialLocation()
-const initialLocationEnabled = (): boolean => {
+const initialLocationEnabled = (location: UserLocation | null): boolean => {
   const saved = read(KEYS.locationEnabled)
   if (saved === 'true' || saved === 'false') {
     return saved === 'true'
   }
-  return initialLocationValue !== null
+  return location !== null
+}
+
+const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> => {
+  const location = initialLocation()
+  // 旧全局提示词只在对应的新字段从未设置过时生效。
+  const legacySystemPrompt = read(KEYS.legacySystemPrompt)
+  return {
+    locale: initialLocale(),
+    location,
+    locationEnabled: initialLocationEnabled(location),
+    allowAiLocation: read(KEYS.allowAiLocation) === 'true',
+    allowVideoUpload: read(KEYS.allowVideoUpload) === 'true',
+    videoAudioEnabled: read(KEYS.videoAudioEnabled) === 'true',
+    quickCameraShortcut: initialQuickCameraShortcut(),
+    themePreference: initialThemePreference(),
+    ttsVoice: initialTtsVoice(),
+    autoReadAloud: read(KEYS.autoReadAloud) === 'true',
+    fastSystemPrompt:
+      read(KEYS.fastSystemPrompt) ?? legacySystemPrompt ?? DEFAULT_FAST_SYSTEM_PROMPT,
+    expertSystemPrompt:
+      read(KEYS.expertSystemPrompt) ?? legacySystemPrompt ?? DEFAULT_EXPERT_SYSTEM_PROMPT,
+    rpSystemPrompt: read(KEYS.rpSystemPrompt) ?? DEFAULT_RP_SYSTEM_PROMPT,
+    chatMode: initialChatMode(),
+    rpModel: initialRpModel(),
+    thinking: read(KEYS.thinking) === 'true',
+    search: read(KEYS.search) !== 'false',
+    siderCollapsed: read(KEYS.siderCollapsed) === 'true',
+    chatParallaxEnabled: read(KEYS.chatParallaxEnabled) === 'true',
+    personalCenterEnabled: read(KEYS.personalCenterEnabled) === 'true',
+  }
 }
 
 export const useSettings = create<Settings>(() => ({
   apiKey: null,
   apiKeyStorageMode: 'loading',
-  locale: initialLocale(),
-  location: initialLocationValue,
-  locationEnabled: initialLocationEnabled(),
-  allowAiLocation: read(KEYS.allowAiLocation) === 'true',
-  allowVideoUpload: read(KEYS.allowVideoUpload) === 'true',
-  videoAudioEnabled: read(KEYS.videoAudioEnabled) === 'true',
-  quickCameraShortcut: initialQuickCameraShortcut(),
-  themePreference: initialThemePreference(),
-  ttsVoice: initialTtsVoice(),
-  autoReadAloud: read(KEYS.autoReadAloud) === 'true',
-  fastSystemPrompt: read(KEYS.fastSystemPrompt) ?? legacySystemPrompt ?? DEFAULT_FAST_SYSTEM_PROMPT,
-  expertSystemPrompt:
-    read(KEYS.expertSystemPrompt) ?? legacySystemPrompt ?? DEFAULT_EXPERT_SYSTEM_PROMPT,
-  rpSystemPrompt: read(KEYS.rpSystemPrompt) ?? DEFAULT_RP_SYSTEM_PROMPT,
-  chatMode: initialChatMode(),
-  rpModel: initialRpModel(),
-  thinking: read(KEYS.thinking) === 'true',
-  search: read(KEYS.search) !== 'false',
-  siderCollapsed: read(KEYS.siderCollapsed) === 'true',
-  chatParallaxEnabled: read(KEYS.chatParallaxEnabled) === 'true',
-  personalCenterEnabled: read(KEYS.personalCenterEnabled) === 'true',
+  ...readPortableSettings(),
 }))
+
+export const refreshPortableSettings = () => useSettings.setState(readPortableSettings())
 
 export const setLocale = (locale: Locale) => {
   write(KEYS.locale, locale)

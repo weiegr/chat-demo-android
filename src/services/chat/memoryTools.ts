@@ -1,3 +1,4 @@
+import { throwIfAborted, waitForAbortable, withAbortDeadline } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import type { ClientToolDefinition, CreateMessageRequest } from '../api/types.js'
@@ -16,6 +17,7 @@ import type {
 
 const SEARCH = 'search_chat_history'
 const READ = 'get_chat_history'
+const MEMORY_STORAGE_TIMEOUT_MS = 5_000
 
 export const memoryTools: ClientToolDefinition[] = [
   {
@@ -123,14 +125,23 @@ export const createMemoryToolTurn = (sessionId: string, epoch: number) => ({
   reads: 0,
 })
 
-export const validateMemoryToolHits = async (turn: MemoryToolTurn) => {
+export const waitForMemoryStorage = <T>(read: () => Promise<T>, signal: AbortSignal) =>
+  withAbortDeadline(signal, MEMORY_STORAGE_TIMEOUT_MS, (deadline) =>
+    waitForAbortable(read(), deadline)
+  )
+
+export const validateMemoryToolHits = async (turn: MemoryToolTurn, signal: AbortSignal) => {
   const hits = [...turn.hits.values()]
   if (hits.length === 0) {
     return true
   }
-  const entries = await readMemorySessions(
-    hits.map(({ localId }) => localId),
-    turn.epoch
+  const entries = await waitForMemoryStorage(
+    () =>
+      readMemorySessions(
+        hits.map(({ localId }) => localId),
+        turn.epoch
+      ),
+    signal
   )
   const byId = new Map(entries.map((entry) => [entry.session.id, entry]))
   return hits.every((hit) => {
@@ -149,9 +160,13 @@ export const validateMemoryToolHits = async (turn: MemoryToolTurn) => {
 
 const findAuthorized = async (turn: MemoryToolTurn, query: string, signal: AbortSignal) => {
   const hits = await queryMemoryHistory(query, signal, turn.sessionId)
-  const sessions = await readMemorySessions(
-    hits.map(({ localId }) => localId),
-    turn.epoch
+  const sessions = await waitForMemoryStorage(
+    () =>
+      readMemorySessions(
+        hits.map(({ localId }) => localId),
+        turn.epoch
+      ),
+    signal
   )
   signal.throwIfAborted()
   return searchMemoryIndex(sessions.map(indexMemorySession), query, turn.sessionId)
@@ -160,10 +175,14 @@ const findAuthorized = async (turn: MemoryToolTurn, query: string, signal: Abort
 const readRange = async (
   turn: MemoryToolTurn,
   hit: MemorySearchHit,
+  signal: AbortSignal,
   start?: number,
   end?: number
 ) => {
-  const [entry] = await readMemorySessions([hit.localId], turn.epoch)
+  const [entry] = await waitForMemoryStorage(
+    () => readMemorySessions([hit.localId], turn.epoch),
+    signal
+  )
   if (!entry || entry.source.publicId !== hit.sessionId) {
     return { error: 'session_unavailable' }
   }
@@ -236,7 +255,7 @@ export const executeMemoryTool = async (
     matchCount,
   })
   try {
-    const profile = turn && (await loadMemoryProfile())
+    const profile = turn && (await waitForMemoryStorage(loadMemoryProfile, signal))
     if (!turn || !profile?.enabled || profile.epoch !== turn.epoch) {
       return makeResult({ error: 'history_unavailable' }, true)
     }
@@ -276,16 +295,16 @@ export const executeMemoryTool = async (
     const result = await readRange(
       turn,
       hit,
+      signal,
       start as number | undefined,
       end as number | undefined
     )
     signal.throwIfAborted()
     return makeResult(result, 'error' in result)
   } catch (error) {
-    if (signal.aborted) {
-      throw error
-    }
-    return makeResult({ error: 'history_unavailable' }, true)
+    throwIfAborted(signal)
+    const timedOut = error instanceof DOMException && error.name === 'TimeoutError'
+    return makeResult({ error: timedOut ? 'history_timeout' : 'history_unavailable' }, true)
   }
 }
 
@@ -334,7 +353,7 @@ export const recallWithFallback = async (
   ) {
     return undefined
   }
-  const profile = await loadMemoryProfile()
+  const profile = await waitForMemoryStorage(loadMemoryProfile, signal)
   if (!profile.enabled || profile.epoch !== turn.epoch) {
     return undefined
   }
@@ -413,7 +432,7 @@ export const recallWithFallback = async (
     'read',
     signal,
     publish,
-    () => readRange(turn, hit),
+    () => readRange(turn, hit, signal),
     (result) => ({ status: 'error' in result ? 'failed' : 'done' })
   )
   if ('error' in detail) {

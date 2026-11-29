@@ -62,13 +62,14 @@ export const setDraftText = (sessionId: string | null, text: string) =>
 
 /**
  * 判断草稿附件在当前模式下是否无需经 Files API 上传：
+ * - 静态图片先留在本地，提交后才能区分普通看图和第三方图生图；
  * - 纯文本附件（≤8 MiB）始终本地读出正文内联；
  * - Pro 模型（无原生识图）下图片与 PDF/Office 发送时走 OCR 提取文字，同样无需预上传。
  */
 export const shouldSkipDraftUpload = (
   file: Pick<FileAttachment, 'name' | 'size' | 'isImage'>,
   useOcrModel = false
-): boolean => canInlineTextAttachment(file) || (useOcrModel && isOcrSupportedAttachment(file))
+): boolean => file.isImage || canInlineTextAttachment(file) || (useOcrModel && isOcrSupportedAttachment(file))
 
 const upload = (attachment: DraftAttachment, apiKey: string) => {
   // 上传任务负责记录错误，输入框的附件卡片展示失败及重试入口。
@@ -127,10 +128,10 @@ const appendDraftFiles = (
   added.forEach((attachment) => {
     if (
       !attachment.audio &&
-      !shouldSkipDraftUpload(
+      (video || !shouldSkipDraftUpload(
         { name: attachment.file.name, size: attachment.file.size, isImage: attachment.isImage },
         useOcrModel
-      )
+      ))
     ) {
       upload(attachment, apiKey)
     }
@@ -299,7 +300,8 @@ export const prepareDraftMessage = (
       continue
     }
     const inlineText = canInlineTextAttachment(meta)
-    const skipUpload = inlineText || (useOcrModel && isOcrSupportedAttachment(meta))
+    const skipUpload = !draft.video?.frameIds.includes(attachment.id) &&
+      shouldSkipDraftUpload(meta, useOcrModel)
     const task = tasks[attachment.id]
     if (!skipUpload && (task?.status !== 'done' || !task.serverId)) {
       return null

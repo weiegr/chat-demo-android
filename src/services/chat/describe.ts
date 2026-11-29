@@ -8,7 +8,7 @@ export type Notice = {
   /** 模板答复使用正文样式；其余统一为红色错误提示。 */
   presentation?: 'response'
   /** 需要用户处理的问题附带的操作 */
-  action?: 'apiKey' | 'topUp' | 'switchRp'
+  action?: 'apiKey' | 'imageModels' | 'topUp' | 'switchRp'
 }
 
 const getTemplateText = (reply: AssistantMessage) =>
@@ -25,6 +25,12 @@ export const describeReply = (reply: AssistantMessage, sessionMode?: ChatMode): 
       localMessage && isTranslationKey(localMessage.key)
         ? translate(localMessage.key, localMessage.params)
         : reply.error.message
+    const key = localMessage?.key
+    if (key === 'imageGenerationNoKey' || key === 'imageGenerationKeyMissing' ||
+        key === 'imageGenerationAuth' || key === 'imageGenerationModelAccess' ||
+        key === 'imageGatewayEndpointMissing' || key === 'imageGatewayAmbiguous') {
+      return { text: message, action: 'imageModels' }
+    }
     // 历史补传错误刷新后仍需说明原因，恢复沿用附件卡片或重新生成。
     if (kind === 'upload') {
       return { text: message || translate('uploadFileStatusFailed') }

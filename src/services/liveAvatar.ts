@@ -1,7 +1,13 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { create } from 'zustand'
 import { createId } from '../utils/id.js'
-import { isEphemeralStorage } from './chat/db.js'
+import { getDB, getPortableRevision } from './chat/db.js'
+import {
+  PORTABLE_AVATAR_KEY,
+  readPortableMedia,
+  readPortablePreference,
+  writePortableMedia,
+  writePortablePreference,
+} from './portableData.js'
 
 export type LiveAvatarState = 'idle' | 'listening' | 'speaking' | 'thinking'
 
@@ -12,29 +18,17 @@ export const LIVE_AVATAR_STATES: readonly LiveAvatarState[] = [
   'thinking',
 ]
 
-const DB_NAME = 'chat-demo-live-avatars'
-const DB_VERSION = 1
-const STORE_NAME = 'customAvatarSets'
-const SELECTED_KEY = 'chat-demo:live-avatar-id'
-
 const IMAGE_MAX_SIDE = 960
 const THUMB_MAX_SIDE = 240
 const MAX_IMAGE_FILE_BYTES = 20 * 1024 * 1024
 export const MAX_LIVE_AVATAR_NAME_LENGTH = 24
 
-interface StoredLiveAvatarSet {
+export interface StoredLiveAvatarSet {
   id: string
   name?: string
   images: Record<LiveAvatarState, Blob>
   thumbs: Record<LiveAvatarState, Blob>
   createdAt: number
-}
-
-interface LiveAvatarDB extends DBSchema {
-  customAvatarSets: {
-    key: string
-    value: StoredLiveAvatarSet
-  }
 }
 
 export interface LiveAvatarSet {
@@ -53,26 +47,8 @@ interface LiveAvatarStoreState {
   customs: LiveAvatarSet[]
 }
 
-const readStoredSelectedId = (): string | null => {
-  try {
-    const saved = localStorage.getItem(SELECTED_KEY)
-    return saved && saved.trim() ? saved.trim() : null
-  } catch {
-    return null
-  }
-}
-
-const persistSelectedId = (id: string | null) => {
-  try {
-    if (id === null) {
-      localStorage.removeItem(SELECTED_KEY)
-    } else {
-      localStorage.setItem(SELECTED_KEY, id)
-    }
-  } catch {
-    // 存储不可用时仅在内存中生效
-  }
-}
+const readStoredSelectedId = (): string | null =>
+  readPortablePreference(PORTABLE_AVATAR_KEY)?.trim() || null
 
 export const useLiveAvatar = create<LiveAvatarStoreState>(() => ({
   ready: false,
@@ -80,31 +56,8 @@ export const useLiveAvatar = create<LiveAvatarStoreState>(() => ({
   customs: [],
 }))
 
-let dbPromise: Promise<IDBPDatabase<LiveAvatarDB> | null> | null = null
-let initPromise: Promise<void> | null = null
+let initPromise: Promise<void> | undefined
 const storedRecordsCache = new Map<string, StoredLiveAvatarSet>()
-
-const openAvatarDB = (): Promise<IDBPDatabase<LiveAvatarDB> | null> => {
-  if (isEphemeralStorage || typeof indexedDB === 'undefined') {
-    return Promise.resolve(null)
-  }
-  return openDB<LiveAvatarDB>(DB_NAME, DB_VERSION, {
-    upgrade(db) {
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: 'id' })
-      }
-    },
-    blocking() {
-      void dbPromise?.then((db) => db?.close())
-      dbPromise = null
-    },
-    terminated() {
-      dbPromise = null
-    },
-  }).catch(() => null)
-}
-
-const getAvatarDB = () => (dbPromise ??= openAvatarDB())
 
 const normalizeGroupName = (name?: string): string | undefined => {
   const trimmed = name?.trim()
@@ -139,7 +92,7 @@ const revokeSetUrls = (item: LiveAvatarSet) => {
   }
 }
 
-const isValidStoredRecord = (
+export const isValidStoredLiveAvatarSet = (
   record: StoredLiveAvatarSet | undefined
 ): record is StoredLiveAvatarSet => {
   if (!record || !record.id || !record.images || !record.thumbs) {
@@ -150,65 +103,42 @@ const isValidStoredRecord = (
   )
 }
 
-/** 初始化读取 IndexedDB 中已保存的自定义 Live 形象组，并校准当前选中 ID */
+export const refreshLiveAvatars = (records: StoredLiveAvatarSet[]): void => {
+  const previous = useLiveAvatar.getState().customs
+  storedRecordsCache.clear()
+  const customs = records
+    .filter(isValidStoredLiveAvatarSet)
+    .map((record) => {
+      storedRecordsCache.set(record.id, record)
+      return toSet(record)
+    })
+    .sort((a, b) => a.createdAt - b.createdAt)
+  const saved = readStoredSelectedId()
+  const selectedId = customs.some((item) => item.id === saved) ? saved : null
+  useLiveAvatar.setState({ ready: true, customs, selectedId })
+  previous.forEach(revokeSetUrls)
+}
+
+/** 初始化读取已保存的自定义 Live 形象组，并校准当前选中 ID */
 export const initLiveAvatars = (): Promise<void> => {
-  if (initPromise) {
-    return initPromise
+  if (useLiveAvatar.getState().ready) {
+    return Promise.resolve()
   }
-  initPromise = (async () => {
-    try {
-      const db = await getAvatarDB()
-      if (!db) {
-        const current = useLiveAvatar.getState()
-        const valid =
-          current.selectedId !== null &&
-          current.customs.some((item) => item.id === current.selectedId)
-        if (!valid && current.selectedId !== null) {
-          persistSelectedId(null)
-        }
-        useLiveAvatar.setState({
-          ready: true,
-          selectedId: valid ? current.selectedId : null,
-        })
-        return
+  return (initPromise ??= readPortableMedia('customAvatarSets').then(
+    (records) => {
+      if (!useLiveAvatar.getState().ready) {
+        refreshLiveAvatars(records)
       }
-      const records = (await db.getAll(STORE_NAME)).filter(isValidStoredRecord)
-      records.sort((a, b) => a.createdAt - b.createdAt)
-      const existing = useLiveAvatar.getState().customs
-      const existingById = new Map(existing.map((item) => [item.id, item]))
-      const loaded = records.map((record) => {
-        storedRecordsCache.set(record.id, record)
-        return existingById.get(record.id) ?? toSet(record)
-      })
-      const loadedIds = new Set(loaded.map((item) => item.id))
-      const merged = [...loaded, ...existing.filter((item) => !loadedIds.has(item.id))].sort(
-        (a, b) => a.createdAt - b.createdAt
-      )
-      const currentSelected = useLiveAvatar.getState().selectedId
-      const validSelected =
-        currentSelected !== null && merged.some((item) => item.id === currentSelected)
-          ? currentSelected
-          : null
-      if (validSelected !== currentSelected) {
-        persistSelectedId(validSelected)
-      }
-      useLiveAvatar.setState({
-        ready: true,
-        customs: merged,
-        selectedId: validSelected,
-      })
-    } catch {
-      useLiveAvatar.setState({ ready: true })
-    }
-  })()
-  return initPromise
+    },
+    () => useLiveAvatar.setState({ ready: true })
+  ))
 }
 
 /** 选择 Live 形象：传入 null 切回默认形象，传入自定义组 ID 启用对应形象组 */
 export const selectLiveAvatar = (id: string | null) => {
   const { customs } = useLiveAvatar.getState()
   const resolved = id !== null && customs.some((item) => item.id === id) ? id : null
-  persistSelectedId(resolved)
+  void writePortablePreference(PORTABLE_AVATAR_KEY, resolved)
   useLiveAvatar.setState({ selectedId: resolved })
 }
 
@@ -336,6 +266,7 @@ export const addCustomLiveAvatarSet = async (
   files: Record<LiveAvatarState, File>,
   name?: string
 ): Promise<LiveAvatarSet> => {
+  const revision = getPortableRevision()
   await initLiveAvatars()
   const [idle, listening, speaking, thinking] = await Promise.all([
     encodeAvatarFile(files.idle),
@@ -363,14 +294,10 @@ export const addCustomLiveAvatarSet = async (
     createdAt: Date.now(),
   }
 
-  const db = await getAvatarDB()
-  if (db) {
-    await db.put(STORE_NAME, record)
-  }
+  await writePortableMedia({ store: 'customAvatarSets', record, select: true }, revision)
   storedRecordsCache.set(record.id, record)
 
   const item = toSet(record)
-  persistSelectedId(item.id)
   useLiveAvatar.setState((state) => ({
     ready: true,
     selectedId: item.id,
@@ -385,11 +312,11 @@ export const updateCustomLiveAvatarSet = async (
   files: Partial<Record<LiveAvatarState, File>>,
   name?: string
 ): Promise<LiveAvatarSet> => {
+  const revision = getPortableRevision()
   await initLiveAvatars()
-  const db = await getAvatarDB()
   const existingRecord =
-    storedRecordsCache.get(id) ?? (db ? await db.get(STORE_NAME, id) : undefined)
-  if (!isValidStoredRecord(existingRecord)) {
+    storedRecordsCache.get(id) ?? (await (await getDB()).get('customAvatarSets', id))
+  if (!isValidStoredLiveAvatarSet(existingRecord)) {
     throw new Error('Live avatar set not found')
   }
 
@@ -419,9 +346,10 @@ export const updateCustomLiveAvatarSet = async (
     createdAt: existingRecord.createdAt,
   }
 
-  if (db) {
-    await db.put(STORE_NAME, updatedRecord)
-  }
+  await writePortableMedia(
+    { store: 'customAvatarSets', record: updatedRecord, select: false },
+    revision
+  )
   storedRecordsCache.set(updatedRecord.id, updatedRecord)
 
   const prevItem = useLiveAvatar.getState().customs.find((item) => item.id === id)
@@ -456,18 +384,12 @@ export const updateCustomLiveAvatarSet = async (
 
 /** 删除指定自定义 Live 形象组；若删除的是当前生效组，则自动切回默认形象 */
 export const removeCustomLiveAvatarSet = async (id: string): Promise<void> => {
-  const db = await getAvatarDB()
-  if (db) {
-    await db.delete(STORE_NAME, id)
-  }
+  await writePortableMedia({ store: 'customAvatarSets', remove: id }, getPortableRevision())
   storedRecordsCache.delete(id)
   const state = useLiveAvatar.getState()
   const target = state.customs.find((item) => item.id === id)
   const nextCustoms = state.customs.filter((item) => item.id !== id)
   const nextSelectedId = state.selectedId === id ? null : state.selectedId
-  if (nextSelectedId !== state.selectedId) {
-    persistSelectedId(nextSelectedId)
-  }
   useLiveAvatar.setState({
     customs: nextCustoms,
     selectedId: nextSelectedId,

@@ -20,6 +20,7 @@ export const MobileActionCard = ({
   danger = false,
   ariaHasPopup,
   ariaExpanded,
+  dataSettingId,
   className,
   onAction,
   children,
@@ -34,11 +35,13 @@ export const MobileActionCard = ({
   danger?: boolean
   ariaHasPopup?: AriaAttributes['aria-haspopup']
   ariaExpanded?: boolean
+  dataSettingId?: string
   className?: string
   onAction: () => void
   children?: ReactNode
 }) => (
   <div
+    data-setting-id={dataSettingId}
     className={clsx(
       styles.mobileActionCard,
       embedded && styles.mobileActionCardEmbedded,

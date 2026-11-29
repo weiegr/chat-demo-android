@@ -30,11 +30,6 @@
   display: block;
 }
 
-/* 编辑消息时顶栏沉入聚焦遮罩之下，突出当前正在修改的气泡与输入区 */
-[data-chat-bg='true'] .headerSlotEditing {
-  z-index: 14;
-}
-
 .header {
   position: relative;
   z-index: 17;

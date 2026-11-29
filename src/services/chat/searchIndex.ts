@@ -1,3 +1,4 @@
+import { throwIfAborted } from '../../utils/abort.js'
 import { loadSession, readSessionBatches } from './db.js'
 import { indexMemorySession, searchMemoryIndex, type MemorySearchHit } from './memorySearch.js'
 import { loadMemoryProfile, readMemorySessionBatches, readMemorySessions } from './memoryStorage.js'
@@ -25,15 +26,14 @@ const yieldForInput = async () => {
 }
 
 /** Worker 与单文件版共用索引逻辑，已索引的会话仅在写入后重读。 */
-export const querySearchIndex = async ({
-  query,
-  reset,
-  changedIds,
-}: SearchRequest): Promise<ChatSearchHit[]> => {
+const querySearchIndex = async (
+  { query, reset, changedIds }: SearchRequest,
+  signal?: AbortSignal
+): Promise<ChatSearchHit[]> => {
   if (reset || index === null) {
-    index = null
     const nextIndex = new Map<string, IndexedSession>()
     for await (const sessions of readSessionBatches()) {
+      throwIfAborted(signal)
       for (const session of sessions) {
         const entry = indexSession(session)
         if (entry.title || entry.messages.length > 0) {
@@ -43,9 +43,11 @@ export const querySearchIndex = async ({
       // 没有 Worker 的构建也要在批次间给界面一次处理输入的机会。
       await yieldForInput()
     }
+    throwIfAborted(signal)
     index = nextIndex
   } else if (changedIds.length > 0) {
     const sessions = await Promise.all(changedIds.map(loadSession))
+    throwIfAborted(signal)
     for (const [position, session] of sessions.entries()) {
       if (session) {
         index.set(session.id, indexSession(session))
@@ -57,8 +59,12 @@ export const querySearchIndex = async ({
   return searchChats(index.values(), query)
 }
 
-const queryMemoryIndex = async ({ query, reset, changedIds, excludeId }: SearchRequest) => {
+const queryMemoryIndex = async (
+  { query, reset, changedIds, excludeId }: SearchRequest,
+  signal?: AbortSignal
+) => {
   const profile = await loadMemoryProfile()
+  throwIfAborted(signal)
   if (!profile.enabled) {
     memoryIndex = null
     return []
@@ -66,15 +72,18 @@ const queryMemoryIndex = async ({ query, reset, changedIds, excludeId }: SearchR
   if (reset || !memoryIndex || profile.epoch !== memoryEpoch) {
     const entries = new Map<string, ReturnType<typeof indexMemorySession>>()
     for await (const batch of readMemorySessionBatches(profile)) {
+      throwIfAborted(signal)
       for (const entry of batch) {
         entries.set(entry.session.id, indexMemorySession(entry))
       }
       await yieldForInput()
     }
+    throwIfAborted(signal)
     memoryIndex = entries
     memoryEpoch = profile.epoch
   } else if (changedIds.length > 0) {
     const sessions = await readMemorySessions(changedIds, profile.epoch)
+    throwIfAborted(signal)
     for (const id of changedIds) {
       memoryIndex.delete(id)
     }
@@ -85,7 +94,10 @@ const queryMemoryIndex = async ({ query, reset, changedIds, excludeId }: SearchR
   return searchMemoryIndex(memoryIndex.values(), query, excludeId)
 }
 
-export const runSearchIndex = async (request: SearchRequest): Promise<SearchResults> =>
+export const runSearchIndex = async (
+  request: SearchRequest,
+  signal?: AbortSignal
+): Promise<SearchResults> =>
   request.scope === 'memory'
-    ? { memoryHits: await queryMemoryIndex(request) }
-    : { hits: await querySearchIndex(request) }
+    ? { memoryHits: await queryMemoryIndex(request, signal) }
+    : { hits: await querySearchIndex(request, signal) }

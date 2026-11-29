@@ -62,15 +62,11 @@ export const SessionView = ({
 
   return (
     <div ref={viewRef} className={styles.view}>
-      <div
-        ref={headerSlotRef}
-        className={clsx(styles.headerSlot, editing && styles.headerSlotEditing)}
-      >
+      <div ref={headerSlotRef} className={styles.headerSlot}>
         {isMobile ? (
           <MobileHeader
             title={title}
             mode={mode}
-            editing={editing}
             memorySession={session}
             onTakePhoto={() => cameraShortcutRef.current?.()}
           />

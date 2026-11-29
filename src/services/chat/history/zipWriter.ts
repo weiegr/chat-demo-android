@@ -60,7 +60,8 @@ const readBlobChunks = async (
         }
         for (let offset = 0; offset < value.byteLength; offset += STREAM_CHUNK_SIZE) {
           const end = Math.min(value.byteLength, offset + STREAM_CHUNK_SIZE)
-          const slice = offset === 0 && end === value.byteLength ? value : value.subarray(offset, end)
+          const slice =
+            offset === 0 && end === value.byteLength ? value : value.subarray(offset, end)
           written += slice.byteLength
           if (written > blob.size) {
             invalid()
@@ -199,12 +200,16 @@ export const writeArchiveToSink = async (
 }
 
 /** STORE 流式写入为内存 Blob（浏览器直接下载使用）；成品必须能再次导入。 */
-export const writeArchive = async (entries: readonly ArchiveWriteEntry[]): Promise<Blob> => {
+export const writeArchive = async (
+  entries: readonly ArchiveWriteEntry[],
+  onWrite?: (bytes: number) => void
+): Promise<Blob> => {
   const chunks: Blob[] = []
   await writeArchiveToSink(entries, (chunk) => {
     const copy = new Uint8Array(chunk.byteLength)
     copy.set(chunk)
     chunks.push(new Blob([copy]))
+    onWrite?.(chunk.byteLength)
   })
   return new Blob(chunks, { type: 'application/zip' })
 }

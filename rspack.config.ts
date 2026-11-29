@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from '@rspack/cli'
@@ -10,6 +11,7 @@ const dev = process.env.NODE_ENV !== 'production'
 // 出厂 WebView 58~61 的机型必须先更新 Android System WebView，否则会在解析主包时报语法错误。
 const targets = ['chrome >= 66', 'edge >= 79', 'safari >= 14', 'firefox >= 78']
 const root = path.dirname(fileURLToPath(import.meta.url))
+const markdownRequire = createRequire(import.meta.resolve('mdast-util-from-markdown'))
 const { version } = JSON.parse(
   readFileSync(new URL('./package.json', import.meta.url), 'utf8')
 ) as { version: string }
@@ -55,6 +57,12 @@ export const createConfig = ({
     extensions: ['.tsx', '.ts', '.js'],
     // 将 .js 导入路径解析到同名 .ts、.tsx 或 .js 文件
     extensionAlias: { '.js': ['.ts', '.tsx', '.js'] },
+    // 历史索引也会解析 Markdown，Worker 只能使用不依赖 document 的实体解码器。
+    alias: {
+      'decode-named-character-reference$': markdownRequire.resolve(
+        'decode-named-character-reference'
+      ),
+    },
   },
   module: {
     // CSS Modules 使用默认导出：`import styles from './x.module.css'`

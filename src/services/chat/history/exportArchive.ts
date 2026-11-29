@@ -1,3 +1,5 @@
+import { createId } from '../../../utils/id.js'
+import { dataUrlToBase64 } from '../../image/pixelRender.js'
 import * as db from '../db.js'
 import type { Session, SessionMemoryState } from '../types.js'
 import { EXPORT_FORMAT_VERSION, type Manifest, type SessionIndexEntry } from './format.js'
@@ -7,8 +9,34 @@ import { writeArchive, writeArchiveToSink, type ArchiveWriteEntry } from './zipW
 
 const json = (value: unknown) => new Blob([JSON.stringify(value)], { type: 'application/json' })
 
+const decodeGeneratedPng = (dataUrl: string) => {
+  if (!dataUrl.startsWith('data:image/png;base64,')) {
+    return undefined
+  }
+  try {
+    const binary = atob(dataUrlToBase64(dataUrl))
+    if (
+      binary.length < 33 ||
+      !binary.startsWith('\x89PNG\r\n\x1a\n') ||
+      binary.slice(12, 16) !== 'IHDR'
+    ) {
+      return undefined
+    }
+    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+    const header = new DataView(bytes.buffer)
+    const width = header.getUint32(16)
+    const height = header.getUint32(20)
+    if (!width || !height) {
+      return undefined
+    }
+    return { bytes, width, height }
+  } catch {
+    return undefined
+  }
+}
+
 /**
- * 构建归档条目列表：只探测并记录媒体文件字节长度，不把原件 Blob 全量囤在内存中；
+ * 构建归档条目列表：只探测并记录用户附件的字节长度；
  * 真正写出每个媒体条目时再按需读取并流式释放。
  */
 const buildArchiveEntries = async (
@@ -23,14 +51,18 @@ const buildArchiveEntries = async (
 
   for await (const session of sessions) {
     for (const message of session.messages) {
-      if (message.role === 'user') {
-        const media = message.files.filter((file) => file.isImage || file.audio)
-        const video = message.video
-        for (const file of video ? [...media, video] : media) {
-          if (!fileSizes.has(file.id)) {
-            const blob = await db.loadFile(file.id)
-            fileSizes.set(file.id, blob ? blob.size : null)
-          }
+      const ids = message.role === 'user'
+        ? [
+            ...message.files.filter((file) => file.isImage || file.audio).map((file) => file.id),
+            ...(message.video ? [message.video.id] : []),
+          ]
+        : message.blocks.flatMap((block) =>
+            block.type === 'client_tool_result' && block.cloudImage ? [block.cloudImage.fileId] : []
+          )
+      for (const id of ids) {
+        if (!fileSizes.has(id)) {
+          const blob = await db.loadFile(id)
+          fileSizes.set(id, blob ? blob.size : null)
         }
       }
     }
@@ -45,6 +77,26 @@ const buildArchiveEntries = async (
         const path = imagePath(session.id, id, name)
         media.set(path, { id, size })
         return path
+      },
+      (image, name, insertedAt) => {
+        const png = decodeGeneratedPng(image.dataUrl)
+        if (!png) {
+          return undefined
+        }
+        const id = createId()
+        const path = imagePath(session.id, id, name)
+        mediaEntries.push({ name: path, blob: new Blob([png.bytes], { type: 'image/png' }) })
+        return {
+          id,
+          file_name: name,
+          file_size: png.bytes.byteLength,
+          token_usage: null,
+          inserted_at: insertedAt,
+          export_path: path,
+          is_image: true,
+          width: png.width,
+          height: png.height,
+        }
       },
       memoryStates?.get(session.id)
     )

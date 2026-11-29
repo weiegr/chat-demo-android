@@ -1,36 +1,41 @@
 import clsx from 'clsx'
 import { useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
+import { saveDownloadBlob } from '../../services/chat/backup.js'
+import { loadSessionAttachment } from '../../services/chat/store.js'
+import type { CloudGeneratedImage } from '../../services/chat/types.js'
+import { imageExtension } from '../../services/image/models.js'
 import { savePixelImage } from '../../services/image/saveImage.js'
 import { showToast } from '../base/toastState.js'
+import { useFileUrl } from '../files/useFileUrl.js'
 import { openImagePreview } from './imagePreviewState.js'
 import styles from './ReplyArea.module.css'
 
-/**
- * 生成的像素画卡片：时间线草图与回复正文里的成品共用一套结构。
- * 缩略图保持硬边放大，点开全屏预览，「保存」把 512×512 版本写进下载目录。
- */
-export const GeneratedImageCard = ({
-  dataUrl,
-  title,
-  large = false,
+const ImageCard = ({
+  src,
+  alt,
+  label,
+  large,
+  pixelated,
+  save,
 }: {
-  dataUrl: string
-  title?: string
-  /** 正文里的成品用大图；时间线草图默认小图 */
-  large?: boolean
+  src: string
+  alt: string
+  label: string
+  large: boolean
+  pixelated: boolean
+  save: () => Promise<unknown>
 }) => {
   const t = useTranslate()
   const [saving, setSaving] = useState(false)
-  const alt = title?.trim() || t('toolImageAlt')
 
-  const save = async () => {
+  const saveImage = async () => {
     if (saving) {
       return
     }
     setSaving(true)
     try {
-      await savePixelImage(dataUrl)
+      await save()
       showToast({ key: 'toolImageSaved' })
     } catch {
       showToast({ key: 'toolImageSaveFail' })
@@ -40,22 +45,94 @@ export const GeneratedImageCard = ({
   }
 
   return (
-    <figure className={clsx(styles.imageCard, large && styles.imageCardLarge)}>
+    <figure
+      className={clsx(
+        styles.imageCard,
+        large && styles.imageCardLarge,
+        !pixelated && styles.cloudImageCard
+      )}
+    >
       <button
         type="button"
-        className={clsx(styles.imageThumb, large && styles.imageThumbLarge)}
-        onClick={() => openImagePreview(dataUrl, alt, true)}
+        className={clsx(
+          styles.imageThumb,
+          large && styles.imageThumbLarge,
+          !pixelated && styles.cloudImageThumb
+        )}
+        onClick={() => openImagePreview(src, alt, pixelated)}
         aria-label={t('toolImageZoom')}
         title={t('toolImageZoom')}
       >
-        <img className={styles.pixelImage} src={dataUrl} alt={alt} draggable={false} />
+        <img
+          className={pixelated ? styles.pixelImage : styles.cloudImage}
+          src={src}
+          alt={alt}
+          draggable={false}
+        />
       </button>
       <figcaption className={styles.imageMeta}>
-        <span className={styles.imageTitle}>{alt}</span>
-        <button type="button" className={styles.imageSave} onClick={save} disabled={saving}>
+        <span className={styles.imageTitle} title={label}>
+          {label}
+        </span>
+        <button type="button" className={styles.imageSave} onClick={saveImage} disabled={saving}>
           {t(saving ? 'toolImageSaving' : 'toolImageSave')}
         </button>
       </figcaption>
     </figure>
+  )
+}
+
+export const GeneratedImageCard = ({
+  dataUrl,
+  title,
+  large = false,
+}: {
+  dataUrl: string
+  title?: string
+  large?: boolean
+}) => {
+  const t = useTranslate()
+  const alt = title?.trim() || t('toolImageAlt')
+  return (
+    <ImageCard
+      src={dataUrl}
+      alt={alt}
+      label={alt}
+      large={large}
+      pixelated
+      save={() => savePixelImage(dataUrl)}
+    />
+  )
+}
+
+export const CloudImageCard = ({
+  image,
+  sessionId,
+}: {
+  image: CloudGeneratedImage
+  sessionId: string
+}) => {
+  const t = useTranslate()
+  const src = useFileUrl(image.fileId, sessionId)
+  if (!src) {
+    return src === null ? <span role="status">{t('imageGenerationFileMissing')}</span> : null
+  }
+  const save = async () => {
+    const blob = await loadSessionAttachment(sessionId, image.fileId)
+    if (!blob) {
+      throw new Error('Image file unavailable')
+    }
+    const name = `abyss-image-${image.fileId.slice(0, 12)}.${imageExtension(image.mimeType)}`
+    await saveDownloadBlob(name, blob)
+  }
+  return (
+    <ImageCard
+      src={src}
+      alt={t('imageGenerationAlt')}
+      label={image.model}
+      large
+      pixelated={false}
+      save={save}
+    />
   )
 }

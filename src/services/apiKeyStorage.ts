@@ -1,14 +1,16 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
-import { createId } from '../utils/id.js'
+import { openAndroidMessagePort } from './androidMessagePort.js'
+import type { ImageProvider } from './image/models.js'
 
 const LEGACY_API_KEY = 'chat-demo:api-key'
 const KEY_RECORD = 'apiKey'
 
 type EncryptedKey = { key: CryptoKey; iv: Uint8Array<ArrayBuffer>; ciphertext: ArrayBuffer }
-type ApiKeyStorageMode = 'ready' | 'temporary'
+export type ApiKeyStorageMode = 'ready' | 'temporary'
+type CredentialRecord = typeof KEY_RECORD | `imageKey:${ImageProvider}`
 
 interface CredentialsDB extends DBSchema {
-  credentials: { key: typeof KEY_RECORD; value: EncryptedKey | null }
+  credentials: { key: CredentialRecord; value: EncryptedKey | null }
 }
 
 interface AndroidApiKeyHost {
@@ -20,19 +22,20 @@ const getAndroidHost = () => {
   return typeof host?.connectApiKeyStorage === 'function' ? host : undefined
 }
 
-const requestAndroidStorage = (
+const requestAndroidStorage = async (
   host: AndroidApiKeyHost,
   operation: 'load' | 'save',
-  apiKey: string | null
-): Promise<string | null> =>
-  new Promise((resolve, reject) => {
-    const requestId = createId()
-    let port: MessagePort | undefined
-
+  apiKey: string | null,
+  provider?: ImageProvider
+): Promise<string | null> => {
+  const port = await openAndroidMessagePort(
+    host.connectApiKeyStorage.bind(host),
+    'chat-demo:api-key-storage'
+  )
+  return new Promise((resolve, reject) => {
     const cleanup = () => {
       window.clearTimeout(timeout)
-      window.removeEventListener('message', connect)
-      port?.close()
+      port.close()
     }
 
     const fail = () => {
@@ -40,46 +43,28 @@ const requestAndroidStorage = (
       reject(new Error('Android API key storage request failed'))
     }
 
-    const connect = (event: MessageEvent) => {
-      if (
-        !event.isTrusted ||
-        event.source !== null ||
-        event.data !== `chat-demo:api-key-storage:${requestId}` ||
-        !event.ports[0]
-      ) {
-        return
-      }
-      window.removeEventListener('message', connect)
-      port = event.ports[0]
-      port.onmessage = ({ data }) => {
-        try {
-          const response = JSON.parse(data) as { ok: boolean; apiKey?: string | null }
-          if (response.ok && (response.apiKey === null || typeof response.apiKey === 'string')) {
-            cleanup()
-            resolve(response.apiKey)
-          } else {
-            fail()
-          }
-        } catch {
+    const timeout = window.setTimeout(fail, 10_000)
+    port.onmessage = ({ data }) => {
+      try {
+        const response = JSON.parse(data) as { ok: boolean; apiKey?: string | null }
+        if (response.ok && (response.apiKey === null || typeof response.apiKey === 'string')) {
+          cleanup()
+          resolve(response.apiKey)
+        } else {
           fail()
         }
-      }
-      port.onmessageerror = fail
-      try {
-        port.postMessage(JSON.stringify({ operation, apiKey }))
       } catch {
         fail()
       }
     }
-
-    const timeout = window.setTimeout(fail, 10_000)
-    window.addEventListener('message', connect)
+    port.onmessageerror = fail
     try {
-      host.connectApiKeyStorage(requestId)
+      port.postMessage(JSON.stringify({ operation, apiKey, provider }))
     } catch {
       fail()
     }
   })
+}
 
 let browserDB: Promise<IDBPDatabase<CredentialsDB> | null> | undefined
 
@@ -119,19 +104,23 @@ const encrypt = async (apiKey: string): Promise<EncryptedKey> => {
   return { key, iv, ciphertext }
 }
 
-const loadBrowserKey = async (db: IDBPDatabase<CredentialsDB>, legacyKey: string | null) => {
-  let record = await db.get('credentials', KEY_RECORD)
+const loadBrowserKey = async (
+  db: IDBPDatabase<CredentialsDB>,
+  slot: CredentialRecord,
+  legacyKey: string | null = null
+) => {
+  let record = await db.get('credentials', slot)
   if (record === undefined && legacyKey) {
     const encrypted = await encrypt(legacyKey)
     try {
-      await db.add('credentials', encrypted, KEY_RECORD)
+      await db.add('credentials', encrypted, slot)
       return legacyKey
     } catch (error) {
       // Another tab may have migrated, replaced or cleared the setting in the meantime.
       if (!(error instanceof DOMException && error.name === 'ConstraintError')) {
         throw error
       }
-      record = await db.get('credentials', KEY_RECORD)
+      record = await db.get('credentials', slot)
     }
   }
   if (!record) {
@@ -169,7 +158,7 @@ export const loadStoredApiKey = async (): Promise<{
   }
 
   const db = await getBrowserDB()
-  const apiKey = db ? await loadBrowserKey(db, legacyKey) : legacyKey
+  const apiKey = db ? await loadBrowserKey(db, KEY_RECORD, legacyKey) : legacyKey
   removeLegacyKey()
   return { apiKey, apiKeyStorageMode: db ? 'ready' : 'temporary' }
 }
@@ -188,5 +177,36 @@ export const saveStoredApiKey = async (apiKey: string | null): Promise<ApiKeySto
     await db.put('credentials', apiKey === null ? null : await encrypt(apiKey), KEY_RECORD)
   }
   removeLegacyKey()
+  return db ? 'ready' : 'temporary'
+}
+
+export const loadStoredImageKey = async (provider: ImageProvider) => {
+  const host = getAndroidHost()
+  if (host) {
+    return {
+      apiKey: await requestAndroidStorage(host, 'load', null, provider),
+      mode: 'ready' as const,
+    }
+  }
+  const db = await getBrowserDB()
+  return {
+    apiKey: db ? await loadBrowserKey(db, `imageKey:${provider}`) : null,
+    mode: db ? ('ready' as const) : ('temporary' as const),
+  }
+}
+
+export const saveStoredImageKey = async (
+  provider: ImageProvider,
+  apiKey: string | null
+): Promise<ApiKeyStorageMode> => {
+  const host = getAndroidHost()
+  if (host) {
+    await requestAndroidStorage(host, 'save', apiKey, provider)
+    return 'ready'
+  }
+  const db = await getBrowserDB()
+  if (db) {
+    await db.put('credentials', apiKey === null ? null : await encrypt(apiKey), `imageKey:${provider}`)
+  }
   return db ? 'ready' : 'temporary'
 }

@@ -37,6 +37,7 @@ import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { isEphemeralStorage } from '../services/chat/db.js'
 import { onUploadNotice } from '../services/attachments.js'
+import { bindSnapshotRefresh } from '../services/chat/snapshot/service.js'
 import { Button } from '../components/base/Button.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
@@ -66,6 +67,7 @@ export const App = () => {
   const initError = useChatStore((state) => state.initError)
   const saveError = useChatStore((state) => Object.values(state.sessionSaveErrors).some(Boolean))
   const importingHistory = useChatStore((state) => state.importingHistory)
+  const snapshotRestoreCount = useChatStore((state) => state.snapshotRestoreCount)
   const session = useChatStore((state) =>
     state.activeId !== null && Object.hasOwn(state.sessionCache, state.activeId)
       ? state.sessionCache[state.activeId]
@@ -110,6 +112,15 @@ export const App = () => {
   // 文件数、存储空间达到上限时，附件上只显示「上传失败」，原因用 toast 说明
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
+  useEffect(bindSnapshotRefresh, [])
+  useEffect(() => {
+    if (snapshotRestoreCount) {
+      setLiveCall(null)
+      closeSearchPanel()
+      closeImagePreview()
+      stopReadAloud()
+    }
+  }, [snapshotRestoreCount])
 
   // 搜索结果面板只属于当前会话
   useEffect(closeSearchPanel, [activeId])

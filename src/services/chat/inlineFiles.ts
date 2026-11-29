@@ -54,6 +54,12 @@ const decodeTextBytes = (bytes: Uint8Array): string => {
 
 /** 原文本地缓存：同一附件在多轮里反复进入上下文时不必重复读 IndexedDB */
 const cache = new Map<string, string>()
+let cacheGeneration = 0
+
+export const clearInlineFileCache = () => {
+  cacheGeneration += 1
+  cache.clear()
+}
 
 const readText = async (
   file: FileAttachment,
@@ -63,6 +69,7 @@ const readText = async (
   if (cached !== undefined) {
     return cached
   }
+  const generation = cacheGeneration
   try {
     // 刚发送或刚编辑的附件可能还没写进 IndexedDB，优先用内存里的原件
     const blob = pending?.get(file.id) ?? (await loadFile(file.id))
@@ -74,10 +81,12 @@ const readText = async (
       return null
     }
     // 只缓存最近几个附件，避免删除会话后仍长期占着内存
-    if (cache.size >= 8) {
-      cache.clear()
+    if (generation === cacheGeneration) {
+      if (cache.size >= 8) {
+        cache.clear()
+      }
+      cache.set(file.id, text)
     }
-    cache.set(file.id, text)
     return text
   } catch {
     return null

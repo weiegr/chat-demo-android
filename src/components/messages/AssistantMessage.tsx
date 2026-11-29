@@ -17,9 +17,12 @@ import {
 } from '../../services/chat/store.js'
 import { setChatMode } from '../../services/settings.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
-import type { AssistantMessage as AssistantMessageType } from '../../services/chat/types.js'
+import {
+  IMAGE_GENERATION_TOOL,
+  type AssistantMessage as AssistantMessageType,
+} from '../../services/chat/types.js'
 import { WRITING_LENGTH_ATTEMPTS, writingLengthUnitKey } from '../../services/chat/writingLength.js'
-import { openSettings } from '../settings/settingsDialogState.js'
+import { openSettingsPage } from '../settings/settingsDialogState.js'
 import { IconButton } from '../base/IconButton.js'
 import { Button } from '../base/Button.js'
 import { Markdown } from '../markdown/Markdown.js'
@@ -27,7 +30,8 @@ import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
 import { ReadAloudButton } from './ReadAloudButton.js'
 import { CopyButton } from './CopyButton.js'
-import { GeneratedImageCard } from './GeneratedImageCard.js'
+import { CloudImageCard, GeneratedImageCard } from './GeneratedImageCard.js'
+import { ImageGenerationFallback, ImageGenerationProgress } from './ImageGenerationProgress.js'
 import { ReplyArea } from './ReplyArea.js'
 import { useReplyView } from './useReplyView.js'
 import {
@@ -98,11 +102,34 @@ export const AssistantMessage = memo(function AssistantMessage({
     .filter(Boolean)
     .join('\n\n')
   const copyText = responseText || notice?.text
+  const imageTurn =
+    (!!message.imageGeneration && !message.imageGeneration.chatFallback) ||
+    message.blocks.some(
+      (block) => block.type === 'tool_use' && block.name === IMAGE_GENERATION_TOOL
+    )
+  const cloudImages = message.blocks.flatMap((block) =>
+    block.type === 'client_tool_result' &&
+    block.status === 'done' &&
+    !block.is_error &&
+    block.cloudImage
+      ? [block.cloudImage]
+      : []
+  )
   const waiting =
-    streaming && !length && view.steps.length === 0 && !view.answer && !message.thinking
+    streaming &&
+    !imageTurn &&
+    !length &&
+    view.steps.length === 0 &&
+    !view.answer &&
+    !message.thinking
   const summaryEntry = `${message.id}-summary`
   return (
     <div className={styles.message} data-message-id={message.id}>
+      {!refused && message.imageGeneration ? (
+        <ImageGenerationProgress trace={message.imageGeneration} status={message.status} />
+      ) : !refused && imageTurn && (streaming || message.status === 'stopped') ? (
+        <ImageGenerationFallback streaming={streaming} />
+      ) : null}
       {compacting ? (
         <div className={styles.waiting} role="status">
           {t('rpCompacting')}
@@ -137,12 +164,12 @@ export const AssistantMessage = memo(function AssistantMessage({
       ) : null}
       {!refused && view.finalImages.length > 0
         ? view.finalImages.map((image) => (
-            <GeneratedImageCard
-              key={image.id}
-              dataUrl={image.dataUrl}
-              title={image.title}
-              large
-            />
+            <GeneratedImageCard key={image.id} dataUrl={image.dataUrl} title={image.title} large />
+          ))
+        : null}
+      {!refused
+        ? cloudImages.map((image) => (
+            <CloudImageCard key={image.fileId} image={image} sessionId={sessionId} />
           ))
         : null}
       {waiting && !compacting ? (
@@ -171,9 +198,21 @@ export const AssistantMessage = memo(function AssistantMessage({
                 <button
                   type="button"
                   className={styles.noticeAction}
-                  onClick={() => openSettings('data')}
+                  onClick={() => openSettingsPage('apiKey')}
                 >
                   {t('changeApiKey')}
+                </button>
+              </>
+            ) : null}
+            {!readOnly && notice.action === 'imageModels' ? (
+              <>
+                {' '}
+                <button
+                  type="button"
+                  className={styles.noticeAction}
+                  onClick={() => openSettingsPage('imageModels')}
+                >
+                  {t('imageKeyConfigure')}
                 </button>
               </>
             ) : null}

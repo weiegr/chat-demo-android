@@ -22,17 +22,17 @@ declare const styles: {
   readonly memoryDocCard: string
   readonly memoryEmptyState: string
   readonly memoryDocument: string
+  readonly mobileModalHeaderHidden: string
+  readonly mobileMainHeader: string
   readonly mobileSubHeader: string
-  readonly mobileTitleStack: string
-  readonly mobileTitleItem: string
-  readonly mobileTitleActive: string
-  readonly mobileTitleExitLeft: string
-  readonly mobileTitleEnterRight: string
+  readonly mobileHeaderTitle: string
   readonly mobileBackButton: string
   readonly mobilePageViewport: string
   readonly mobileMainPage: string
   readonly mobileMainPagePushed: string
   readonly mobileSubPage: string
+  readonly mobileSubPageHeader: string
+  readonly mobileSubPageBody: string
   readonly mobileSubPageVisible: string
   readonly mobileSubPagePushed: string
   readonly mobileDataContent: string
@@ -44,6 +44,7 @@ declare const styles: {
   readonly mobileCardHintError: string
   readonly mobileActionCard: string
   readonly mobileActionCardEmbedded: string
+  readonly mobileActionCardNoHighlight: string
   readonly mobileActionHit: string
   readonly mobileActionBody: string
   readonly mobileActionRight: string
@@ -144,11 +145,8 @@ declare const styles: {
   readonly deleteConfirm: string
   readonly deleteActions: string
   readonly version: string
-  readonly dialogImmersive: string
   readonly mobileHeaderBackdrop: string
   readonly mobileHeaderBackdropSolid: string
-  readonly mobileHeaderDivider: string
-  readonly mobileHeaderDividerVisible: string
   readonly mobileBackButtonOverlay: string
   readonly mobileBackButtonSolid: string
   readonly mobileRootTitleInner: string
@@ -205,5 +203,46 @@ declare const styles: {
   readonly avatarSheetActions: string
   readonly avatarSheetButton: string
   readonly avatarSheetButtonDanger: string
+  readonly desktopSearchFooter: string
+  readonly desktopSearchRow: string
+  readonly desktopSearchField: string
+  readonly desktopSearchInput: string
+  readonly desktopSearchCancelButton: string
+  readonly desktopSearchCancelButtonVisible: string
+  readonly desktopSearchResults: string
+  readonly desktopSearchHeader: string
+  readonly desktopSearchList: string
+  readonly desktopSearchItem: string
+  readonly desktopSearchItemActive: string
+  readonly desktopSearchItemDanger: string
+  readonly desktopSearchItemMain: string
+  readonly desktopSearchItemTitle: string
+  readonly desktopSearchItemPath: string
+  readonly desktopSearchItemRight: string
+  readonly desktopSearchValue: string
+  readonly desktopSearchEmpty: string
+  readonly desktopSearchEmptyHint: string
+  readonly mobileSearchDock: string
+  readonly mobileSearchDockInner: string
+  readonly mobileSearchDockInnerVisible: string
+  readonly mobileSearchField: string
+  readonly mobileSearchInput: string
+  readonly mobileSearchCancelWrap: string
+  readonly mobileSearchCancelWrapVisible: string
+  readonly mobileSearchCancelButton: string
+  readonly mobileSearchCancelButtonVisible: string
+  readonly mobileSearchOverlay: string
+  readonly mobileSearchOverlayVisible: string
+  readonly mobileSearchScroll: string
+  readonly mobileSearchPrompt: string
+  readonly mobileSearchCard: string
+  readonly mobileSearchRow: string
+  readonly mobileSearchRowDanger: string
+  readonly mobileSearchRowBody: string
+  readonly mobileSearchRowTitle: string
+  readonly mobileSearchRowPath: string
+  readonly mobileRootTitleForceVisible: string
+  readonly mobileBackButtonForceSolid: string
+  readonly searchMark: string
 }
 export = styles

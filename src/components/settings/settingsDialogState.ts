@@ -60,7 +60,7 @@ export const ensureApiKey = () => {
     return true
   }
   if (apiKeyStorageMode !== 'loading') {
-    openSettings('data')
+    openSettingsPage('apiKey')
   }
   return false
 }

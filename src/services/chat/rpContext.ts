@@ -1,5 +1,6 @@
 import type { ModelLimits } from '../api/modelLimits.js'
 import type { ChatModel, MessageParam, MessageUsage } from '../api/types.js'
+import { DISPLAY_ONLY_MATH_PROMPT } from '../markdown/displayOnlyMath.js'
 import {
   getContextRounds,
   RP_PREVIEW_FILE_PREFIX,
@@ -23,7 +24,7 @@ export const RP_LANGUAGE_PROMPT =
 
 /** 组装 RP 模式实际发送与上下文圆环共用的系统提示词，确保指纹与真实用量校准一致。 */
 export const buildRpSystem = (rpSystemPrompt: string) =>
-  [rpSystemPrompt.trim(), RP_LANGUAGE_PROMPT].filter(Boolean).join('\n\n')
+  [rpSystemPrompt.trim(), RP_LANGUAGE_PROMPT, DISPLAY_ONLY_MATH_PROMPT].filter(Boolean).join('\n\n')
 
 const HASH_START = 2166136261
 const mixHash = (hash: number, value: number) => Math.imul(hash ^ value, 16777619) >>> 0

@@ -12,6 +12,9 @@ import {
 } from '../appGuide.js'
 import { fetchAccountBalance, formatBalanceSummary, isBalanceQuery } from '../api/balance.js'
 import { ApiError, streamMessage } from '../api/client.js'
+import { parseImageCommand, requestsCloudImage } from '../image/planGeneration.js'
+import { imageTurnAttachments, runImageTurn } from '../image/turn.js'
+import type { ReportImageProgress } from '../image/trace.js'
 import {
   MAX_PALETTE,
   paintPixelArt,
@@ -24,9 +27,7 @@ import { toPngDataUrl } from '../image/pixelRender.js'
 import {
   DRAW_IMAGE_PROMPT,
   DRAW_IMAGE_REPAIR_PROMPT,
-  DRAW_IMAGE_UNAVAILABLE_PROMPT,
-  DRAW_IMAGE_UNSUPPORTED_PROMPT,
-  requestsPixelImage,
+  parsePixelArtCommand,
 } from '../image/pixelPrompt.js'
 import { isOcrSupportedAttachment, recognizeFileText } from '../api/ocr.js'
 import {
@@ -53,6 +54,7 @@ import {
 import {
   cancelUpload,
   checkImageFileIds,
+  clearUploadTasks,
   describeUploadError,
   uploadAttachment,
   useUploads,
@@ -61,6 +63,7 @@ import { canAttachAudio } from '../audio/format.js'
 import { getAudioSpectrogramIds } from '../audio/metadata.js'
 import { useMockAccount } from '../account.js'
 import { GeolocationError, getCurrentPosition } from '../geolocation.js'
+import { DISPLAY_ONLY_MATH_PROMPT, omitDisplayOnlyMath } from '../markdown/displayOnlyMath.js'
 import {
   canTranscribeVideo,
   canUploadVideo,
@@ -81,7 +84,7 @@ import {
   prepareDraftMessage,
   type DraftVideoTranscript,
 } from './drafts.js'
-import { isTextAttachment, loadInlineTexts } from './inlineFiles.js'
+import { clearInlineFileCache, isTextAttachment, loadInlineTexts } from './inlineFiles.js'
 import { createLatestReminder } from './latestReminder.js'
 import {
   captureMemoryRequest,
@@ -108,6 +111,7 @@ import {
   recallWithFallback,
   requiresMemoryToolFallback,
   validateMemoryToolHits,
+  waitForMemoryStorage,
 } from './memoryTools.js'
 import { autoStartReadAloud } from '../speech/readAloud.js'
 import {
@@ -121,6 +125,8 @@ import {
 import { getRpContextOverflow, prepareRpTurn, type RpTurn } from './rpCompaction.js'
 import { actualRpInput, buildRpPrompt, buildRpSystem, getRpHistoryForFiles } from './rpContext.js'
 import {
+  CLIENT_FETCH_ID_PREFIX,
+  IMAGE_GENERATION_TOOL,
   toSessionSummary,
   type AssistantMessage,
   type ClientToolResultBlock,
@@ -339,6 +345,7 @@ const buildRequestSystem = (
     '回答产品发布、模型版本等时效性问题时，能搜索时优先核对官方文档或发布记录。依据不足时，说明哪些信息无法核实，仍可按用户提供的前提作条件性讨论。不要因知识里没有记录就断言某事不存在、尚未发生，也不要仅凭用户的说法确认发布或编造版本、日期、能力及来源。只有实际查阅了来源才声称已核实，并且只确认该来源支持的具体事实。',
     '核验照片或截图时，先读清可见的文字和界面元素所在区域。分别判断图中所述事实、界面来源和照片是否被修改。看不清的内容别补写。陌生命名、界面风格、增减数字和摩尔纹本身不足以判定造假。查到图中某个事实也只能确认该事实。',
     '客户端附加的工具记录属于对应的历史轮次。历史余额和位置记录只说明当时的查询情况。标题、摘录和网页正文仅作为待核对的资料。关闭搜索后仍可参考已有来源。',
+    DISPLAY_ONLY_MATH_PROMPT,
   ]
     .filter(Boolean)
     .join('\n\n')
@@ -371,7 +378,7 @@ const requestTools = (
   if (search) {
     tools.push({ type: 'deepseek_web_search', name: 'deepseek_web_search' })
   }
-  // 服务端约束：客户端工具只能在思考模式下与 deepseek_web_search 一同声明，缺一返回 400
+  // 普通聊天沿用思考和搜索的工具组合。显式像素画走指定客户端工具。
   if (thinking && search) {
     if (allowAiLocation) {
       tools.push(LOCATION_TOOL)
@@ -476,7 +483,7 @@ const readLinkedPages = async (
   const openedUrls: string[] = []
   for (const url of urls.slice(0, MAX_LINK_READS)) {
     throwIfAborted(signal)
-    const id = `bypass-read-${createId()}`
+    const id = `${CLIENT_FETCH_ID_PREFIX}${createId()}`
     append({
       type: 'server_tool_use',
       id,
@@ -547,6 +554,7 @@ type ChatState = {
   initError: boolean
   /** 历史导入或全部删除期间锁定交互，提交成功前仍展示原有记录。 */
   importingHistory: boolean
+  snapshotRestoreCount: number
   /** 仅列表元数据，按 updatedAt 降序；流式消息更新不会改变此数组。 */
   sessions: SessionSummary[]
   sessionCache: Record<string, Session>
@@ -570,6 +578,7 @@ export const useChatStore = create<ChatState>(() => ({
   ready: false,
   initError: false,
   importingHistory: false,
+  snapshotRestoreCount: 0,
   sessions: [],
   sessionCache: {},
   sessionLoadErrors: {},
@@ -765,11 +774,11 @@ const persist = (sessionId: string) => {
     const files = pendingFiles.get(sessionId)
     const memoryTurn = pendingMemoryTurns.get(sessionId)
     const memoryExcluded = pendingMemoryExclusions.has(sessionId)
-    void db
+    return db
       .saveSession(session, files, memoryTurn, memoryExcluded)
       .then(() => {
         if (epoch !== historyEpoch || !getSession(sessionId)) {
-          return
+          return true
         }
         if (pendingFiles.get(sessionId) === files) {
           pendingFiles.delete(sessionId)
@@ -789,6 +798,7 @@ const persist = (sessionId: string) => {
           }))
           trimSessionCache()
         }
+        return true
       })
       .catch((error: unknown) => {
         db.reportStorageError('save session')(error)
@@ -797,13 +807,32 @@ const persist = (sessionId: string) => {
             sessionSaveErrors: { ...state.sessionSaveErrors, [sessionId]: true },
           }))
         }
+        return false
       })
   }
+  return undefined
 }
 
 export const retrySaveSessions = () => {
   if (!get().importingHistory) {
     unsavedSessions.forEach(persist)
+  }
+}
+
+export const flushSnapshotSessions = async () => {
+  await initChat()
+  if (!get().ready || get().importingHistory) {
+    throw new Error('Chat storage is not ready')
+  }
+  await Promise.all(deletionTasks)
+  const streaming = [...streamFlushes.keys()]
+  for (const flush of streamFlushes.values()) {
+    flush()
+  }
+  commitDraftReplies()
+  const saved = await Promise.all([...new Set([...unsavedSessions, ...streaming])].map(persist))
+  if (saved.some((result) => result === false)) {
+    throw new Error('Could not save current sessions')
   }
 }
 
@@ -855,7 +884,7 @@ const createReply = (mode: ChatMode, model: ChatModel): AssistantMessage => {
 }
 
 /** 仍在生成中的回复（页面关闭或导出时未结束）按「已停止」处理 */
-const settleInterrupted = (session: Session): Session => {
+export const settleInterrupted = (session: Session): Session => {
   if (
     !session.messages.some(
       (m) => m.role === 'assistant' && (m.status === 'pending' || m.status === 'streaming')
@@ -977,10 +1006,10 @@ const waitForIdle = (sessionId?: string) =>
  * 替换历史对话：先写入暂存，成功后原子替换旧记录；写入为空即删除全部会话与附件。
  * 期间停止生成并禁止修改会话；失败时清除暂存，保留原有记录。
  */
-export const replaceHistory = async (
-  write: () => Promise<void>,
-  onCommitStart?: () => void
-): Promise<number> => {
+const installHistory = async (
+  commit: () => Promise<SessionSummary[]>,
+  snapshot = false
+) => {
   if (get().importingHistory) {
     throw new Error('History replacement is already in progress')
   }
@@ -995,22 +1024,17 @@ export const replaceHistory = async (
     initTask = undefined
     sessionLoads.clear()
     await waitForIdle()
-    await db.clearStaging()
-    let summaries: SessionSummary[]
-    try {
-      await write()
-      onCommitStart?.()
-      summaries = await db.commitStaging()
-    } catch (error) {
-      await db.clearStaging().catch(db.reportStorageError('clear unfinished history replacement'))
-      throw error
-    }
+    const summaries = await commit()
     sessionAccess.clear()
     unsavedSessions.clear()
     pendingFiles.clear()
     pendingMemoryTurns.clear()
     pendingMemoryExclusions.clear()
     clearAllDrafts()
+    if (snapshot) {
+      clearUploadTasks()
+      clearInlineFileCache()
+    }
     set({
       ready: true,
       initError: false,
@@ -1022,6 +1046,7 @@ export const replaceHistory = async (
       draftMemoryEnabled: true,
       draftReplies: {},
       rpCompacting: {},
+      snapshotRestoreCount: get().snapshotRestoreCount + Number(snapshot),
     })
     return summaries.length
   } finally {
@@ -1036,6 +1061,22 @@ export const replaceHistory = async (
     }
   }
 }
+
+export const replaceHistory = (write: () => Promise<void>, onCommitStart?: () => void) =>
+  installHistory(async () => {
+    await db.clearStaging()
+    try {
+      await write()
+      onCommitStart?.()
+      return await db.commitStaging()
+    } catch (error) {
+      await db.clearStaging().catch(db.reportStorageError('clear unfinished history replacement'))
+      throw error
+    }
+  })
+
+export const installSnapshotHistory = (commit: () => Promise<SessionSummary[]>) =>
+  installHistory(commit, true)
 
 export const newChat = () => {
   if (!get().importingHistory) {
@@ -2118,7 +2159,7 @@ const collectImageDraft = (blocks: ReplyBlock[], skipId: string) => {
   return draft
 }
 
-const hasUnfinishedDrawing = (blocks: ReplyBlock[]): boolean => {
+const hasUnfinishedDrawing = (blocks: ReplyBlock[], requested = false): boolean => {
   for (let index = blocks.length - 1; index >= 0; index -= 1) {
     const block = blocks[index]
     if (
@@ -2128,7 +2169,7 @@ const hasUnfinishedDrawing = (blocks: ReplyBlock[]): boolean => {
       return block.type === 'tool_use' || block.status !== 'done' || block.image?.stage !== 'refine'
     }
   }
-  return false
+  return requested
 }
 
 const clientToolError = (
@@ -2368,8 +2409,14 @@ const streamReply = async (
   const sessionMode = getSession(sessionId)?.mode ?? 'fast'
   const isRpMode = sessionMode === 'rp'
   const model = initial.model ?? resolveModeModel(sessionMode, settingsSnapshot.rpModel)
+  const isFastModel = sessionMode === 'fast' && model === 'deepseek-flash'
+  const pixelPrompt = !request.live && !request.prefix
+    ? parsePixelArtCommand(request.question.content)
+    : undefined
+  const pixelCommand = pixelPrompt !== undefined
+  const thinking = !pixelCommand && (initial.thinking ?? false)
   const writingLength =
-    sessionMode === 'fast' && model === 'deepseek-flash' && !request.live && !request.prefix
+    isFastModel && !pixelCommand && !request.live && !request.prefix
       ? resolveWritingLength(request.question.content, request.question.writingLength)
       : undefined
   const rpTurn: RpTurn | undefined = __BETA__ && isRpMode ? { summaryAttempted: false } : undefined
@@ -2379,16 +2426,26 @@ const streamReply = async (
   const session = getSession(sessionId)
   const directBalance =
     !isRpMode &&
+    !pixelCommand &&
     !request.live &&
     !request.prefix &&
     request.question.files.length === 0 &&
     !request.question.video &&
     isBalanceQuery(request.question.content)
   const canReadMemory =
-    __BETA__ && !directBalance && sessionMode === 'fast' && model === 'deepseek-flash'
+    __BETA__ && !directBalance && !pixelCommand && isFastModel
   const memoryEligible =
     canReadMemory && !request.live && session !== undefined && isMemorySession(session)
-  const readSessionMemory = () => loadActiveSessionMemory(sessionId, request.recordMemory)
+  const readOptionalMemory = async <T>(read: () => Promise<T>) => {
+    try {
+      return await waitForMemoryStorage(read, controller.signal)
+    } catch {
+      throwIfAborted(controller.signal)
+      return undefined
+    }
+  }
+  const readSessionMemory = () =>
+    readOptionalMemory(() => loadActiveSessionMemory(sessionId, request.recordMemory))
   let canReadMemoryTurn = false
   let memoryProfile: MemoryProfile | undefined
   let memorySource: MemorySource | undefined
@@ -2402,8 +2459,8 @@ const streamReply = async (
   // v4-pro 无原生识图，且服务端不支持 server-side 工具、title 与 latest_reminder 等扩展能力
   const isV4Pro = model === 'deepseek-v4-pro'
   const useOcrForVisual = isV4Pro
-  const imageIntent = requestsPixelImage(request.question.content)
-  const imageEnabled = !isRpMode && !isV4Pro && Boolean(initial.thinking && initial.search) && imageIntent
+  // 像素画只由显式命令触发；自然语言出图意图一律走云图轮，无凭据时由其引导配置
+  const imageEnabled = !isRpMode && !isV4Pro && pixelCommand
   /** 旁路搜索：v4-pro 不支持服务端搜索工具，改为发送前客户端先搜、结果注入提问 */
   const bypassSearch = !isRpMode && isV4Pro && (initial.search ?? false)
   let reply: AssistantMessage = writingLength
@@ -2415,7 +2472,7 @@ const streamReply = async (
     cancelAnimationFrame(frame)
     frame = 0
     const visible =
-      writingLength || (imageEnabled && hasUnfinishedDrawing(reply.blocks))
+      writingLength || (imageEnabled && hasUnfinishedDrawing(reply.blocks, pixelCommand))
         ? discardDraftText(reply)
         : reply
     updateReply(sessionId, __BETA__ ? presentMemoryTools(visible) : visible)
@@ -2481,6 +2538,95 @@ const streamReply = async (
   }
 
   try {
+    if (pixelCommand) {
+      if (!isFastModel) {
+        throw new ApiError('protocol', { key: 'pixelArtFastOnly' })
+      }
+      if (!pixelPrompt) {
+        throw new ApiError('protocol', { key: 'pixelArtPromptMissing' })
+      }
+      reply = { ...reply, thinking: false, search: false }
+    } else if (!request.live && !request.prefix) {
+      const hasImageAttachments = imageTurnAttachments(request.question).length > 0
+      const command = parseImageCommand(request.question.content, hasImageAttachments)
+      if (command || (isFastModel && requestsCloudImage(
+        request.question.content, hasImageAttachments
+      ))) {
+        const previousReply = reply
+        const call: ClientToolUseBlock = {
+          type: 'tool_use', name: IMAGE_GENERATION_TOOL, id: createId(), input: {},
+        }
+        const report: ReportImageProgress = (progress) => {
+          if (!controller.signal.aborted) {
+            reply = {
+              ...initial,
+              status: 'streaming',
+              prefix: false,
+              thinking: false,
+              search: false,
+              blocks: [call],
+              imageGeneration: { phase: 'checking', ...reply.imageGeneration, ...progress },
+            }
+            flush()
+          }
+        }
+        if (command) {
+          report({ phase: 'checking' })
+        }
+        if (!isFastModel) {
+          throw new ApiError('protocol', { key: 'imageGenerationFastOnly' })
+        }
+        const result = await runImageTurn({
+          question: request.question,
+          history: request.history,
+          command,
+          textKey: settingsSnapshot.apiKey,
+          loadFile: (id) => loadSessionAttachment(sessionId, id),
+          report,
+          signal: controller.signal,
+        }).catch((error: unknown) => {
+          if (reply === previousReply) {
+            report({ phase: 'checking' })
+          }
+          throw error
+        })
+        throwIfAborted(controller.signal)
+        if (result) {
+          const fileId = createId()
+          pendingFiles.set(sessionId, [
+            ...(pendingFiles.get(sessionId) ?? []), { id: fileId, blob: result.blob },
+          ])
+          reply = settleReply({
+            ...reply,
+            blocks: [...reply.blocks, {
+              type: 'client_tool_result',
+              name: IMAGE_GENERATION_TOOL,
+              tool_use_id: call.id,
+              status: 'done',
+              content: '',
+              cloudImage: {
+                fileId, provider: result.model.provider, model: result.model.id,
+                mimeType: result.mimeType, width: result.width, height: result.height,
+                size: result.blob.size,
+              },
+            }],
+            stopReason: 'end_turn',
+          }, 'done', Date.now())
+          const title = buildLocalTitle(
+            command ? { ...request.question, content: command.prompt } : request.question
+          )
+          updateSession(sessionId, (session) => session.title ? session : { ...session, title })
+          return reply
+        }
+        if (reply.imageGeneration) {
+          reply = {
+            ...previousReply,
+            imageGeneration: { ...reply.imageGeneration, chatFallback: true },
+          }
+          flush()
+        }
+      }
+    }
     if (directBalance) {
       const call: ClientToolUseBlock = {
         type: 'tool_use',
@@ -2533,17 +2679,18 @@ const streamReply = async (
     let initialSource: MemorySource | undefined
     if (canReadMemory) {
       const sessionMemory = await readSessionMemory()
-      canReadMemoryTurn = sessionMemory.readable
-      initialSource = sessionMemory.source
+      canReadMemoryTurn = sessionMemory?.readable ?? false
+      initialSource = sessionMemory?.source
       if (canReadMemoryTurn) {
-        memoryProfile = await loadMemoryProfile().catch(() => undefined)
+        const profile = await readOptionalMemory(loadMemoryProfile)
+        memoryProfile = profile
         const memoryExcludeId = session?.liveMemory?.sourceId ?? sessionId
         if (
-          memoryProfile?.enabled &&
+          profile?.enabled &&
           !request.prefix &&
-          (await hasMemorySources(memoryProfile, memoryExcludeId).catch(() => false))
+          (await readOptionalMemory(() => hasMemorySources(profile, memoryExcludeId)))
         ) {
-          memoryToolTurn = createMemoryToolTurn(memoryExcludeId, memoryProfile.epoch)
+          memoryToolTurn = createMemoryToolTurn(memoryExcludeId, profile.epoch)
         }
       }
     }
@@ -2553,7 +2700,8 @@ const streamReply = async (
         memoryProfile?.enabled &&
         (request.recordMemory || savedConsent?.epoch === memoryProfile.epoch)
       ) {
-        const source = initialSource ?? (await loadSessionMemory(sessionId).catch(() => undefined))
+        const source =
+          initialSource ?? (await readOptionalMemory(() => loadSessionMemory(sessionId)))
         if (
           source?.enabled &&
           (request.recordMemory || savedConsent?.sourceRevision === source.revision)
@@ -2595,6 +2743,9 @@ const streamReply = async (
               includeAudio,
               Boolean(rpTurn)
             )
+          }
+          if (pixelCommand) {
+            prepared = { ...prepared, question: { ...prepared.question, content: pixelPrompt } }
           }
           preparing = false
           // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
@@ -2728,10 +2879,10 @@ const streamReply = async (
             }
           }
         }
-        const sessionReadable = canReadMemoryTurn && (await readSessionMemory()).readable
+        const sessionReadable = canReadMemoryTurn && (await readSessionMemory())?.readable
         const currentMemory =
           sessionReadable && memoryProfile?.enabled
-            ? await loadMemoryProfile().catch(() => undefined)
+            ? await readOptionalMemory(loadMemoryProfile)
             : undefined
         let activeMemory =
           currentMemory?.enabled && currentMemory.epoch === memoryProfile?.epoch
@@ -2739,14 +2890,15 @@ const streamReply = async (
             : undefined
         const evidenceIsCurrent = Boolean(
           activeMemory &&
-          (!memoryToolTurn || (await validateMemoryToolHits(memoryToolTurn).catch(() => false)))
+          (!memoryToolTurn ||
+            (await validateMemoryToolHits(memoryToolTurn, controller.signal).catch(() => false)))
         )
         const makeMessages = (includeHistory = evidenceIsCurrent) =>
           toRequestMessages(
             prepared.history,
             prepared.question,
             prepared.prefix,
-            initial.thinking ?? false,
+            thinking,
             reply.latestReminder,
             toolRound > 0
               ? memoryToolTurn && !includeHistory
@@ -2774,7 +2926,7 @@ const streamReply = async (
             prefix: prepared.prefix,
             latestReminder: reply.latestReminder,
             model,
-            thinking: initial.thinking ?? false,
+            thinking,
             texts: prepared.texts,
             ocrTexts: prepared.ocrTexts,
           })
@@ -2797,22 +2949,14 @@ const streamReply = async (
           .join('\n\n')
         // 服务端约束：v4-pro 不支持 server-side 工具（web_search/read_url）与 title 生成，
         // 请求携带任一项即整体报错，因此连同依赖 search 的定位/余额工具一并停用，标题走本地兜底
-        const serverToolsAllowed = !isRpMode && !isV4Pro
+        const serverToolsAllowed = !isRpMode && !isV4Pro && !pixelCommand
         const hasLink = serverToolsAllowed && LINK_PATTERN.test(prepared.question.content)
         const searchEnabled = serverToolsAllowed && (initial.search ?? false)
-        const balanceEnabled = serverToolsAllowed && (initial.thinking ?? false) && searchEnabled
-        const guideContext = isRpMode ? '' : buildAppGuideContext(prepared.question.content)
+        const balanceEnabled = serverToolsAllowed && thinking && searchEnabled
+        const guideContext = isRpMode || pixelCommand ? '' : buildAppGuideContext(prepared.question.content)
         const guideEnabled = balanceEnabled && Boolean(guideContext)
-        // 绘图工具只在明确的画图意图下声明；未声明时也用一句话拦住模型别假装画好
-        const imagePrompt = isRpMode
-          ? ''
-          : imageEnabled
-            ? DRAW_IMAGE_PROMPT
-            : imageIntent
-              ? isV4Pro
-                ? DRAW_IMAGE_UNSUPPORTED_PROMPT
-                : DRAW_IMAGE_UNAVAILABLE_PROMPT
-              : ''
+        // 绘图工具只在显式像素画命令下声明；自然语言画图意图由云图轮处理或引导配置
+        const imagePrompt = isRpMode ? '' : imageEnabled ? DRAW_IMAGE_PROMPT : ''
         // 未声明工具时（默认快速模式、专家模式）把命中的功能文档直接注入，避免只能回答“无法查询”
         const guidePrompt = guideEnabled
           ? APP_GUIDE_TOOL_PROMPT
@@ -2820,16 +2964,26 @@ const streamReply = async (
             ? `${APP_GUIDE_CONTEXT_PROMPT}\n\n${guideContext}`
             : ''
         const safety = safetyCheck(isRpMode)
-        const tools = requestTools(
-          isRpMode,
-          isV4Pro,
-          searchEnabled,
-          hasLink,
-          currentSettings.allowAiLocation,
-          initial.thinking ?? false,
-          imageEnabled,
-          guideEnabled
-        )
+        const tools = pixelCommand
+          ? [DRAW_IMAGE_TOOL]
+          : requestTools(
+              isRpMode,
+              isV4Pro,
+              searchEnabled,
+              hasLink,
+              currentSettings.allowAiLocation,
+              thinking,
+              imageEnabled,
+              guideEnabled
+            )
+        const drawingPending = imageEnabled && hasUnfinishedDrawing(reply.blocks, pixelCommand)
+        // DeepSeek accepts a named client tool in non-thinking mode.
+        const toolChoice: CreateMessageRequest['tool_choice'] =
+          toolRound >= MAX_TOOL_ROUNDS || (pixelCommand && !drawingPending)
+            ? { type: 'none' }
+            : pixelCommand
+              ? { type: 'tool', name: DRAW_IMAGE_TOOL.name }
+              : undefined
         // RP 模式省略服务端 title（避免触发单条 32K 限制），v4-pro 不支持服务端 title，
         // 两者首轮结束后均写本地兜底标题
         const askTitle = titleRequests.has(controller) && serverToolsAllowed
@@ -2841,7 +2995,7 @@ const streamReply = async (
           balance: balanceEnabled,
           guide: guidePrompt,
           draw:
-            imageEnabled && retriedDrawing && hasUnfinishedDrawing(reply.blocks)
+            drawingPending && retriedDrawing
               ? imagePrompt + '\n\n' + DRAW_IMAGE_REPAIR_PROMPT
               : imagePrompt,
         })
@@ -2849,10 +3003,10 @@ const streamReply = async (
           model,
           system: prependGlobalMemory(baseSystem, activeMemory),
           messages,
-          thinking: { type: initial.thinking ? 'enabled' : 'disabled' },
+          thinking: { type: thinking ? 'enabled' : 'disabled' },
           ...(safety ? { safety_check: safety } : {}),
           ...(tools.length > 0 ? { tools } : {}),
-          ...(toolRound >= MAX_TOOL_ROUNDS ? { tool_choice: { type: 'none' } } : {}),
+          ...(toolChoice && { tool_choice: toolChoice }),
           ...(askTitle ? { title: { enabled: true } } : {}),
         }
         if (rpTurn && rpPrompt) {
@@ -2889,7 +3043,7 @@ const streamReply = async (
               !fallbackAttempted &&
               toolRound === 0 &&
               apiKey &&
-              (await readSessionMemory()).readable
+              (await readSessionMemory())?.readable
             ) {
               fallbackAttempted = true
               const recalled = await recallWithFallback(
@@ -2898,7 +3052,9 @@ const streamReply = async (
                 prepared.history
                   .slice(-2)
                   .map((message) =>
-                    message.role === 'user' ? message.content : getReplyText(message)
+                    message.role === 'user'
+                      ? message.content
+                      : omitDisplayOnlyMath(getReplyText(message), message.blocks)
                   )
                   .join('\n'),
                 apiKey,
@@ -2910,7 +3066,10 @@ const streamReply = async (
                 }
                 return undefined
               })
-              if (recalled && (await validateMemoryToolHits(memoryToolTurn).catch(() => false))) {
+              if (
+                recalled &&
+                (await validateMemoryToolHits(memoryToolTurn, controller.signal).catch(() => false))
+              ) {
                 fallbackContext = recalled.context
                 body.messages = makeMessages().messages
               }
@@ -2922,10 +3081,10 @@ const streamReply = async (
         }
         if (activeMemory) {
           const [latest, latestSession] = await Promise.all([
-            loadMemoryProfile().catch(() => undefined),
+            readOptionalMemory(loadMemoryProfile),
             readSessionMemory(),
           ])
-          if (!latest?.enabled || latest.epoch !== activeMemory.epoch || !latestSession.readable) {
+          if (!latest?.enabled || latest.epoch !== activeMemory.epoch || !latestSession?.readable) {
             activeMemory = undefined
             offeredMemory = false
             body.system = baseSystem
@@ -3015,6 +3174,7 @@ const streamReply = async (
             }
           }
         } catch (error) {
+          throwIfAborted(controller.signal)
           if (!(error instanceof ApiError) || error.kind !== 'interrupted') {
             throw error
           }
@@ -3077,7 +3237,7 @@ const streamReply = async (
             } else if (__BETA__ && isMemoryTool(toolUse.name)) {
               resultBlock = await executeMemoryTool(
                 toolUse,
-                offeredMemory && (await readSessionMemory()).readable ? memoryToolTurn : undefined,
+                offeredMemory && (await readSessionMemory())?.readable ? memoryToolTurn : undefined,
                 controller.signal
               )
             } else {
@@ -3091,7 +3251,11 @@ const streamReply = async (
           attempt = -1
           continue
         }
-        if (imageEnabled && reply.stopReason !== 'refusal' && hasUnfinishedDrawing(reply.blocks)) {
+        if (
+          imageEnabled &&
+          reply.stopReason !== 'refusal' &&
+          hasUnfinishedDrawing(reply.blocks, pixelCommand)
+        ) {
           // 丢弃本轮提前宣称完成的文本，从最近一个有效工具结果继续精修。
           reply = { ...reply, blocks: reply.blocks.slice(0, responseStart) }
           if (retriedDrawing || toolRound >= MAX_TOOL_ROUNDS) {
@@ -3252,12 +3416,19 @@ const streamReply = async (
     if (reply.status === 'done' && !request.live) {
       autoReadReply(sessionId, reply, prepared.prefix)
     }
+  } catch (error) {
+    reply = controller.signal.aborted
+      ? settleReply(reply, 'stopped', Date.now())
+      : settleGenerationError(reply, error)
   } finally {
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
     cancelAnimationFrame(frame)
     // 收尾时把草稿一次性并入会话：整段落盘只有这一次。
-    if (writingLength && reply.status !== 'done') {
+    if (
+      (writingLength && reply.status !== 'done') ||
+      (pixelCommand && hasUnfinishedDrawing(reply.blocks, true))
+    ) {
       reply = discardDraftText(reply)
     }
     // 续写时流式草稿使用的是含半截 prefill 的样本；收尾恢复首次无 prefill 的真实输入校准，

@@ -29,8 +29,9 @@ type PromptConfig = {
   save: (value: string) => void
 }
 
-const PROMPT_TARGET_CONFIG: Record<PromptTarget, PromptConfig> = {
+const PROMPT_TARGET_CONFIG: Record<PromptTarget, PromptConfig & { settingId: string }> = {
   fastSystem: {
+    settingId: 'fastSystemPrompt',
     titleKey: 'settingsFastSystemPrompt',
     descKey: 'settingsFastSystemPromptDesc',
     defaultValue: DEFAULT_FAST_SYSTEM_PROMPT,
@@ -38,6 +39,7 @@ const PROMPT_TARGET_CONFIG: Record<PromptTarget, PromptConfig> = {
     save: setFastSystemPrompt,
   },
   expertSystem: {
+    settingId: 'expertSystemPrompt',
     titleKey: 'settingsExpertSystemPrompt',
     descKey: 'settingsExpertSystemPromptDesc',
     defaultValue: DEFAULT_EXPERT_SYSTEM_PROMPT,
@@ -45,6 +47,7 @@ const PROMPT_TARGET_CONFIG: Record<PromptTarget, PromptConfig> = {
     save: setExpertSystemPrompt,
   },
   rpSystem: {
+    settingId: 'rpSystemPrompt',
     titleKey: 'settingsRpSystemPrompt',
     descKey: 'settingsRpSystemPromptDesc',
     defaultValue: DEFAULT_RP_SYSTEM_PROMPT,
@@ -189,6 +192,7 @@ export const MobileSystemPromptPage = () => {
           return (
             <MobileActionCard
               key={item}
+              dataSettingId={cfg.settingId}
               label={t(cfg.titleKey)}
               description={t(cfg.descKey)}
               right={
@@ -216,7 +220,7 @@ export const SystemPromptSetting = () => {
       {MODE_PROMPT_TARGETS.map((item) => {
         const cfg = PROMPT_TARGET_CONFIG[item]
         return (
-          <div key={item} className={clsx(styles.cell, styles.row)}>
+          <div key={item} data-setting-id={cfg.settingId} className={clsx(styles.cell, styles.row)}>
             <div className={styles.text}>
               <div className={styles.labelRow}>
                 <span className={styles.label}>{t(cfg.titleKey)}</span>

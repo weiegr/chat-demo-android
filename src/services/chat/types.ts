@@ -10,6 +10,8 @@ import type {
 } from '../api/types.js'
 import type { ChatMode } from '../settings.js'
 import type { AudioAttachmentData } from '../audio/metadata.js'
+import type { ImageMime, ImageProvider } from '../image/models.js'
+import type { ImageGenerationTrace } from '../image/trace.js'
 import type { WritingLengthProgress, WritingLengthTarget } from './writingLength.js'
 
 /**
@@ -43,6 +45,40 @@ export type VideoAttachment = {
   mimeType: string
   frameIds: string[]
   transcript?: string
+}
+
+/** 视频帧与音频频谱必须指向同一条消息中的独立图片附件。 */
+export const hasValidMediaReferences = (
+  files: readonly FileAttachment[],
+  video: Pick<VideoAttachment, 'id' | 'frameIds'> | undefined
+): boolean => {
+  if (
+    video &&
+    (!video.id ||
+      video.frameIds.length === 0 ||
+      new Set(video.frameIds).size !== video.frameIds.length ||
+      files.some((file) => file.id === video.id) ||
+      video.frameIds.some((id) => !files.some((file) => file.id === id && file.isImage)))
+  ) {
+    return false
+  }
+  const mediaImageIds = new Set(video?.frameIds)
+  for (const file of files) {
+    if (!file.audio) {
+      continue
+    }
+    const { spectrogramId } = file.audio
+    if (
+      !file.id ||
+      file.isImage ||
+      mediaImageIds.has(spectrogramId) ||
+      !files.some((image) => image.id === spectrogramId && image.isImage && !image.audio)
+    ) {
+      return false
+    }
+    mediaImageIds.add(spectrogramId)
+  }
+  return true
 }
 
 /** 本地消息的分支关系；字段缺省时按线性消息列表处理。 */
@@ -109,6 +145,18 @@ export type GeneratedImage = {
   title?: string
 }
 
+export const IMAGE_GENERATION_TOOL = 'generate_image'
+
+export type CloudGeneratedImage = {
+  fileId: string
+  provider: ImageProvider
+  model: string
+  mimeType: ImageMime
+  width: number
+  height: number
+  size: number
+}
+
 export type ClientToolResultBlock = {
   type: 'client_tool_result'
   tool_use_id: string
@@ -120,6 +168,7 @@ export type ClientToolResultBlock = {
   errorCode?: string
   matchCount?: number
   image?: GeneratedImage
+  cloudImage?: CloudGeneratedImage
 }
 
 /** 本地时间线只保存历史工具的动作和状态。 */
@@ -130,6 +179,9 @@ export type MemoryToolStepBlock = {
   status: 'wip' | 'done' | 'failed' | 'stopped'
   matchCount?: number
 }
+
+/** 独立 Fetch API 的本地调用 ID 前缀。 */
+export const CLIENT_FETCH_ID_PREFIX = 'bypass-read-'
 
 /** 服务端与客户端工具调用及结果块：read_link 与配对客户端工具会进入多轮上下文 */
 export type ReplyBlock =
@@ -179,6 +231,8 @@ export type AssistantMessage = MessageBranch & {
   /** 最近一次请求的用量，续写后更新 */
   usage?: MessageUsage
   writingLength?: WritingLengthProgress
+  /** 生图流程的可见记录，随回复保存。 */
+  imageGeneration?: ImageGenerationTrace
   /** 剧情摘要覆盖当前回答及其相同分支上的所有较早轮次。 */
   rpSummary?: string
   rpContext?: RpContextSample

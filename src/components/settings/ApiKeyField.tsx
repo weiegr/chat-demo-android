@@ -71,7 +71,7 @@ export const ApiKeySetting = () => {
         <div className={styles.apiKeyInput}>
           <input
             type="password"
-            aria-label={t('apiKeyLabel')}
+            aria-label={t('textModelApiKey')}
             placeholder={t('apiKeyPlaceholder')}
             autoComplete="off"
             spellCheck={false}
@@ -127,7 +127,9 @@ export const ApiKeySetting = () => {
       {isMobile ? (
         <MobileActionCard
           embedded
-          label={t('apiKeyLabel')}
+          dataSettingId="apiKey"
+          className={styles.mobileActionCardNoHighlight}
+          label={t('textModelApiKey')}
           description={t('apiKeyDescription')}
           right={
             <span className={styles.mobileNavRight}>
@@ -138,11 +140,11 @@ export const ApiKeySetting = () => {
           onAction={openModal}
         />
       ) : (
-        <div className={clsx(styles.cell, styles.row)}>
+        <div data-setting-id="apiKey" className={clsx(styles.cell, styles.row)}>
           <div className={styles.text}>
             <div className={styles.labelRow}>
-              <span className={styles.label}>{t('apiKeyLabel')}</span>
-              <InfoModalButton ariaLabel={t('apiKeyLabel')} description={t('apiKeyDescription')} />
+              <span className={styles.label}>{t('textModelApiKey')}</span>
+              <InfoModalButton ariaLabel={t('textModelApiKey')} description={t('apiKeyDescription')} />
             </div>
             <div className={styles.description}>{status}</div>
           </div>
@@ -155,7 +157,7 @@ export const ApiKeySetting = () => {
       {isMobile ? (
         sheetPresence.mounted ? (
           <Modal
-            title={t('apiKeyLabel')}
+            title={t('textModelApiKey')}
             closable
             visible={sheetPresence.visible}
             className={clsx(styles.urlSheet, sheetPresence.visible && styles.sheetVisible)}
@@ -176,7 +178,7 @@ export const ApiKeySetting = () => {
         ) : null
       ) : modalPresence.mounted ? (
         <Modal
-          title={t('apiKeyLabel')}
+          title={t('textModelApiKey')}
           visible={modalPresence.visible}
           className={styles.urlModal}
           onClose={closeModal}

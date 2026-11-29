@@ -1,5 +1,12 @@
 import { createId } from '../../utils/id.js'
-import { abortTransaction, getDB, hasPersistentStorage, notifyMemoryChange } from './db.js'
+import {
+  abortTransaction,
+  assertPortableRevision,
+  getDB,
+  getPortableRevision,
+  hasPersistentStorage,
+  notifyMemoryChange,
+} from './db.js'
 import {
   defaultMemorySource,
   emptyMemoryProfile,
@@ -19,11 +26,16 @@ export const loadMemoryProfile = async () =>
   (await (await getDB()).get('globalMemory', 'profile')) ?? emptyMemoryProfile
 
 export const updateMemorySettings = async (change: { enabled: boolean } | 'delete') => {
-  const tx = (await getDB()).transaction(['globalMemory', 'memorySources'], 'readwrite')
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction(
+    ['globalMemory', 'memorySources', 'snapshotMeta'],
+    'readwrite'
+  )
   const settings = tx.objectStore('globalMemory')
   const [next] = await Promise.all([
     (async () => {
       try {
+        await assertPortableRevision(tx, revision)
         const current = (await settings.get('profile')) ?? emptyMemoryProfile
         if (change !== 'delete' && change.enabled === current.enabled) {
           return current
@@ -75,12 +87,14 @@ export const listSessionMemoryStates = async (): Promise<Map<string, SessionMemo
   )
 
 export const setSessionMemoryEnabled = async (sessionId: string, enabled: boolean) => {
-  const tx = (await getDB()).transaction(memoryStores, 'readwrite')
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction([...memoryStores, 'snapshotMeta'] as const, 'readwrite')
   const sources = tx.objectStore('memorySources')
   let changed = false
   const [current] = await Promise.all([
     (async () => {
       try {
+        await assertPortableRevision(tx, revision)
         const session = await tx.objectStore('sessions').get(sessionId)
         if (!session || !isMemorySession(session)) {
           throw new Error('Memory session unavailable')
@@ -198,12 +212,17 @@ export const resumePausedMemoryWork = async (
   epoch: number,
   includeRetrying = false
 ): Promise<boolean> => {
-  const tx = (await getDB()).transaction(['globalMemory', 'memorySources'], 'readwrite')
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction(
+    ['globalMemory', 'memorySources', 'snapshotMeta'],
+    'readwrite'
+  )
   const settings = tx.objectStore('globalMemory')
   const sources = tx.objectStore('memorySources')
   const [resumed] = await Promise.all([
     (async () => {
       try {
+        await assertPortableRevision(tx, revision)
         const profile = await settings.get('profile')
         if (!profile?.enabled || profile.epoch !== epoch) {
           return false

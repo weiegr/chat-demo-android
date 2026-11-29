@@ -57,7 +57,7 @@ type ImagePickerOptions = {
   updatedKey: TranslationKey
   resetDoneKey: TranslationKey
   processImage: (file: File) => Promise<string>
-  saveImage: (dataUrl: string | null) => boolean
+  saveImage: (dataUrl: string | null) => Promise<boolean>
 }
 
 const useAccountImagePicker = (options: ImagePickerOptions) => {
@@ -84,10 +84,19 @@ const useAccountImagePicker = (options: ImagePickerOptions) => {
     }
   }
 
-  const resetImage = () => {
+  const resetImage = async () => {
     setMenuOpen(false)
-    options.saveImage(null)
-    showToast({ key: options.resetDoneKey }, { placement: 'center' })
+    setBusy(true)
+    try {
+      if (!(await options.saveImage(null))) {
+        throw new Error('Could not reset account image')
+      }
+      showToast({ key: options.resetDoneKey }, { placement: 'center' })
+    } catch {
+      showToast({ key: 'accountAvatarUpdateFailed', type: 'error' }, { placement: 'center' })
+    } finally {
+      setBusy(false)
+    }
   }
 
   const onFileChange = async (file: File | undefined) => {
@@ -97,7 +106,9 @@ const useAccountImagePicker = (options: ImagePickerOptions) => {
     setBusy(true)
     try {
       const dataUrl = await options.processImage(file)
-      options.saveImage(dataUrl)
+      if (!(await options.saveImage(dataUrl))) {
+        throw new Error('Could not save account image')
+      }
       showToast({ key: options.updatedKey }, { placement: 'center' })
     } catch {
       showToast({ key: 'accountAvatarUpdateFailed', type: 'error' }, { placement: 'center' })

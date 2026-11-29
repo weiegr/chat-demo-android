@@ -4,14 +4,17 @@ import type {
   WebFetchToolResultBlock,
 } from '../../api/types.js'
 import { PIXEL_HEIGHT, PIXEL_WIDTH } from '../../image/pixelPaint.js'
-import type {
-  AssistantMessage,
-  FileAttachment,
-  Message,
-  ReplyBlock,
-  ReplyStatus,
-  Session,
-  UserMessage,
+import {
+  CLIENT_FETCH_ID_PREFIX,
+  IMAGE_GENERATION_TOOL,
+  hasValidMediaReferences,
+  type AssistantMessage,
+  type FileAttachment,
+  type Message,
+  type ReplyBlock,
+  type ReplyStatus,
+  type Session,
+  type UserMessage,
 } from '../types.js'
 import { countWritingBody } from '../writingLength.js'
 import { fail } from './errors.js'
@@ -57,31 +60,8 @@ const toUser = (message: ChatMessage): UserMessage => {
     item.type === 'FILE' ? item.files.map(toFile) : []
   )
   const video = message.video
-  if (
-    video &&
-    (!video.id ||
-      video.frameIds.length === 0 ||
-      new Set(video.frameIds).size !== video.frameIds.length ||
-      files.some((file) => file.id === video.id) ||
-      video.frameIds.some((id) => !files.some((file) => file.id === id && file.isImage)))
-  ) {
+  if (!hasValidMediaReferences(files, video)) {
     fail('backupInvalidFiles')
-  }
-  const spectrogramIds = new Set(video?.frameIds)
-  for (const file of files) {
-    if (!file.audio) {
-      continue
-    }
-    const { spectrogramId } = file.audio
-    if (
-      !file.id ||
-      file.isImage ||
-      spectrogramIds.has(spectrogramId) ||
-      !files.some((image) => image.id === spectrogramId && image.isImage && !image.audio)
-    ) {
-      fail('backupInvalidFiles')
-    }
-    spectrogramIds.add(spectrogramId)
   }
   return {
     id: String(message.id),
@@ -250,14 +230,25 @@ const toBlocks = (fragments: Fragment[], messageId: string): ReplyBlock[] => {
           if (!url && !result.signature.trim()) {
             return []
           }
-          const toolId = `${id}-${resultIndex}`
-          return toolBlocks(toolId, { action: 'read_link', url }, 'read_link', {
-            type: 'web_fetch_tool_result',
-            tool_use_id: toolId,
-            kind: 'read_link',
-            content: fetched(url, result.title ?? null, null, result.api_demo_excerpt),
-            ...(result.signature && { signature: result.signature }),
-          })
+          const status = result.api_demo_status
+          const toolId = `${status ? CLIENT_FETCH_ID_PREFIX : ''}${id}-${resultIndex}`
+          return toolBlocks(
+            toolId,
+            { action: 'read_link', url },
+            'read_link',
+            status === 'WIP'
+              ? undefined
+              : {
+                  type: 'web_fetch_tool_result',
+                  tool_use_id: toolId,
+                  kind: 'read_link',
+                  content:
+                    status === 'FAILED'
+                      ? unavailable
+                      : fetched(url, result.title ?? null, null, result.api_demo_excerpt),
+                  ...(result.signature && { signature: result.signature }),
+                }
+          )
         })
       default:
         return []
@@ -275,6 +266,9 @@ const replyStatus: Record<ChatMessage['status'], ReplyStatus> = {
   TIMEOUT: 'error',
   WIP: 'stopped',
 }
+
+const pixelImageFileIds = (message: ChatMessage) =>
+  new Set(message.api_demo_generated_images?.flatMap(({ file_id }) => (file_id ? [file_id] : [])))
 
 const toAssistant = (message: ChatMessage): AssistantMessage => {
   const id = String(message.id)
@@ -300,7 +294,45 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
       }
     )
   })
-  blocks.push(...toBlocks(message.fragments, id))
+  const imageFiles = pixelImageFileIds(message)
+  const archivedFiles = message.fragments.flatMap((fragment) =>
+    fragment.type === 'FILE' ? fragment.files : []
+  )
+  message.api_demo_cloud_images?.forEach((image, index) => {
+    if (imageFiles.has(image.file_id)) {fail('backupInvalidFiles')}
+    imageFiles.add(image.file_id)
+    const file = archivedFiles.find((item) => item.id === image.file_id)
+    if (!file?.is_image || !file.width || !file.height || !file.file_size || file.api_demo_audio) {
+      return fail('backupInvalidFiles')
+    }
+    const toolId = `archive-cloud-image-${id}-${index}`
+    blocks.push(
+      { type: 'tool_use', id: toolId, name: IMAGE_GENERATION_TOOL, input: {} },
+      {
+        type: 'client_tool_result',
+        tool_use_id: toolId,
+        name: IMAGE_GENERATION_TOOL,
+        status: 'done',
+        content: '',
+        cloudImage: {
+          fileId: image.file_id,
+          model: image.model,
+          provider: image.provider,
+          mimeType: image.mime_type,
+          size: file.file_size,
+          width: file.width,
+          height: file.height,
+        },
+      }
+    )
+  })
+  const fragments = message.fragments.filter(
+    (item) =>
+      item.type !== 'RESPONSE' ||
+      !item.api_demo_image_file_id ||
+      !imageFiles.has(item.api_demo_image_file_id)
+  )
+  blocks.push(...toBlocks(fragments, id))
   const refused = message.status === 'CONTENT_FILTER'
   const length = message.api_demo_writing_length
   const body = blocks.at(-1)
@@ -321,6 +353,9 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
     status: replyStatus[message.status],
     ...(__BETA__ && message.api_demo_rp_summary && { rpSummary: message.api_demo_rp_summary }),
     ...(verifiedLength && { writingLength: { ...length, attempt: 1, actual: length.target } }),
+    ...(!refused && message.api_demo_image_generation && {
+      imageGeneration: message.api_demo_image_generation,
+    }),
     // 拒绝回复丢弃模型正文和思考，保留模板提示与工具步骤。
     ...(refused ? { stopReason: 'refusal' as const } : {}),
     blocks: refused
@@ -421,6 +456,7 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
     originals.set(path, { id, mediaType })
   }
   for (const message of file.messages) {
+    const imageFiles = pixelImageFileIds(message)
     const video = message.video
     if (video) {
       addOriginal(
@@ -434,7 +470,7 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
         continue
       }
       for (const entry of item.files) {
-        if (entry.is_image || entry.api_demo_audio) {
+        if ((entry.is_image || entry.api_demo_audio) && !imageFiles.has(entry.id)) {
           addOriginal(entry.export_path, entry.id, entry.api_demo_audio?.mimeType)
         }
       }

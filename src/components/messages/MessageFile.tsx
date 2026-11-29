@@ -6,7 +6,7 @@ import type { FileAttachment } from '../../services/chat/types.js'
 import { IconPhotoErrorFill20, IconRefreshOutline16 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { FileCard } from '../files/FileCard.js'
-import { useFileUrl } from '../files/useFileUrl.js'
+import { useFileResource } from '../files/useFileUrl.js'
 import { openImagePreview } from './imagePreviewState.js'
 import styles from './MessageFile.module.css'
 
@@ -19,6 +19,20 @@ const useUploadState = (file: FileAttachment) =>
     const task = state.tasks[file.id]
     return task?.status === 'uploading' || task?.status === 'error' ? task : null
   })
+
+const openFile = (url: string, mimeType: string, name: string) => {
+  // 快照可能携带 HTML、SVG 等主动内容，Blob 导航会继承应用的来源。
+  if (/^(application\/pdf|text\/(plain|markdown|csv))(?:;|$)/i.test(mimeType)) {
+    window.open(url, '_blank', 'noreferrer')
+    return
+  }
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+}
 
 /**
  * 消息里的附件：
@@ -36,7 +50,8 @@ export const MessageFile = ({
   onRetry: (() => void) | null
 }) => {
   const t = useTranslate()
-  const url = useFileUrl(file.id)
+  const resource = useFileResource(file.id)
+  const url = resource === null ? null : resource?.url
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
@@ -137,7 +152,9 @@ export const MessageFile = ({
       status={uploading ? 'uploading' : failed ? 'error' : 'done'}
       error={errorText}
       onRetry={retry ?? undefined}
-      onOpen={url && !upload ? () => window.open(url, '_blank', 'noreferrer') : undefined}
+      onOpen={
+        resource && !upload ? () => openFile(resource.url, resource.mimeType, file.name) : undefined
+      }
     />
   )
 }

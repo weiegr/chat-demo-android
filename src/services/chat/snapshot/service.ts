@@ -1,0 +1,487 @@
+import { formatDate } from '../../../utils/format.js'
+import { createId } from '../../../utils/id.js'
+import {
+  PORTABLE_AVATAR_KEY,
+  PORTABLE_BACKGROUND_KEY,
+  PORTABLE_MIGRATION_VERSION,
+  refreshPortableData,
+  waitForPortableWrites,
+} from '../../portableData.js'
+import { enqueueBackup, saveArchiveExport } from '../backup.js'
+import * as db from '../db.js'
+import { suspendMemoryForSnapshot } from '../globalMemory.js'
+import { fail } from '../history/errors.js'
+import { ArchiveLimitError, writeArchive, writeArchiveToSink } from '../history/zipWriter.js'
+import { emptyMemoryProfile, type MemoryProfile } from '../memoryModel.js'
+import { flushSnapshotSessions, installSnapshotHistory, settleInterrupted } from '../store.js'
+import { toSessionSummary, type Session, type SessionSummary } from '../types.js'
+import {
+  readSnapshot,
+  snapshotFooter,
+  snapshotManifest,
+  snapshotRecordEntries,
+  type SnapshotRecord,
+} from './archive.js'
+
+export type SnapshotProgress =
+  | { stage: 'preparing' }
+  | { stage: 'reading'; bytesRead: number; percent: number; sessionCount: number }
+  | { stage: 'saving'; sessionCount: number }
+  | { stage: 'writing'; bytesWritten: number }
+
+type ReportProgress = (progress: SnapshotProgress) => void
+
+const portableStores = [
+  'portablePreferences',
+  'sessions',
+  'files',
+  'globalMemory',
+  'memorySources',
+  'customBackgrounds',
+  'customAvatarSets',
+] as const
+const lockName = 'chat-demo:full-snapshot'
+const channelName = 'chat-demo:snapshot-restore'
+let changes: BroadcastChannel | undefined
+
+const getChannel = () => {
+  if (typeof BroadcastChannel === 'function') {
+    try {
+      return (changes ??= new BroadcastChannel(channelName))
+    } catch {
+      return undefined
+    }
+  }
+  return undefined
+}
+
+const announceRestore = (revision: number) => {
+  try {
+    const channel = getChannel()
+    if (channel) {
+      channel.postMessage(revision)
+    } else {
+      localStorage.setItem(channelName, String(revision))
+    }
+  } catch {
+    // 重新聚焦时会直接读取数据库版本。
+  }
+}
+
+const withSnapshotLock = <T>(run: () => Promise<T>) =>
+  navigator.locks ? navigator.locks.request(lockName, run) : run()
+
+export const isSnapshotAvailable = async () => {
+  try {
+    return (
+      (await db.hasPersistentStorage()) &&
+      (await (await db.getDB()).get('snapshotMeta', 'portableMigration'))?.value ===
+        PORTABLE_MIGRATION_VERSION
+    )
+  } catch {
+    return false
+  }
+}
+
+const checkStorage = async () => {
+  if (!(await isSnapshotAvailable())) {
+    fail('snapshotStorageUnavailable')
+  }
+}
+
+const checkRevision = (actual: number, expected: number) => {
+  if (actual !== expected) {
+    fail('snapshotOutdatedTab')
+  }
+}
+
+const collectEntries = async (date: Date) => {
+  await Promise.all([flushSnapshotSessions(), waitForPortableWrites()])
+  const tx = (await db.getDB()).transaction(
+    [...portableStores, 'snapshotMeta'] as const,
+    'readonly'
+  )
+  const entries = [snapshotManifest(date)]
+  let index = 0
+  const add = (record: SnapshotRecord) => {
+    for (const entry of snapshotRecordEntries(record, index++)) {
+      entries.push(entry)
+    }
+  }
+  await Promise.all([
+    (async () => {
+      checkRevision(await db.readPortableRevision(tx), db.getPortableRevision())
+      add({
+        kind: 'preferences',
+        values: (await tx.objectStore('portablePreferences').get('preferences'))?.values ?? {},
+      })
+      const profile = await tx.objectStore('globalMemory').get('profile')
+      if (profile) {
+        add({ kind: 'profile', profile })
+      }
+      for await (const { value } of tx.objectStore('sessions')) {
+        add({ kind: 'session', session: value })
+      }
+      for await (const { value } of tx.objectStore('memorySources')) {
+        add({ kind: 'source', source: value })
+      }
+      for await (const { value } of tx.objectStore('files')) {
+        add({ kind: 'file', file: value })
+      }
+      for await (const { value } of tx.objectStore('customBackgrounds')) {
+        add({ kind: 'background', background: value })
+      }
+      for await (const { value } of tx.objectStore('customAvatarSets')) {
+        add({ kind: 'avatar', avatar: value })
+      }
+    })(),
+    tx.done,
+  ])
+  entries.push(snapshotFooter(index))
+  return entries
+}
+
+export const exportAndSaveSnapshot = (report?: ReportProgress) =>
+  enqueueBackup(() =>
+    withSnapshotLock(async () => {
+      report?.({ stage: 'preparing' })
+      await checkStorage()
+      const date = new Date()
+      const time = [date.getHours(), date.getMinutes(), date.getSeconds()]
+        .map((value) => String(value).padStart(2, '0'))
+        .join('')
+      const name = `abyss-snapshot-${formatDate(date)}-${time}.zip`
+      const entries = await collectEntries(date)
+      let bytesWritten = 0
+      const onWrite = (bytes: number) => {
+        bytesWritten += bytes
+        report?.({ stage: 'writing', bytesWritten })
+      }
+      try {
+        return await saveArchiveExport(
+          name,
+          (sink) =>
+            writeArchiveToSink(entries, async (chunk) => {
+              await sink(chunk)
+              onWrite(chunk.byteLength)
+            }),
+          () => writeArchive(entries, onWrite)
+        )
+      } catch (error) {
+        if (error instanceof ArchiveLimitError) {
+          fail('snapshotTooLarge')
+        }
+        throw error
+      }
+    })
+  )
+
+type StageInfo = {
+  id: string
+  sessionCount: number
+  profile?: MemoryProfile
+}
+
+const clearStaging = async (id?: string) => {
+  const tx = (await db.getDB()).transaction('snapshotStaging', 'readwrite')
+  const store = tx.store
+  await Promise.all([
+    id === undefined
+      ? store.clear()
+      : (async () => {
+          const keys = await store.index('importId').getAllKeys(id)
+          for (const key of keys) {
+            await store.delete(key)
+          }
+        })(),
+    tx.done,
+  ])
+}
+
+const stageSnapshot = async (
+  file: File,
+  id: string,
+  report?: ReportProgress
+): Promise<StageInfo> => {
+  const database = await db.getDB()
+  const stage: StageInfo = { id, sessionCount: 0 }
+  const sessions = new Set<string>()
+  const sources = new Set<string>()
+  const backgrounds = new Set<string>()
+  const avatars = new Set<string>()
+  let preferences: Record<string, string> | undefined
+  let index = 0
+  let bytesRead = 0
+  let lastRead = -1
+  let batch: db.SnapshotStagingRecord[] = []
+  let batchStart = 0
+  const flush = async () => {
+    if (!batch.length) {
+      return
+    }
+    const tx = database.transaction('snapshotStaging', 'readwrite')
+    const writes: Promise<unknown>[] = [tx.done]
+    try {
+      for (const record of batch) {
+        writes.push(tx.store.add(record))
+      }
+      await Promise.all(writes)
+    } catch (error) {
+      db.abortTransaction(tx)
+      await Promise.allSettled(writes)
+      throw error
+    }
+    batch = []
+    batchStart = bytesRead
+  }
+  const onRead = (bytes: number) => {
+    bytesRead = Math.max(bytesRead, bytes)
+    const percent = Math.min(99, Math.floor((bytesRead / Math.max(1, file.size)) * 100))
+    if (percent > lastRead) {
+      lastRead = percent
+      report?.({ stage: 'reading', bytesRead, percent, sessionCount: stage.sessionCount })
+    }
+  }
+  for await (const record of readSnapshot(file, onRead)) {
+    switch (record.kind) {
+      case 'preferences':
+        preferences = record.values
+        break
+      case 'session':
+        sessions.add(record.session.id)
+        stage.sessionCount++
+        break
+      case 'source':
+        sources.add(record.source.id)
+        break
+      case 'profile':
+        stage.profile = record.profile
+        continue
+      case 'background':
+        backgrounds.add(record.background.id)
+        break
+      case 'avatar':
+        avatars.add(record.avatar.id)
+        break
+    }
+    batch.push({ importId: id, kind: record.kind, index: index++, data: record })
+    if (batch.length >= 32 || bytesRead - batchStart >= 1024 * 1024) {
+      await flush()
+    }
+  }
+  if (
+    !preferences ||
+    [...sources].some((source) => !sessions.has(source)) ||
+    (preferences[PORTABLE_BACKGROUND_KEY] &&
+      !backgrounds.has(preferences[PORTABLE_BACKGROUND_KEY])) ||
+    (preferences[PORTABLE_AVATAR_KEY] && !avatars.has(preferences[PORTABLE_AVATAR_KEY]))
+  ) {
+    fail('snapshotInvalid')
+  }
+  await flush()
+  return stage
+}
+
+const restoreSession = (session: Session, sourceEpoch: number | undefined, epoch: number) =>
+  settleInterrupted({
+    ...session,
+    messages: session.messages.map((message) => {
+      if (message.role !== 'user' || !message.memoryConsent) {
+        return message
+      }
+      const { memoryConsent, ...rest } = message
+      return memoryConsent.epoch === sourceEpoch
+        ? { ...rest, memoryConsent: { ...memoryConsent, epoch } }
+        : rest
+    }),
+  })
+
+const commitSnapshot = async (stage: StageInfo, expectedRevision: number) => {
+  const database = await db.getDB()
+  const tx = database.transaction(
+    [...portableStores, 'sessionSummaries', 'snapshotMeta', 'snapshotStaging'] as const,
+    'readwrite'
+  )
+  const summaries: SessionSummary[] = []
+  const revision = expectedRevision + 1
+  const sourceEpoch = stage.profile?.epoch
+  await Promise.all([
+    (async () => {
+      try {
+        checkRevision(await db.readPortableRevision(tx), expectedRevision)
+        const memory = tx.objectStore('globalMemory')
+        const destination = await memory.get('profile')
+        const epoch = (destination?.epoch ?? 0) + 1
+        for (const name of [...portableStores, 'sessionSummaries'] as const) {
+          await tx.objectStore(name).clear()
+        }
+        await memory.put({ ...(stage.profile ?? emptyMemoryProfile), epoch, lease: undefined })
+        const staged = tx.objectStore('snapshotStaging')
+        for await (const cursor of staged.index('importId').iterate(stage.id)) {
+          const record = cursor.value.data as SnapshotRecord
+          switch (record.kind) {
+            case 'preferences':
+              await tx
+                .objectStore('portablePreferences')
+                .put({ id: 'preferences', values: record.values })
+              break
+            case 'session': {
+              const session = restoreSession(record.session, sourceEpoch, epoch)
+              const summary = db.storedSummary(session)
+              await tx.objectStore('sessions').put(session)
+              await tx.objectStore('sessionSummaries').put(summary)
+              summaries.push(toSessionSummary(summary))
+              break
+            }
+            case 'file':
+              await tx.objectStore('files').put(record.file)
+              break
+            case 'source': {
+              const pending = record.source.pending
+                ?.filter(
+                  (turn) =>
+                    turn.epoch === sourceEpoch && turn.sourceRevision === record.source.revision
+                )
+                .map((turn) => ({ ...turn, epoch }))
+              await tx.objectStore('memorySources').put({
+                ...record.source,
+                pending,
+                dueAt: pending?.length ? record.source.dueAt : undefined,
+              })
+              break
+            }
+            case 'background':
+              await tx.objectStore('customBackgrounds').put(record.background)
+              break
+            case 'avatar':
+              await tx.objectStore('customAvatarSets').put(record.avatar)
+              break
+          }
+          await cursor.delete()
+        }
+        await tx.objectStore('snapshotMeta').put({ id: 'revision', value: revision })
+      } catch (error) {
+        db.abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+  return { summaries, revision }
+}
+
+const refreshAfterRestore = async () => {
+  try {
+    await refreshPortableData()
+  } finally {
+    db.notifySessionChange(null)
+    db.notifyMemoryChange('profile')
+  }
+}
+
+export const importSnapshot = (file: File, report?: ReportProgress) =>
+  enqueueBackup(() =>
+    withSnapshotLock(async () => {
+      report?.({ stage: 'preparing' })
+      await checkStorage()
+      const expectedRevision = db.getPortableRevision()
+      const id = createId()
+      try {
+        if (navigator.locks) {
+          await clearStaging()
+        }
+        const stage = await stageSnapshot(file, id, report)
+        report?.({ stage: 'saving', sessionCount: stage.sessionCount })
+        const resumeMemory = suspendMemoryForSnapshot()
+        try {
+          return await installSnapshotHistory(async () => {
+            const { summaries, revision } = await commitSnapshot(stage, expectedRevision)
+            announceRestore(revision)
+            await refreshAfterRestore().catch(db.reportStorageError('refresh restored settings'))
+            return summaries
+          })
+        } finally {
+          resumeMemory()
+        }
+      } finally {
+        await clearStaging(id).catch(db.reportStorageError('clear snapshot staging'))
+      }
+    })
+  )
+
+/** 标签页重新聚焦时再检查一次，覆盖在后台休眠期间漏收通知的情况。 */
+export const bindSnapshotRefresh = () => {
+  const channel = getChannel()
+  let refreshing = false
+  let pending = false
+  let disposed = false
+  const refresh = () => {
+    if (refreshing) {
+      pending = true
+      return
+    }
+    refreshing = true
+    void (async () => {
+      if (!(await isSnapshotAvailable()) || disposed) {
+        return
+      }
+      const database = await db.getDB()
+      if (
+        ((await database.get('snapshotMeta', 'revision'))?.value ?? 0) === db.getPortableRevision()
+      ) {
+        return
+      }
+      await enqueueBackup(() =>
+        withSnapshotLock(async () => {
+          if (
+            disposed ||
+            ((await database.get('snapshotMeta', 'revision'))?.value ?? 0) ===
+              db.getPortableRevision()
+          ) {
+            return
+          }
+          const resumeMemory = suspendMemoryForSnapshot()
+          try {
+            await installSnapshotHistory(async () => {
+              const summaries = await db.loadSessionSummaries()
+              await refreshAfterRestore()
+              return summaries
+            })
+          } finally {
+            resumeMemory()
+          }
+        })
+      )
+    })()
+      .catch(db.reportStorageError('reload snapshot in this tab'))
+      .finally(() => {
+        refreshing = false
+        if (pending && !disposed) {
+          pending = false
+          refresh()
+        }
+      })
+  }
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === channelName) {
+      refresh()
+    }
+  }
+  const onVisibilityChange = () => {
+    if (!document.hidden) {
+      refresh()
+    }
+  }
+  channel?.addEventListener('message', refresh)
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('storage', onStorage)
+  window.addEventListener('focus', refresh)
+  refresh()
+  return () => {
+    disposed = true
+    channel?.removeEventListener('message', refresh)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener('focus', refresh)
+  }
+}

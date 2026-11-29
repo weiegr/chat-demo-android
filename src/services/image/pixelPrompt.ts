@@ -3,6 +3,13 @@
  * 只在本轮声明 draw_image 时拼进 system，平时不占上下文。
  */
 
+const pixelArtCommand = /^\/(?:像素画|pixel-?art)(?=\s|[：:]|$)\s*[：:]?/i
+
+export const parsePixelArtCommand = (text: string): string | undefined => {
+  const input = text.trim()
+  return pixelArtCommand.test(input) ? input.replace(pixelArtCommand, '').trim() : undefined
+}
+
 const requestLead =
   /^(?:(?:请(?:你)?|能不能|可以|帮我|给我|替我|麻烦(?:你)?|并|再|然后|please\b|(?:can|could|would) you\b)\s*)*/i
 const drawingCommand =
@@ -85,10 +92,3 @@ pixels c3 22,44 23,44 26,44 27,44`
 export const DRAW_IMAGE_REPAIR_PROMPT =
   '上一轮在像素画精修完成前结束了。查看 draw_image 返回的阶段和错误，有可用构图就调用 refine，否则修正并重做 blockout。收到精修成功的工具结果后再回复成品说明。'
 
-/** 快速模式但没开深度思考 / 智能搜索：不声明工具，明确拦住模型别假装画好了 */
-export const DRAW_IMAGE_UNAVAILABLE_PROMPT =
-  '本轮没有绘图工具。用户要你画图、生成图片时，直接说明需要「快速模式 + 深度思考 + 智能搜索」才能画，并提示用户打开这两个开关后重试；不要假装已经画好，也不要用 ASCII 字符画或 SVG 代替。'
-
-/** 专家模式（v4-pro）不支持客户端工具 */
-export const DRAW_IMAGE_UNSUPPORTED_PROMPT =
-  '当前模式不支持画图。用户要图片时，直接说明需要切换到快速模式并开启深度思考与智能搜索，不要假装已经画好。'

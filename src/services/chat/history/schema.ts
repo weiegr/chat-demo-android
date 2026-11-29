@@ -1,4 +1,15 @@
 import { getAudioMimeType, MAX_AUDIO_SECONDS } from '../../audio/format.js'
+import {
+  BUILTIN_IMAGE_PROVIDERS,
+  IMAGE_MIME_TYPES,
+  IMAGE_PROVIDERS,
+  MAX_IMAGE_MODEL_ID_LENGTH,
+} from '../../image/models.js'
+import {
+  IMAGE_GENERATION_PHASES,
+  IMAGE_MODEL_SELECTIONS,
+  type ImageGenerationTrace,
+} from '../../image/trace.js'
 import { readRpSummary } from '../rpContext.js'
 import { readWritingLengthTarget } from '../writingLength.js'
 import { BackupError, fail } from './errors.js'
@@ -7,6 +18,7 @@ import {
   type ChatMessage,
   type FileEntry,
   type Fragment,
+  type ReadLinkResult,
   type SearchResult,
   type SessionFile,
   type SessionIndexEntry,
@@ -169,7 +181,13 @@ const readFragment: Read<Fragment> = (value) => {
     case 'REQUEST':
       return { type, content: string(item.content) }
     case 'RESPONSE':
-      return { type, content: string(item.content) }
+      return {
+        type,
+        content: string(item.content),
+        ...(typeof item.api_demo_image_file_id === 'string' && {
+          api_demo_image_file_id: item.api_demo_image_file_id,
+        }),
+      }
     case 'TEMPLATE_RESPONSE':
       return { type, content: string(item.content) }
     case 'THINK':
@@ -215,7 +233,7 @@ const readFragment: Read<Fragment> = (value) => {
     case 'READ_LINK':
       return {
         type,
-        results: list((result) => {
+        results: list<ReadLinkResult>((result) => {
           const entry = record(result)
           return {
             signature: string(entry.signature),
@@ -223,6 +241,9 @@ const readFragment: Read<Fragment> = (value) => {
             ...('title' in entry ? { title: nullable(string)(entry.title) } : {}),
             ...(typeof entry.api_demo_excerpt === 'string' && {
               api_demo_excerpt: entry.api_demo_excerpt.slice(0, 1000),
+            }),
+            ...((entry.api_demo_status === 'WIP' || entry.api_demo_status === 'FAILED') && {
+              api_demo_status: entry.api_demo_status,
             }),
           }
         })(item.results),
@@ -263,6 +284,29 @@ const fragment: Read<Fragment | null> = (value) => {
   }
 }
 
+const readImageGeneration: Read<ImageGenerationTrace> = (value) => {
+  const trace = record(value)
+  const target = trace.target === undefined ? undefined : record(trace.target)
+  const references = trace.references === undefined ? undefined : record(trace.references)
+  return {
+    phase: oneOf(...IMAGE_GENERATION_PHASES)(trace.phase),
+    ...(trace.chatFallback !== undefined && { chatFallback: boolean(trace.chatFallback) }),
+    ...(target && { target: {
+      provider: oneOf(...IMAGE_PROVIDERS)(target.provider),
+      model: string(target.model),
+      protocol: oneOf(...BUILTIN_IMAGE_PROVIDERS)(target.protocol),
+      selection: oneOf(...IMAGE_MODEL_SELECTIONS)(target.selection),
+    } }),
+    ...(references && { references: {
+      attachments: count(references.attachments),
+      previous: boolean(references.previous),
+    } }),
+    ...(trace.prompt !== undefined && { prompt: string(trace.prompt) }),
+    ...(trace.endpoint !== undefined && { endpoint: string(trace.endpoint) }),
+    ...(trace.httpStatus !== undefined && { httpStatus: count(trace.httpStatus) }),
+  }
+}
+
 const message: Read<ChatMessage> = (value) => {
   const item = record(value)
   const role = oneOf('USER', 'ASSISTANT')(item.role)
@@ -287,8 +331,24 @@ const message: Read<ChatMessage> = (value) => {
           return {
             data_url: dataUrl,
             ...(typeof image.title === 'string' && { title: image.title.slice(0, 40) }),
+            ...(typeof image.file_id === 'string' && { file_id: image.file_id }),
           }
         })(item.api_demo_generated_images)
+      : undefined
+  const cloudImages =
+    role === 'ASSISTANT' && item.api_demo_cloud_images !== undefined
+      ? list((value) => {
+          const image = record(value)
+          const fileId = string(image.file_id)
+          const model = string(image.model)
+          if (!fileId || !model || model.length > MAX_IMAGE_MODEL_ID_LENGTH) {return invalid()}
+          return {
+            file_id: fileId,
+            provider: oneOf(...IMAGE_PROVIDERS)(image.provider),
+            model,
+            mime_type: oneOf(...IMAGE_MIME_TYPES)(image.mime_type),
+          }
+        })(item.api_demo_cloud_images)
       : undefined
   return {
     id: count(item.id),
@@ -311,6 +371,10 @@ const message: Read<ChatMessage> = (value) => {
     ...(rpSummary && { api_demo_rp_summary: rpSummary }),
     ...(writingLength !== undefined && { api_demo_writing_length: writingLength }),
     ...(images?.length && { api_demo_generated_images: images }),
+    ...(cloudImages?.length && { api_demo_cloud_images: cloudImages }),
+    ...(role === 'ASSISTANT' && item.api_demo_image_generation !== undefined && {
+      api_demo_image_generation: readImageGeneration(item.api_demo_image_generation),
+    }),
     ...(video && {
       video: {
         id: string(video.id),

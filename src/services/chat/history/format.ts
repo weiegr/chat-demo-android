@@ -1,5 +1,6 @@
 import type { ChatMode } from '../../settings.js'
 import type { AudioAttachmentData } from '../../audio/metadata.js'
+import type { ImageGenerationTrace } from '../../image/trace.js'
 import type { VideoAttachment } from '../types.js'
 import type { WritingLengthTarget } from '../writingLength.js'
 
@@ -59,6 +60,13 @@ export type ChatMessageStatus =
   | 'CONTEXT_LENGTH_EXCEEDED'
   | 'TIMEOUT'
 
+export type ArchiveCloudImage = {
+  file_id: string
+  provider: import('../../image/models.js').ImageProvider
+  model: string
+  mime_type: import('../../image/models.js').ImageMime
+}
+
 export type ChatMessage = {
   /** 会话内自增 */
   id: number
@@ -77,8 +85,10 @@ export type ChatMessage = {
   api_demo_rp_summary?: string
   /** 兼容旧提问的手动配置，并保存助手通过验证的正文长度。 */
   api_demo_writing_length?: WritingLengthTarget | null
-  /** 对话中本地生成的成品像素画。 */
-  api_demo_generated_images?: { data_url: string; title?: string }[]
+  /** 对话中本地生成的成品像素画。file_id 指向供其他软件读取的 PNG 附件。 */
+  api_demo_generated_images?: { data_url: string; title?: string; file_id?: string }[]
+  api_demo_cloud_images?: ArchiveCloudImage[]
+  api_demo_image_generation?: ImageGenerationTrace
   video?: VideoAttachment & { export_path: string | null }
 }
 
@@ -86,7 +96,12 @@ export type ChatMessage = {
 export type RequestFragment = { type: 'REQUEST'; content: string }
 
 /** 模型的回答，引用标记已剥除 */
-export type ResponseFragment = { type: 'RESPONSE'; content: string }
+export type ResponseFragment = {
+  type: 'RESPONSE'
+  content: string
+  /** 回导时由同一消息的成品图片替代这条 Markdown 引用。 */
+  api_demo_image_file_id?: string
+}
 
 export type ThinkFragment = {
   type: 'THINK'
@@ -171,6 +186,7 @@ export type ReadLinkResult = {
   title?: string | null
   signature: string
   api_demo_excerpt?: string
+  api_demo_status?: 'WIP' | 'FAILED'
 }
 
 export type ReadLinkFragment = { type: 'READ_LINK'; results: ReadLinkResult[] }
@@ -178,7 +194,7 @@ export type ReadLinkFragment = { type: 'READ_LINK'; results: ReadLinkResult[] }
 export type FileEntry = {
   /** 不带 file- 前缀的 UUID */
   id: string
-  /** 用户上传时的文件名 */
+  /** 原始文件名 */
   file_name: string
   file_size: number
   token_usage: number | null

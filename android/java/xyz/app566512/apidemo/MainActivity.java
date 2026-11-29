@@ -148,6 +148,7 @@ public class MainActivity extends Activity {
     private FrameLayout rootContainer;
     private WebView webView;
     private ApiKeyStorage apiKeyStorage;
+    private AgnesImageGeneration agnesImageGeneration;
     private SensorManager sensorManager;
     private Sensor tiltSensor;
     private boolean tiltSensorRequested = false;
@@ -318,6 +319,7 @@ public class MainActivity extends Activity {
         cachedUserAgent = settings.getUserAgentString();
 
         apiKeyStorage = new ApiKeyStorage(getNoBackupFilesDir());
+        agnesImageGeneration = new AgnesImageGeneration(apiKeyStorage);
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidHost");
 
         webView.setWebViewClient(new WebViewClient() {
@@ -665,6 +667,9 @@ public class MainActivity extends Activity {
         mainHandler.removeCallbacksAndMessages(null);
         abortAllActiveExports();
         videoAudio.clear();
+        if (agnesImageGeneration != null) {
+            agnesImageGeneration.shutdown();
+        }
         mediaExecutor.shutdownNow();
         super.onDestroy();
     }
@@ -2062,6 +2067,18 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (!isDestroyed() && webView != null && APP_PAGE.equals(webView.getUrl())) {
                     apiKeyStorage.connect(webView, Uri.parse(APP_ORIGIN), requestId);
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void connectImageGeneration(String requestId) {
+            if (requestId == null || requestId.length() != 36) {
+                return;
+            }
+            runOnUiThread(() -> {
+                if (!isDestroyed() && webView != null && APP_PAGE.equals(webView.getUrl())) {
+                    agnesImageGeneration.connect(webView, Uri.parse(APP_ORIGIN), requestId);
                 }
             });
         }

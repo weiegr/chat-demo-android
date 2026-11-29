@@ -65,6 +65,56 @@ const resolveGroupDisplayName = (
   t: ReturnType<typeof useTranslate>
 ) => item.name?.trim() || t('settingsLiveAvatarCustomGroup', { index: index + 1 })
 
+/** 四态/三态横向滑动预览轨道控制 Hook */
+const useShowcaseCarousel = (slideCount: number) => {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const scrollRafRef = useRef(0)
+  const [activeSlide, setActiveSlide] = useState(0)
+
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(scrollRafRef.current)
+    },
+    []
+  )
+
+  const handleTrackScroll = useCallback(() => {
+    if (scrollRafRef.current) {
+      return
+    }
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = 0
+      const track = trackRef.current
+      if (!track || track.clientWidth <= 0) {
+        return
+      }
+      const next = Math.max(
+        0,
+        Math.min(slideCount - 1, Math.round(track.scrollLeft / track.clientWidth))
+      )
+      setActiveSlide(next)
+    })
+  }, [slideCount])
+
+  const scrollToSlide = useCallback((index: number, instant = false) => {
+    setActiveSlide(index)
+    const track = trackRef.current
+    if (!track || track.clientWidth <= 0) {
+      return
+    }
+    const reduced =
+      instant ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+    track.scrollTo({
+      left: index * track.clientWidth,
+      behavior: reduced ? 'auto' : 'smooth',
+    })
+  }, [])
+
+  return { trackRef, activeSlide, handleTrackScroll, scrollToSlide }
+}
+
 /** 自定义形象分组行：点击切换启用，长按（或右键）弹出编辑/删除菜单，右侧以蓝色对勾标示选中态 */
 const CustomAvatarGroupRow = ({
   item,
@@ -497,7 +547,7 @@ const LiveAvatarEditorModal = ({
       <div className={styles.editorShowcase} data-sider-swipe-ignore="true">
         <div
           ref={trackRef}
-          className={styles.defaultCarousel}
+          className={styles.showcaseCarousel}
           aria-label={t('settingsLiveAvatarPreviewLabel')}
           onScroll={handleTrackScroll}
         >
@@ -571,7 +621,10 @@ const LiveAvatarEditorModal = ({
               role="tab"
               aria-selected={activeSlide === index}
               aria-label={t(STATE_LABEL_KEY[state])}
-              className={clsx(styles.defaultDot, activeSlide === index && styles.defaultDotActive)}
+              className={clsx(
+                styles.showcaseDot,
+                activeSlide === index && styles.showcaseDotActive
+              )}
               onClick={() => scrollToSlide(index)}
             />
           ))}
@@ -592,105 +645,38 @@ const DEFAULT_PREVIEW_SLIDES: readonly {
   { key: 'speaking', labelKey: 'settingsLiveAvatarStateSpeaking' },
 ]
 
-/** 默认形象无卡片滑动预览：直接呈现通话模式中央圆球，依次滑动预览「待机 / 思考 / 说话」，下方仅显示当前状态文字与三个点 */
-const DefaultAvatarShowcase = ({
-  selected,
-  onSelect,
-}: {
-  selected: boolean
-  onSelect: () => void
-}) => {
+/** 默认形象滑动预览：直接呈现通话模式中央圆球，依次滑动预览「待机 / 思考 / 说话」，下方仅显示当前状态文字与三个点 */
+const DefaultAvatarShowcase = () => {
   const t = useTranslate()
-  const trackRef = useRef<HTMLDivElement>(null)
-  const scrollRafRef = useRef(0)
-  const pointerOriginRef = useRef<{ x: number; y: number } | null>(null)
-  const [activeSlide, setActiveSlide] = useState(0)
-
-  useEffect(
-    () => () => {
-      cancelAnimationFrame(scrollRafRef.current)
-    },
-    []
+  const { trackRef, activeSlide, handleTrackScroll, scrollToSlide } = useShowcaseCarousel(
+    DEFAULT_PREVIEW_SLIDES.length
   )
-
-  const handleTrackScroll = () => {
-    if (scrollRafRef.current) {
-      return
-    }
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = 0
-      const track = trackRef.current
-      if (!track || track.clientWidth <= 0) {
-        return
-      }
-      const next = Math.max(
-        0,
-        Math.min(
-          DEFAULT_PREVIEW_SLIDES.length - 1,
-          Math.round(track.scrollLeft / track.clientWidth)
-        )
-      )
-      setActiveSlide(next)
-    })
-  }
-
-  const scrollToSlide = (index: number) => {
-    const track = trackRef.current
-    setActiveSlide(index)
-    if (!track || track.clientWidth <= 0) {
-      return
-    }
-    const reduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    track.scrollTo({
-      left: index * track.clientWidth,
-      behavior: reduced ? 'auto' : 'smooth',
-    })
-  }
-
   const currentSlide = DEFAULT_PREVIEW_SLIDES[activeSlide] ?? DEFAULT_PREVIEW_SLIDES[0]
 
   return (
-    <div className={styles.defaultShowcase} data-sider-swipe-ignore="true">
+    <div className={styles.showcase} data-sider-swipe-ignore="true">
       <div
         ref={trackRef}
-        className={styles.defaultCarousel}
+        className={styles.showcaseCarousel}
         aria-label={t('settingsLiveAvatarPreviewLabel')}
         onScroll={handleTrackScroll}
-        onPointerDown={(event) => {
-          pointerOriginRef.current = { x: event.clientX, y: event.clientY }
-        }}
-        onPointerUp={(event) => {
-          const origin = pointerOriginRef.current
-          pointerOriginRef.current = null
-          if (!origin) {
-            return
-          }
-          if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) < 8 && !selected) {
-            onSelect()
-          }
-        }}
-        onPointerCancel={() => {
-          pointerOriginRef.current = null
-        }}
       >
         {/* 1. 待机：通话模式原版中央蓝色圆球 */}
-        <div className={styles.defaultSlide}>
+        <div className={styles.showcaseSlide}>
           <span className={styles.liveOrbBox} aria-hidden="true">
             <span className={styles.liveOrb} />
           </span>
         </div>
 
         {/* 2. 思考：通话模式原版旋转加载环 */}
-        <div className={styles.defaultSlide}>
+        <div className={styles.showcaseSlide}>
           <span className={styles.liveOrbBox} aria-hidden="true">
             <span className={styles.liveLoadingRing} />
           </span>
         </div>
 
         {/* 3. 说话：通话模式原版 5 根胶囊声波柱 */}
-        <div className={styles.defaultSlide}>
+        <div className={styles.showcaseSlide}>
           <span className={styles.liveOrbBox} aria-hidden="true">
             <span className={styles.liveWave}>
               <span className={styles.liveWaveBar} />
@@ -703,12 +689,12 @@ const DefaultAvatarShowcase = ({
         </div>
       </div>
 
-      <div className={styles.defaultStatusLabel} aria-live="polite">
+      <div className={styles.showcaseStatusLabel} aria-live="polite">
         {currentSlide ? t(currentSlide.labelKey) : ''}
       </div>
 
       <div
-        className={styles.defaultDots}
+        className={styles.showcaseDots}
         role="tablist"
         aria-label={t('settingsLiveAvatarPreviewLabel')}
       >
@@ -719,7 +705,7 @@ const DefaultAvatarShowcase = ({
             role="tab"
             aria-selected={activeSlide === index}
             aria-label={t(slide.labelKey)}
-            className={clsx(styles.defaultDot, activeSlide === index && styles.defaultDotActive)}
+            className={clsx(styles.showcaseDot, activeSlide === index && styles.showcaseDotActive)}
             onClick={() => scrollToSlide(index)}
           />
         ))}
@@ -731,62 +717,21 @@ const DefaultAvatarShowcase = ({
 /** 自定义形象滑动预览：与默认形象保持一致的圆形滑动舞台 + 状态文字 + 四圆点 */
 const CustomAvatarShowcase = ({ item }: { item: LiveAvatarSet }) => {
   const t = useTranslate()
-  const trackRef = useRef<HTMLDivElement>(null)
-  const scrollRafRef = useRef(0)
-  const [activeSlide, setActiveSlide] = useState(0)
-
-  useEffect(
-    () => () => {
-      cancelAnimationFrame(scrollRafRef.current)
-    },
-    []
+  const { trackRef, activeSlide, handleTrackScroll, scrollToSlide } = useShowcaseCarousel(
+    LIVE_AVATAR_STATES.length
   )
-
-  const handleTrackScroll = () => {
-    if (scrollRafRef.current) {
-      return
-    }
-    scrollRafRef.current = requestAnimationFrame(() => {
-      scrollRafRef.current = 0
-      const track = trackRef.current
-      if (!track || track.clientWidth <= 0) {
-        return
-      }
-      const next = Math.max(
-        0,
-        Math.min(LIVE_AVATAR_STATES.length - 1, Math.round(track.scrollLeft / track.clientWidth))
-      )
-      setActiveSlide(next)
-    })
-  }
-
-  const scrollToSlide = (index: number) => {
-    const track = trackRef.current
-    setActiveSlide(index)
-    if (!track || track.clientWidth <= 0) {
-      return
-    }
-    const reduced =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    track.scrollTo({
-      left: index * track.clientWidth,
-      behavior: reduced ? 'auto' : 'smooth',
-    })
-  }
-
   const currentState: LiveAvatarState = LIVE_AVATAR_STATES[activeSlide] ?? 'idle'
 
   return (
-    <div className={styles.defaultShowcase} data-sider-swipe-ignore="true">
+    <div className={styles.showcase} data-sider-swipe-ignore="true">
       <div
         ref={trackRef}
-        className={styles.defaultCarousel}
+        className={styles.showcaseCarousel}
         aria-label={t('settingsLiveAvatarPreviewLabel')}
         onScroll={handleTrackScroll}
       >
         {LIVE_AVATAR_STATES.map((state) => (
-          <div key={state} className={styles.defaultSlide}>
+          <div key={state} className={styles.showcaseSlide}>
             <span className={styles.customOrbCircle} aria-hidden="true">
               <img
                 src={item.images[state]}
@@ -799,12 +744,12 @@ const CustomAvatarShowcase = ({ item }: { item: LiveAvatarSet }) => {
         ))}
       </div>
 
-      <div className={styles.defaultStatusLabel} aria-live="polite">
+      <div className={styles.showcaseStatusLabel} aria-live="polite">
         {t(STATE_LABEL_KEY[currentState])}
       </div>
 
       <div
-        className={styles.defaultDots}
+        className={styles.showcaseDots}
         role="tablist"
         aria-label={t('settingsLiveAvatarPreviewLabel')}
       >
@@ -815,7 +760,7 @@ const CustomAvatarShowcase = ({ item }: { item: LiveAvatarSet }) => {
             role="tab"
             aria-selected={activeSlide === index}
             aria-label={t(STATE_LABEL_KEY[state])}
-            className={clsx(styles.defaultDot, activeSlide === index && styles.defaultDotActive)}
+            className={clsx(styles.showcaseDot, activeSlide === index && styles.showcaseDotActive)}
             onClick={() => scrollToSlide(index)}
           />
         ))}
@@ -824,10 +769,11 @@ const CustomAvatarShowcase = ({ item }: { item: LiveAvatarSet }) => {
   )
 }
 
-/** 「Live形象」设置页：顶部「从相册选择并创建」，下方依次为「默认形象」与「自定义形象」 */
+/** 「Live形象」设置页：顶部统一预览当前形象，下方合并展示默认与自定义形象组列表，底部为「创建自定义形象」 */
 export const LiveAvatarPage = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
+  const ready = useLiveAvatar((state) => state.ready)
   const selectedId = useLiveAvatar((state) => state.selectedId)
   const customs = useLiveAvatar((state) => state.customs)
   const menuAnchorRef = useRef<HTMLElement | null>(null)
@@ -855,13 +801,52 @@ export const LiveAvatarPage = () => {
   const menuTargetIndex =
     menuTargetId !== null ? customs.findIndex((item) => item.id === menuTargetId) : -1
   const menuTargetItem = menuTargetIndex >= 0 ? customs[menuTargetIndex] : null
-  const previewCustomItem =
-    (selectedId !== null ? customs.find((item) => item.id === selectedId) : undefined) ??
-    customs[0] ??
-    null
+  const activeCustomItem =
+    selectedId !== null ? (customs.find((item) => item.id === selectedId) ?? null) : null
+  const isDefaultSelected = selectedId === null || (ready && activeCustomItem === null)
 
   const body = (
     <>
+      {activeCustomItem ? (
+        <CustomAvatarShowcase key={activeCustomItem.id} item={activeCustomItem} />
+      ) : (
+        <DefaultAvatarShowcase />
+      )}
+
+      <div
+        role="radiogroup"
+        aria-label={t('settingsLiveAvatar')}
+        className={isMobile ? settingsStyles.mobileCard : styles.desktopGroupList}
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={isDefaultSelected}
+          aria-label={t('settingsLiveAvatarDefault')}
+          className={styles.groupRow}
+          onContextMenu={(event) => event.preventDefault()}
+          onClick={() => selectLiveAvatar(null)}
+        >
+          <span className={styles.groupRowTitle}>{t('settingsLiveAvatarDefault')}</span>
+          {isDefaultSelected ? (
+            <span className={styles.groupCheckIcon} aria-hidden="true">
+              <IconCheckOutline16 />
+            </span>
+          ) : null}
+        </button>
+        {customs.map((item, index) => (
+          <CustomAvatarGroupRow
+            key={item.id}
+            item={item}
+            index={index}
+            selected={selectedId === item.id}
+            menuActive={menuTargetId === item.id}
+            onSelect={(id) => selectLiveAvatar(id)}
+            onOpenMenu={handleOpenMenu}
+          />
+        ))}
+      </div>
+
       {isMobile ? (
         <div className={settingsStyles.mobileCard}>
           <button
@@ -887,57 +872,6 @@ export const LiveAvatarPage = () => {
           </span>
         </button>
       )}
-
-      <div className={styles.section}>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={selectedId === null}
-          aria-label={t('settingsLiveAvatarDefault')}
-          className={clsx(
-            styles.defaultHeaderButton,
-            selectedId === null && styles.defaultHeaderButtonActive
-          )}
-          onClick={() => selectLiveAvatar(null)}
-        >
-          <span className={styles.sectionTitle}>{t('settingsLiveAvatarDefault')}</span>
-          {selectedId === null ? (
-            <span className={styles.groupCheckIcon} aria-hidden="true">
-              <IconCheckOutline16 />
-            </span>
-          ) : null}
-        </button>
-        <DefaultAvatarShowcase
-          selected={selectedId === null}
-          onSelect={() => selectLiveAvatar(null)}
-        />
-      </div>
-
-      <div className={styles.section}>
-        <div className={styles.sectionTitle}>{t('settingsLiveAvatarCustom')}</div>
-        {previewCustomItem ? (
-          <>
-            <CustomAvatarShowcase item={previewCustomItem} />
-            <div
-              role="radiogroup"
-              aria-label={t('settingsLiveAvatarCustom')}
-              className={isMobile ? settingsStyles.mobileCard : styles.desktopGroupList}
-            >
-              {customs.map((item, index) => (
-                <CustomAvatarGroupRow
-                  key={item.id}
-                  item={item}
-                  index={index}
-                  selected={selectedId === item.id}
-                  menuActive={menuTargetId === item.id}
-                  onSelect={(id) => selectLiveAvatar(id)}
-                  onOpenMenu={handleOpenMenu}
-                />
-              ))}
-            </div>
-          </>
-        ) : null}
-      </div>
 
       <Menu
         open={menuTargetItem !== null}

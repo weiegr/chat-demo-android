@@ -1,3 +1,4 @@
+import { omitDisplayOnlyMath } from '../markdown/displayOnlyMath.js'
 import { getVisibleMessages } from './branches.js'
 import type { AssistantMessage, Session, SessionMemoryState, UserMessage } from './types.js'
 
@@ -77,11 +78,12 @@ export const isMemorySourceAllowed = (
 ): source is MemorySource & { publicId: string } =>
   profile.enabled && source.enabled && source.active && source.publicId !== undefined
 
-export const memoryReplyText = (reply: AssistantMessage) =>
-  reply.blocks
+export const memoryReplyText = (reply: AssistantMessage) => {
+  const markdown = reply.blocks
     .flatMap((block) => (block.type === 'text' && !block.isTemplate ? [block.text] : []))
     .join('')
-    .trim()
+  return omitDisplayOnlyMath(markdown, reply.blocks).trim()
+}
 
 export const isMemoryReply = (reply: AssistantMessage) =>
   reply.status === 'done' &&

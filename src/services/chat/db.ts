@@ -1,5 +1,7 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
 import { createId } from '../../utils/id.js'
+import type { StoredChatBackground } from '../chatBackground.js'
+import type { StoredLiveAvatarSet } from '../liveAvatar.js'
 import { createMemoryDB } from './memoryDB.js'
 import {
   defaultMemorySource,
@@ -13,7 +15,7 @@ import {
 import { toSessionSummary, type Session, type SessionSummary } from './types.js'
 
 /** IndexedDB 存储结构版本；新增或调整存储、索引时递增。 */
-const DB_VERSION = 13
+const DB_VERSION = 14
 
 /** 内存库与真实库保持同一组存储名 */
 const STORE_NAMES = [
@@ -24,6 +26,11 @@ const STORE_NAMES = [
   'filesStaging',
   'globalMemory',
   'memorySources',
+  'portablePreferences',
+  'customBackgrounds',
+  'customAvatarSets',
+  'snapshotMeta',
+  'snapshotStaging',
 ] as const
 
 /**
@@ -50,7 +57,16 @@ export type StoredFile = {
 /** 文件引用留在摘要中，删除会话时通过索引判断原件是否仍被引用。 */
 type StoredSessionSummary = SessionSummary & { fileIds: string[] }
 
-interface ChatDB extends DBSchema {
+export type SnapshotMeta = { id: 'revision' | 'portableMigration'; value: number }
+
+export type SnapshotStagingRecord = {
+  importId: string
+  kind: string
+  index: number
+  data: unknown
+}
+
+export interface ChatDB extends DBSchema {
   /** 当前使用的会话，界面读写都在这里 */
   sessions: { key: string; value: Session }
   sessionSummaries: {
@@ -72,10 +88,49 @@ interface ChatDB extends DBSchema {
     value: MemorySource
     indexes: { dueAt: number; publicId: string }
   }
+  portablePreferences: {
+    key: 'preferences'
+    value: { id: 'preferences'; values: Record<string, string> }
+  }
+  customBackgrounds: { key: string; value: StoredChatBackground }
+  customAvatarSets: { key: string; value: StoredLiveAvatarSet }
+  snapshotMeta: { key: SnapshotMeta['id']; value: SnapshotMeta }
+  snapshotStaging: {
+    key: [string, string, number]
+    value: SnapshotStagingRecord
+    indexes: { importId: string }
+  }
 }
 
 let dbPromise: Promise<IDBPDatabase<ChatDB>> | null = null
 let usingMemoryStorage = isEphemeralStorage
+let portableRevision = 0
+
+type SnapshotMetaReader = {
+  objectStore(name: 'snapshotMeta'): {
+    get(key: 'revision'): Promise<SnapshotMeta | undefined>
+  }
+}
+
+/** Revision of the persistent data last loaded by this page. */
+export const getPortableRevision = () => portableRevision
+
+export const setPortableRevision = (revision: number) => {
+  portableRevision = revision
+}
+
+export const readPortableRevision = async (tx: SnapshotMetaReader) =>
+  (await tx.objectStore('snapshotMeta').get('revision'))?.value ?? 0
+
+/** Stale tabs and tasks started before a replacement cannot overwrite restored data. */
+export const assertPortableRevision = async (
+  tx: SnapshotMetaReader,
+  expected = getPortableRevision()
+) => {
+  if ((await readPortableRevision(tx)) !== expected) {
+    throw new Error('Local data was replaced in another view')
+  }
+}
 
 type SessionChangeListener = (id: string | null) => void
 const sessionChangeListeners = new Set<SessionChangeListener>()
@@ -108,7 +163,7 @@ const sessionChanges = (() => {
 })()
 
 /** 事务成功后通知搜索索引，null 表示历史已整体替换。 */
-const notifySessionChange: SessionChangeListener = (id) => {
+export const notifySessionChange: SessionChangeListener = (id) => {
   notifySessionListeners(id)
   if (!usingMemoryStorage) {
     sessionChanges?.postMessage(id)
@@ -162,14 +217,16 @@ export const notifyMemoryChange = (change: MemoryChange, sessionId?: string) => 
   }
 }
 
-const storedSummary = (session: Session): StoredSessionSummary => ({
+export const storedSummary = (session: Session): StoredSessionSummary => ({
   ...toSessionSummary(session),
   fileIds: [
     ...new Set(
       session.messages.flatMap((message) =>
         message.role === 'user'
           ? [...message.files.map((file) => file.id), ...(message.video ? [message.video.id] : [])]
-          : []
+          : message.blocks.flatMap((block) =>
+              block.type === 'client_tool_result' && block.cloudImage ? [block.cloudImage.fileId] : []
+            )
       )
     ),
   ],
@@ -202,6 +259,10 @@ const openDatabase = (): Promise<IDBPDatabase<ChatDB>> => {
         'sessionsStaging',
         'filesStaging',
         'globalMemory',
+        'portablePreferences',
+        'customBackgrounds',
+        'customAvatarSets',
+        'snapshotMeta',
       ] as const) {
         if (!db.objectStoreNames.contains(name)) {
           db.createObjectStore(name, { keyPath: 'id' })
@@ -221,6 +282,12 @@ const openDatabase = (): Promise<IDBPDatabase<ChatDB>> => {
       }
       if (!sources.indexNames.contains('publicId')) {
         sources.createIndex('publicId', 'publicId')
+      }
+      if (!db.objectStoreNames.contains('snapshotStaging')) {
+        const staging = db.createObjectStore('snapshotStaging', {
+          keyPath: ['importId', 'kind', 'index'],
+        })
+        staging.createIndex('importId', 'importId')
       }
       if (oldVersion === 12) {
         // 扫描只授予过检索资格。已归纳或排队的新会话才算实际参与过记忆。
@@ -324,10 +391,11 @@ export const saveSession = async (
   memoryTurn?: MemoryTurn,
   initiallyExcluded = false
 ): Promise<void> => {
+  const revision = getPortableRevision()
   const summary = storedSummary(session)
   const managesMemory =
     __BETA__ && (memoryTurn !== undefined || initiallyExcluded) && isMemorySession(session)
-  const stores = ['sessions', 'sessionSummaries', 'files'] as const
+  const stores = ['sessions', 'sessionSummaries', 'files', 'snapshotMeta'] as const
   const tx = (await getDB()).transaction(
     managesMemory ? ([...stores, 'globalMemory', 'memorySources'] as const) : stores,
     'readwrite'
@@ -335,6 +403,7 @@ export const saveSession = async (
   await Promise.all([
     (async () => {
       try {
+        await assertPortableRevision(tx, revision)
         for (const file of files) {
           await tx.objectStore('files').put(file)
         }
@@ -386,10 +455,15 @@ export const saveSession = async (
 
 /** 未打开的会话也可重命名，只读取该会话，原子更新详情和列表。 */
 export const renameSession = async (id: string, title: string): Promise<void> => {
-  const tx = (await getDB()).transaction(['sessions', 'sessionSummaries'], 'readwrite')
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction(
+    ['sessions', 'sessionSummaries', 'snapshotMeta'],
+    'readwrite'
+  )
   await Promise.all([
     (async () => {
       try {
+        await assertPortableRevision(tx, revision)
         const sessions = tx.objectStore('sessions')
         const session = await sessions.get(id)
         if (session) {
@@ -409,13 +483,15 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
 
 /** 删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
 export const deleteSession = async (sessionId: string): Promise<void> => {
+  const revision = getPortableRevision()
   const tx = (await getDB()).transaction(
-    ['sessions', 'sessionSummaries', 'files', 'memorySources'],
+    ['sessions', 'sessionSummaries', 'files', 'memorySources', 'snapshotMeta'],
     'readwrite'
   )
   await Promise.all([
     (async () => {
       try {
+        await assertPortableRevision(tx, revision)
         const summaries = tx.objectStore('sessionSummaries')
         const summary = await summaries.get(sessionId)
         await tx.objectStore('sessions').delete(sessionId)
@@ -437,8 +513,21 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
 }
 
 const putFiles = async (store: 'files' | 'filesStaging', files: StoredFile[]) => {
-  const tx = (await getDB()).transaction(store, 'readwrite')
-  await Promise.all([...files.map((file) => tx.store.put(file)), tx.done])
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction([store, 'snapshotMeta'], 'readwrite')
+  await Promise.all([
+    (async () => {
+      try {
+        await assertPortableRevision(tx, revision)
+        const target = tx.objectStore(store)
+        await Promise.all(files.map((file) => target.put(file)))
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
 }
 
 export const saveFiles = (files: StoredFile[]): Promise<void> => putFiles('files', files)
@@ -451,8 +540,20 @@ export const deleteFiles = async (ids: readonly string[]): Promise<void> => {
   if (ids.length === 0) {
     return
   }
-  const tx = (await getDB()).transaction('files', 'readwrite')
-  await Promise.all([...ids.map((id) => tx.store.delete(id)), tx.done])
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction(['files', 'snapshotMeta'], 'readwrite')
+  await Promise.all([
+    (async () => {
+      try {
+        await assertPortableRevision(tx, revision)
+        await Promise.all(ids.map((id) => tx.objectStore('files').delete(id)))
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
 }
 
 /** 清空导入暂存：开始导入前清除上次中断（如关闭页面）遗留的数据，导入失败后清除本次写入。 */
@@ -517,6 +618,7 @@ export const updateStagingFileTypes = async (types: ReadonlyMap<string, string>)
  * 逐条游标复制，同一时间只读取一条记录；事务失败时整体回滚，正式数据不变。
  */
 export const commitStaging = async (): Promise<SessionSummary[]> => {
+  const revision = getPortableRevision()
   const summaries: SessionSummary[] = []
   const tx = (await getDB()).transaction(
     [
@@ -527,6 +629,7 @@ export const commitStaging = async (): Promise<SessionSummary[]> => {
       'filesStaging',
       'globalMemory',
       'memorySources',
+      'snapshotMeta',
     ],
     'readwrite'
   )
@@ -584,7 +687,18 @@ export const commitStaging = async (): Promise<SessionSummary[]> => {
       throw error
     }
   }
-  await Promise.all([move('sessionsStaging', 'sessions'), move('filesStaging', 'files'), tx.done])
+  await Promise.all([
+    (async () => {
+      try {
+        await assertPortableRevision(tx, revision)
+        await Promise.all([move('sessionsStaging', 'sessions'), move('filesStaging', 'files')])
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
   notifySessionChange(null)
   notifyMemoryChange('profile')
   // 直接返回本次提交的列表，调用方无需在替换成功后再发起可能失败的读取。

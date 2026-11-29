@@ -32,6 +32,7 @@ export const QuickCameraShortcutSetting = () => {
     <>
       <MobileActionCard
         embedded
+        dataSettingId="quickCameraShortcut"
         label={title}
         description={t('settingsQuickCameraShortcutDesc')}
         ariaHasPopup="dialog"

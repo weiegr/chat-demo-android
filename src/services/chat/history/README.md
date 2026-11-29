@@ -2,6 +2,8 @@
 
 chat-demo 使用 `export_format_version: 3` 的历史会话 ZIP，导出文件名为 `deepseek_data-日期.zip`。字段定义见 [format.ts](./format.ts)，实际校验规则见 [schema.ts](./schema.ts)。
 
+设置另提供同软件全量快照，文件名为 `abyss-snapshot-日期时间.zip`，使用独立的 `abyss_snapshot.json` v1 清单。快照保存本地会话及附件原件、设置、个人资料、记忆、背景和 Live 形象。确认导入后整体恢复，使用目标设备现有的 API Key。下文描述 DeepSeek v3 历史归档。
+
 ## 归档结构
 
 导出按以下顺序写入：
@@ -29,7 +31,7 @@ chat_sessions/{session_id}_files/{file_id}_{file_name}  全部图片和视频原
 
 ## 展示与上下文
 
-- 展示提问、正文、思考、附件，以及搜索、打开网页、页内查找步骤。搜索状态与查找词存在时用于展示；`READ_LINK` 有合法 URL 时展示链接与标题，仅含签名的记录用于请求上下文。展示链接仅接受 HTTP / HTTPS。
+- 展示提问、正文、思考、附件，以及搜索、打开网页、页内查找步骤。搜索状态与查找词存在时用于展示；独立抓取的 `READ_LINK` 记录有合法 URL 时展示状态及链接，仅含签名的记录用于请求上下文。展示链接仅接受 HTTP / HTTPS。
 - `TIP`、`CONTENT_RISK`、`PARTIAL_FILE_READ`、`TOOL_IMAGE_SEARCH` 等没有对应展示的内容直接丢弃，不显示占位或提示；工具分组等未映射到本地消息的元数据也不保留。完整转换规则见 [toLocal.ts](./toLocal.ts)。
 - `FINISHED` 转成已完成，`INCOMPLETE` / `WIP` 转成已停止，`FAILED` / `CONTEXT_LENGTH_EXCEEDED` / `TIMEOUT` 转成错误，`CONTENT_FILTER` 转成拒绝。思考与搜索开关保存在回复中。
 - 错误回复的模板文案显示为红字和感叹号提示，正文和思考独立展示。拒绝及其他非错误模板使用正文样式，拒绝回复丢弃普通正文和思考，可复制模板，不能重新生成。模板统一单独展示，不混入工具步骤前的说明文字。
@@ -46,7 +48,9 @@ chat_sessions/{session_id}_files/{file_id}_{file_name}  全部图片和视频原
 
 导出开始时保留列表和已加载会话的内存快照，未打开的会话再逐条从 IndexedDB 读取，不写入界面详情缓存。读取期间会话被删除而无法取得内容时，整次导出失败；导出标题采用开始时的列表快照。
 
-归档保留 API demo 本地生成的成品像素画、独立读取网页的简短摘录和 Live 会话的记忆选择。
+可见的成品像素画以原始 PNG 写入会话的附件目录。助手消息的 `FILE` 片段指向 PNG，普通 `RESPONSE` 片段也包含相对会话目录的 Markdown 图片引用。应用回导时使用 `api_demo_generated_images` 还原原有的成品卡片，省略这两份兼容表示。归档也保留独立读取网页的简短摘录和抓取状态，以及 Live 会话的记忆选择。
+
+图片模型生成的图片原件同样写入附件目录。`api_demo_cloud_images` 通过文件 ID 关联助手消息内的 `FILE` 片段并记录提供商、型号和 MIME 类型，用于恢复成品及后续图生图。
 
 归档不保存 API Key 或应用设置，也不能完整恢复本地运行状态：正文引用角标、文档附件原件、模型、思考签名、原工具调用 ID、结构化错误信息（类型、状态码及重试操作等）、用量明细、非当前分支的选择，以及 `latestReminder` 快照不会保留。新提问的快照按当前设置生成。
 

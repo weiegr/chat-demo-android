@@ -17,7 +17,6 @@ import styles from './MobileHeader.module.css'
 export const MobileHeader = ({
   title,
   mode,
-  editing = false,
   transparent = false,
   lightTone = false,
   onTakePhoto,
@@ -26,7 +25,6 @@ export const MobileHeader = ({
 }: {
   title?: string
   mode?: ChatMode
-  editing?: boolean
   transparent?: boolean
   lightTone?: boolean
   onTakePhoto?: () => void
@@ -38,13 +36,10 @@ export const MobileHeader = ({
   const importingHistory = useChatStore((state) => state.importingHistory)
   const showCameraShortcut = useSettings((settings) => {
     const activeMode = mode ?? settings.chatMode
-    // 编辑消息时，附件菜单会同时提供拍照和视频。
     return (
       activeMode === 'fast' &&
       (settings.quickCameraShortcut === 'on' ||
-        (settings.quickCameraShortcut === 'when-occupied' &&
-          !editing &&
-          canUploadVideo(activeMode, settings)))
+        (settings.quickCameraShortcut === 'when-occupied' && canUploadVideo(activeMode, settings)))
     )
   })
   const modeMeta = mode ? getChatModeMeta(mode) : null

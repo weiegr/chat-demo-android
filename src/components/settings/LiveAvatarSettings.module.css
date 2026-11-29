@@ -1,56 +1,14 @@
-.section {
-  display: flex;
-  flex-direction: column;
-}
-
-.sectionTitle {
-  margin: 6px 0 10px 4px;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-  color: var(--dsw-alias-label-secondary);
-}
-
-.defaultHeaderButton {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  box-sizing: border-box;
-  width: 100%;
-  padding: 6px 15px 10px 4px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  outline: none;
-  -webkit-tap-highlight-color: transparent;
-
-  .sectionTitle {
-    margin: 0;
-  }
-
-  &:focus-visible {
-    box-shadow: 0 0 0 2px var(--dsw-alias-button-primary-fill);
-  }
-}
-
-.defaultHeaderButtonActive {
-  cursor: default;
-}
-
-/* 默认形象与自定义形象共用的无卡片滑动舞台 */
-.defaultShowcase {
+/* 默认形象与自定义形象共用的顶部统一预览舞台 */
+.showcase {
   --preview-orb-size: 120px;
   --ocean-accent: #397bad;
   --ocean-track: rgb(57 123 173 / 23%);
   display: flex;
   flex-direction: column;
   align-items: center;
+  flex-shrink: 0;
   width: 100%;
-  padding: 12px 0 18px;
+  padding: 8px 0 10px;
   user-select: none;
 
   [data-ds-dark-theme] & {
@@ -59,7 +17,7 @@
   }
 }
 
-.defaultCarousel {
+.showcaseCarousel {
   display: flex;
   width: 100%;
   overflow-x: auto;
@@ -73,7 +31,7 @@
   }
 }
 
-.defaultSlide {
+.showcaseSlide {
   flex: 0 0 100%;
   display: flex;
   align-items: center;
@@ -244,7 +202,7 @@
   -webkit-user-drag: none;
 }
 
-.defaultStatusLabel {
+.showcaseStatusLabel {
   margin-top: 12px;
   font-size: 14px;
   font-weight: 500;
@@ -253,14 +211,14 @@
 }
 
 /* 与切换朗读音色（.ttsDots / .ttsDot）一致的圆点指示器 */
-.defaultDots {
+.showcaseDots {
   display: flex;
   align-items: center;
   gap: 12px;
   margin-top: 12px;
 }
 
-.defaultDot {
+.showcaseDot {
   width: 8px;
   height: 8px;
   padding: 0;
@@ -277,18 +235,19 @@
   }
 }
 
-.defaultDotActive {
+.showcaseDotActive {
   background-color: var(--dsw-alias-button-primary-fill);
 }
 
-/* 自定义形象下方的分组列表行 */
+/* 合并后的默认与自定义形象组列表 */
 .desktopGroupList {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 12px;
   overflow: hidden;
-  background-color: var(--dsw-alias-bg-base);
+  background-color: transparent;
 }
 
 .groupRow {
@@ -299,12 +258,12 @@
   box-sizing: border-box;
   width: 100%;
   min-height: 46px;
-  padding: 11px 4px;
+  padding: 11px 0;
   border: none;
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
-  font-size: 15px;
+  font-size: 14px;
   line-height: 22px;
   text-align: left;
   cursor: pointer;
@@ -321,6 +280,10 @@
     border-top: 1px solid var(--dsw-alias-border-l1);
   }
 
+  &:active {
+    opacity: 0.65;
+  }
+
   @media (hover: hover) {
     &:hover {
       background-color: var(--dsw-alias-interactive-bg-hover);
@@ -334,7 +297,11 @@
 
 .desktopGroupList .groupRow {
   padding: 11px 14px;
-  font-size: 14px;
+
+  &:active {
+    opacity: 1;
+    background-color: var(--dsw-alias-interactive-bg-active);
+  }
 }
 
 .groupRowPressing {
@@ -364,31 +331,19 @@
 
 .desktopPage {
   gap: 14px;
-  padding-top: 12px;
+  padding-top: 8px;
   padding-bottom: 18px;
-
-  .sectionTitle {
-    margin: 2px 0 8px;
-  }
-
-  .defaultHeaderButton {
-    padding: 2px 15px 8px 0;
-
-    .sectionTitle {
-      margin: 0;
-    }
-  }
 }
 
 .desktopEntryRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   gap: 12px;
   box-sizing: border-box;
   width: 100%;
   min-height: 46px;
-  margin-top: 8px;
   padding: 10px 14px;
   border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 12px;
@@ -622,22 +577,22 @@
   }
 }
 
+/* 移动端暗色模式下与设置页卡片（--settings-card-bg: #1c1d22）保持同一冷深灰色调 */
 @media not all and (min-width: 768px) {
-  .sectionTitle {
-    margin: 4px 0 8px 12px;
+  [data-ds-dark-theme] .editorModal.editorModal {
+    background-color: #1c1d22;
+    box-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.07),
+      0 12px 32px rgba(0, 0, 0, 0.48);
   }
 
-  .defaultHeaderButton {
-    padding: 4px 20px 8px 12px;
-
-    .sectionTitle {
-      margin: 0;
-    }
+  [data-ds-dark-theme] .editorOrbCircleFilled {
+    background-color: #26272e;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .defaultDot,
+  .showcaseDot,
   .groupRow,
   .groupNameInput,
   .editorOrbCircle,
