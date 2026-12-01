@@ -407,7 +407,7 @@ const ENTRIES: AppGuideEntry[] = [
   {
     id: 'image-generation',
     title: '图片生成模型',
-    summary: '快速模式可直接文生图和图生图。选一个提供商并保存 Key，之后直接描述想画的图，或附图说明要改哪里。',
+    summary: '快速模式配置生图服务后，可直接描述想画的图，或附图说明要改哪里。SVG 源码由文本模型生成，普通对话无需配置生图服务。',
     steps: '设置 → API Key → 图片生成模型。用「/生成图片 型号 描述」指定本轮型号',
     page: 'imageModels',
     keywords: ['图片生成', '生成图片', '图生图', '文生图', '出图', '火山方舟', '千问', 'OpenAI', 'Agnes', 'image generation'],

@@ -64,6 +64,21 @@ const chooseGateway = (
   throw new ApiError('protocol', { key: 'imageGatewayAmbiguous' })
 }
 
+const resolveActiveGateways = (settings: ReturnType<typeof useImageGateway.getState>) => {
+  const providers = BUILTIN_IMAGE_PROVIDERS.filter(
+    (provider) => settings.gateways[provider] && imageGatewayMode(provider, settings) === 'gateway'
+  )
+  const { defaultProvider } = settings
+  // 唯一启用的网关可直接使用，多个网关才需要指定默认值。
+  const preferred =
+    defaultProvider && providers.includes(defaultProvider)
+      ? defaultProvider
+      : providers.length === 1
+        ? providers[0]
+        : null
+  return { providers, preferred }
+}
+
 export const runImageTurn = async ({
   question,
   history,
@@ -93,27 +108,16 @@ export const runImageTurn = async ({
   await waitForAbortable(Promise.all([initializeImageKeys(), initializeImageGateway()]), signal)
   const keys = configuredImageKeys()
   const chosen = command?.model
-  const { gateways, defaultProvider, modes } = useImageGateway.getState()
-  const gatewayEnabled = (provider: BuiltinImageProvider) =>
-    imageGatewayMode(provider, { gateways, modes }) === 'gateway'
-  const activeGateways = BUILTIN_IMAGE_PROVIDERS.filter(
-    (provider) => gateways[provider] && gatewayEnabled(provider)
-  )
-  // 只有一个启用中的网关时直接用它；多个时才需要「默认网关」来消除歧义。
-  const activeDefault =
-    defaultProvider && activeGateways.includes(defaultProvider)
-      ? defaultProvider
-      : activeGateways.length === 1
-        ? activeGateways[0]
-        : null
+  const settings = useImageGateway.getState()
+  const { gateways } = settings
+  const { providers: activeGateways, preferred: activeDefault } = resolveActiveGateways(settings)
   const target = command?.gateway
   const commandModelId =
     !chosen && !target && command?.explicit ? /^\S+/.exec(command.prompt)?.[0] : undefined
-  const matches = BUILTIN_IMAGE_PROVIDERS.filter((provider) => {
+  const matches = activeGateways.filter((provider) => {
     const gateway = gateways[provider]
     return (
       gateway &&
-      gatewayEnabled(provider) &&
       (target
         ? gateway.baseUrl === target.baseUrl
         : !!commandModelId && gateway.modelIds.includes(commandModelId))
@@ -163,7 +167,10 @@ export const runImageTurn = async ({
     throw new ApiError('protocol', { key: 'imageGatewayAmbiguous' })
   }
   if (!keys.length && !customModel) {
-    throw new ApiError('protocol', { key: 'imageGenerationNoKey' })
+    if (command?.explicit) {
+      throw new ApiError('protocol', { key: 'imageGenerationNoKey' })
+    }
+    return null
   }
   if (!textKey) {
     throw new ApiError('http', { key: 'replyInvalidApiKey' }, 401)
@@ -257,13 +264,15 @@ export const runImageTurn = async ({
   }
   if (model.provider === 'custom') {
     const settings = useImageGateway.getState()
+    const { providers, preferred } = resolveActiveGateways(settings)
     const currentGateway = settings.gateways[model.protocol]
     const sameUrl = currentGateway?.baseUrl === model.baseUrl
     if (
       !target &&
       (!sameUrl ||
         !currentGateway.modelIds.includes(model.id) ||
-        (!specifiedId && settings.defaultProvider !== model.protocol))
+        !providers.includes(model.protocol) ||
+        (!specifiedId && preferred !== model.protocol))
     ) {
       throw new ApiError('protocol', { key: 'imageGatewayChanged' })
     }

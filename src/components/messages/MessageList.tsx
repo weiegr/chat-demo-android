@@ -40,6 +40,7 @@ import styles from './MessageList.module.css'
 
 /** 距底部小于该值时视为在底部，流式内容增长时跟随 */
 const STICKY_THRESHOLD = 40
+const IME_SETTLE_DURATION_MS = 180
 const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
 /** 超过该条数后交给浏览器跳过屏幕外消息的布局与绘制 */
 const LONG_LIST_THRESHOLD = 120
@@ -148,15 +149,43 @@ export const MessageList = ({
     }
   }, [])
 
-  const scrollToBottom = useCallback(() => {
-    const el = scrollRef.current
-    if (el && stickyRef.current) {
-      el.scrollTop = el.scrollHeight
+  const syncImeContentRef = useRef<((forceFollow?: boolean) => void) | null>(null)
+
+  const followScrollBottom = useCallback(
+    (el: HTMLElement) => {
+      const bottom = el.scrollHeight - el.clientHeight
+      if (Math.abs(el.scrollTop - bottom) >= 1) {
+        el.scrollTop = bottom
+      }
       scrollTopRef.current = el.scrollTop
       syncTopFrostScrolled(el)
       setShowScrollButton(false)
+    },
+    [syncTopFrostScrolled]
+  )
+
+  const scrollToBottom = useCallback(() => {
+    if (editingUserMessageRef.current) {
+      return
     }
-  }, [syncTopFrostScrolled])
+    if (imeTransitioningRef.current) {
+      syncImeContentRef.current?.(false)
+      return
+    }
+    const el = scrollRef.current
+    if (el && stickyRef.current) {
+      followScrollBottom(el)
+    }
+  }, [followScrollBottom])
+
+  const jumpToBottom = useCallback(() => {
+    stickyRef.current = true
+    if (imeTransitioningRef.current) {
+      syncImeContentRef.current?.(true)
+      return
+    }
+    scrollToBottom()
+  }, [scrollToBottom])
 
   const editingUserMessage = useUserEdit(
     (state) => !readOnly && state.active?.sessionId === session.id
@@ -172,7 +201,7 @@ export const MessageList = ({
       return
     }
     const observer = new ResizeObserver(() => {
-      if (!imeTransitioningRef.current && !editingUserMessageRef.current) {
+      if (!editingUserMessageRef.current) {
         scrollToBottom()
       }
     })
@@ -191,13 +220,13 @@ export const MessageList = ({
       )
       if (switcher) {
         scroll.scrollTop += switcher.getBoundingClientRect().top - anchor.top
+        scrollTopRef.current = scroll.scrollTop
       }
       restoreScrollRef.current = null
       return
     }
-    stickyRef.current = true
-    scrollToBottom()
-  }, [session.id, lastMessageId, scrollToBottom])
+    jumpToBottom()
+  }, [session.id, lastMessageId, jumpToBottom])
 
   useEffect(closeSearchPanel, [session.id, lastMessageId])
   useEffect(() => {
@@ -282,41 +311,88 @@ export const MessageList = ({
   }, [isMobile, scrollToBottom, syncTopFrostScrolled])
 
   // Android 原生键盘动效：动画期间以纯 GPU transform 同步托起输入区与底部消息，静止后无缝移交真实底距以保留原生滚动
+  // readOnly 仅用于 Live 通话记录，外部 LiveCallView 已通过 --live-ime-inset 避让键盘，避免双倍扣减
   useLayoutEffect(() => {
     const container = containerRef.current
     const scroll = scrollRef.current
     const content = contentRef.current
-    if (!isMobile || !hasNativeImeMotion() || !container || !scroll || !content) {
+    if (!isMobile || readOnly || !hasNativeImeMotion() || !container || !scroll || !content) {
       return
     }
 
-    const SMOOTH_SETTLE_TRANSITION = 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)'
     const reducedMotion = () =>
       typeof window.matchMedia === 'function' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
     let mode: 'idle' | 'opening' | 'closing' = 'idle'
+    let activeShift = 0
     let openSticky = true
-    let openGapBelow = 0
+    let closeSticky = true
     let closeStartShift = 0
     let closeDeltaScroll = 0
     let currentContentLift = 0
-    let smoothTimer: number | null = null
+    let settleFrame: number | null = null
 
     const getPaddingBottom = () => Number.parseFloat(container.style.paddingBottom) || 0
 
-    const clearSmoothTransition = () => {
-      if (smoothTimer !== null) {
-        window.clearTimeout(smoothTimer)
-        smoothTimer = null
+    const resetContainerScroll = () => {
+      // 兼容不支持 overflow: clip 的旧 WebView：阻止焦点自动滚偏外层容器
+      if (container.scrollTop !== 0) {
+        container.scrollTop = 0
       }
-      footerSlotRef.current?.style.removeProperty('transition')
-      content.style.removeProperty('transition')
-      scrollButtonRef.current?.style.removeProperty('transition')
+    }
+
+    /**
+     * 计算消息内容底边到滚动视口底边的真实空白：
+     * DOM 规范中 scroll.scrollHeight 下限为 scroll.clientHeight，内容不足一屏时不能直接用
+     * scroll.scrollHeight，否则空白恒为 0，会把短回复整块顶出屏幕外并在 settle 时剧烈弹回。
+     */
+    const getContentHeight = () => {
+      const natural = content.offsetHeight
+      return scroll.scrollHeight > scroll.clientHeight + 1
+        ? Math.max(scroll.scrollHeight, natural)
+        : Math.min(scroll.scrollHeight, natural)
+    }
+
+    const getGapBelow = () =>
+      Math.max(0, scroll.clientHeight - (getContentHeight() - scroll.scrollTop))
+
+    /** 移除落定底距并同步 scrollTopRef，避免浏览器回收 scrollTop 后的异步 scroll 事件误杀跟底态 */
+    const clearPaddingBottom = () => {
+      if (getPaddingBottom() <= 0.5) {
+        return 0
+      }
+      const prevScrollTop = scroll.scrollTop
+      container.style.removeProperty('padding-bottom')
+      const nextScrollTop = scroll.scrollTop
+      scrollTopRef.current = nextScrollTop
+      syncTopFrostScrolled(scroll)
+      return Math.max(0, prevScrollTop - nextScrollTop)
+    }
+
+    const cancelSettle = () => {
+      if (settleFrame !== null) {
+        cancelAnimationFrame(settleFrame)
+        settleFrame = null
+      }
+    }
+
+    const setContentLift = (lift: number) => {
+      const safeLift = lift > 0.05 ? lift : 0
+      currentContentLift = safeLift
+      if (safeLift > 0) {
+        content.style.willChange = 'transform'
+        content.style.transform = `translate3d(0, ${(-safeLift).toFixed(2)}px, 0)`
+      } else {
+        content.style.removeProperty('transform')
+        if (mode === 'idle') {
+          content.style.removeProperty('will-change')
+        }
+      }
     }
 
     const clearTransforms = () => {
-      clearSmoothTransition()
+      cancelSettle()
       currentContentLift = 0
       const footerSlot = footerSlotRef.current
       if (footerSlot) {
@@ -331,95 +407,70 @@ export const MessageList = ({
       }
     }
 
-    const applyOpeningTransforms = (shift: number) => {
-      const footerSlot = footerSlotRef.current
-      const btn = scrollButtonRef.current
-      if (shift > 0.05) {
-        const footerTx = `translate3d(0, ${(-shift).toFixed(2)}px, 0)`
-        if (footerSlot) {
-          footerSlot.style.transform = footerTx
-        }
-        if (btn) {
-          btn.style.transform = footerTx
-        }
-        if (openSticky) {
-          const lift = Math.max(0, shift - openGapBelow)
-          currentContentLift = lift
-          content.style.transform = lift > 0.05 ? `translate3d(0, ${(-lift).toFixed(2)}px, 0)` : ''
-        }
-      } else {
-        currentContentLift = 0
-        if (footerSlot) {
-          footerSlot.style.removeProperty('transform')
-        }
-        if (btn) {
-          btn.style.removeProperty('transform')
-        }
-        content.style.removeProperty('transform')
-      }
+    /** 键盘动画期间流式内容增高时，实时对齐自然底部并按最新剩余空白重算 GPU 抬升量 */
+    const syncStickyContentForShift = (shift: number) => {
+      followScrollBottom(scroll)
+      const lift = shift > 0.05 ? Math.max(0, shift - getGapBelow()) : 0
+      setContentLift(lift)
     }
 
-    const applyClosingTransforms = (shift: number) => {
+    const followsDuringIme = () =>
+      (mode === 'opening' ? openSticky : mode === 'closing' && closeSticky) &&
+      stickyRef.current &&
+      !editingUserMessageRef.current
+
+    const applyImeTransforms = (shift: number) => {
+      activeShift = shift
+      resetContainerScroll()
+      if (followsDuringIme()) {
+        syncStickyContentForShift(shift)
+      } else {
+        const lift =
+          mode === 'closing' && closeDeltaScroll > 0.5 && closeStartShift > 0.5
+            ? closeDeltaScroll * Math.min(1, shift / closeStartShift)
+            : 0
+        setContentLift(lift)
+      }
+      const transform = shift > 0.05 ? `translate3d(0, ${(-shift).toFixed(2)}px, 0)` : ''
       const footerSlot = footerSlotRef.current
       const btn = scrollButtonRef.current
-      if (shift > 0.05) {
-        const footerTx = `translate3d(0, ${(-shift).toFixed(2)}px, 0)`
-        if (footerSlot) {
-          footerSlot.style.transform = footerTx
-        }
-        if (btn) {
-          btn.style.transform = footerTx
-        }
-        if (closeDeltaScroll > 0.5 && closeStartShift > 0.5) {
-          const lift = closeDeltaScroll * Math.min(1, shift / closeStartShift)
-          currentContentLift = lift
-          content.style.transform = lift > 0.05 ? `translate3d(0, ${(-lift).toFixed(2)}px, 0)` : ''
-        }
-      } else {
-        currentContentLift = 0
-        if (footerSlot) {
-          footerSlot.style.removeProperty('transform')
-        }
-        if (btn) {
-          btn.style.removeProperty('transform')
-        }
-        content.style.removeProperty('transform')
+      if (footerSlot) {
+        footerSlot.style.transform = transform
+      }
+      if (btn) {
+        btn.style.transform = transform
       }
     }
 
     const beginOpening = () => {
-      clearSmoothTransition()
+      cancelSettle()
+      // 若此前已有落定底距（如键盘高度二次调整或乱序 progress），先清掉再切 GPU transform，杜绝双倍顶起
+      clearPaddingBottom()
+      resetContainerScroll()
       imeTransitioningRef.current = true
       mode = 'opening'
       // 编辑态下 .editMask (position: fixed) 挂在 .column 内：禁止给 .column 挂 transform，
       // 既避免 fixed 遮罩被 transform 劫持错位重建合成层，也保持正在编辑的气泡稳稳停在原位。
       openSticky = !editingUserMessageRef.current && stickyRef.current
-      openGapBelow = Math.max(0, scroll.clientHeight - (scroll.scrollHeight - scroll.scrollTop))
       if (footerSlotRef.current) {
         footerSlotRef.current.style.willChange = 'transform'
-      }
-      if (openSticky) {
-        content.style.willChange = 'transform'
       }
     }
 
     const beginClosing = (fallbackShift: number) => {
-      clearSmoothTransition()
+      cancelSettle()
+      resetContainerScroll()
       imeTransitioningRef.current = true
+      closeSticky = !editingUserMessageRef.current && stickyRef.current
       const settledPx = getPaddingBottom()
       if (settledPx > 0.5) {
-        const prevScrollTop = scroll.scrollTop
-        container.style.removeProperty('padding-bottom')
-        closeDeltaScroll = Math.max(0, prevScrollTop - scroll.scrollTop)
+        closeDeltaScroll = clearPaddingBottom()
         closeStartShift = settledPx
         mode = 'closing'
         if (footerSlotRef.current) {
           footerSlotRef.current.style.willChange = 'transform'
         }
-        if (closeDeltaScroll > 0.5) {
-          content.style.willChange = 'transform'
-        }
-        applyClosingTransforms(settledPx)
+        applyImeTransforms(settledPx)
       } else {
         // 中途打断弹出转收起：尚未移交 padding-bottom，沿用当前内容已抬升的位移平滑降回 0，避免消息区冻在半空再闪现
         mode = 'closing'
@@ -428,61 +479,69 @@ export const MessageList = ({
         if (footerSlotRef.current) {
           footerSlotRef.current.style.willChange = 'transform'
         }
-        if (closeDeltaScroll > 0.5) {
-          content.style.willChange = 'transform'
-        }
       }
     }
 
-    const settle = (shift: number, smoothSettle = false) => {
-      const keepSticky = mode === 'opening' ? openSticky : stickyRef.current
-      if (smoothSettle && shift <= 0.5 && !reducedMotion()) {
-        const existingPadding = getPaddingBottom()
-        if (existingPadding > 0.5) {
-          beginClosing(existingPadding)
-          // 强制确认起点帧，确保紧随其后的 GPU transition 从原位平滑落底而非瞬间闪现
-          void footerSlotRef.current?.offsetHeight
-        }
-        mode = 'idle'
-        closeStartShift = 0
-        closeDeltaScroll = 0
-        const footerSlot = footerSlotRef.current
-        const btn = scrollButtonRef.current
-        if (footerSlot) {
-          footerSlot.style.willChange = 'transform'
-          footerSlot.style.transition = SMOOTH_SETTLE_TRANSITION
-          footerSlot.style.transform = 'translate3d(0, 0, 0)'
-        }
-        if (btn) {
-          btn.style.transition = SMOOTH_SETTLE_TRANSITION
-          btn.style.transform = 'translate3d(0, 0, 0)'
-        }
-        if (currentContentLift > 0.5) {
-          content.style.willChange = 'transform'
-          content.style.transition = SMOOTH_SETTLE_TRANSITION
-          content.style.transform = 'translate3d(0, 0, 0)'
-        }
-        smoothTimer = window.setTimeout(() => {
-          smoothTimer = null
-          imeTransitioningRef.current = false
-          clearTransforms()
-        }, 200)
-        return
-      }
+    const commitImeLayout = (shift: number) => {
+      const keepSticky =
+        mode === 'idle' ? stickyRef.current && !editingUserMessageRef.current : followsDuringIme()
+      activeShift = shift
+      resetContainerScroll()
       imeTransitioningRef.current = false
       mode = 'idle'
       closeStartShift = 0
       closeDeltaScroll = 0
       if (shift > 0.5) {
         container.style.paddingBottom = `${shift.toFixed(2)}px`
-        clearTransforms()
-        if (keepSticky && !editingUserMessageRef.current) {
-          scroll.scrollTop = scroll.scrollHeight
-          scrollTopRef.current = scroll.scrollTop
-        }
       } else {
-        container.style.removeProperty('padding-bottom')
-        clearTransforms()
+        clearPaddingBottom()
+      }
+      clearTransforms()
+      if (keepSticky) {
+        followScrollBottom(scroll)
+      }
+    }
+
+    const settle = (shift: number, smoothSettle = false) => {
+      cancelSettle()
+      const from = activeShift
+      if (!smoothSettle || Math.abs(shift - from) <= 0.5 || reducedMotion()) {
+        commitImeLayout(shift)
+        return
+      }
+
+      if (shift > from && mode !== 'opening') {
+        beginOpening()
+      } else if (shift < from && mode !== 'closing') {
+        beginClosing(from)
+      }
+      // 原生只上报终点或漏掉末尾帧时，从当前画面补完位移，期间继续跟随流式回复。
+      applyImeTransforms(from)
+      const startedAt = performance.now()
+      const step = (now: number) => {
+        const progress = Math.max(0, (now - startedAt) / IME_SETTLE_DURATION_MS)
+        if (progress >= 1) {
+          settleFrame = null
+          commitImeLayout(shift)
+          return
+        }
+        const eased = 1 - (1 - progress) ** 3
+        applyImeTransforms(from + (shift - from) * eased)
+        settleFrame = requestAnimationFrame(step)
+      }
+      settleFrame = requestAnimationFrame(step)
+    }
+
+    syncImeContentRef.current = (forceFollow = false) => {
+      if (forceFollow && mode === 'opening') {
+        openSticky = true
+      }
+      if (forceFollow && mode === 'closing') {
+        closeSticky = true
+      }
+      if (followsDuringIme()) {
+        resetContainerScroll()
+        syncStickyContentForShift(activeShift)
       }
     }
 
@@ -493,11 +552,10 @@ export const MessageList = ({
       } else if (initial.animating && initial.shift > 0.5) {
         if (initial.opening) {
           beginOpening()
-          applyOpeningTransforms(initial.shift)
         } else {
           beginClosing(initial.shift)
-          applyClosingTransforms(initial.shift)
         }
+        applyImeTransforms(initial.shift)
       }
     }
 
@@ -513,7 +571,7 @@ export const MessageList = ({
         return
       }
       if (phase === 'prepare') {
-        clearSmoothTransition()
+        cancelSettle()
         if (getPaddingBottom() <= 0.5) {
           beginOpening()
         }
@@ -521,26 +579,24 @@ export const MessageList = ({
       }
       if (phase === 'start') {
         if (ime.opening) {
-          if (getPaddingBottom() > 0.5) {
-            container.style.removeProperty('padding-bottom')
-          }
           beginOpening()
-          applyOpeningTransforms(ime.shift)
+          applyImeTransforms(ime.shift)
         } else {
           beginClosing(ime.shift || ime.settled)
         }
         return
       }
       if (phase === 'progress') {
-        clearSmoothTransition()
-        if (mode === 'closing') {
-          applyClosingTransforms(ime.shift)
-        } else {
-          if (mode === 'idle') {
+        cancelSettle()
+        if (mode === 'idle') {
+          const settledPx = getPaddingBottom()
+          if (settledPx > 0.5 && ime.shift < settledPx - 0.5) {
+            beginClosing(settledPx)
+          } else {
             beginOpening()
           }
-          applyOpeningTransforms(ime.shift)
         }
+        applyImeTransforms(ime.shift)
         return
       }
       settle(ime.shift, ime.smoothSettle)
@@ -548,11 +604,12 @@ export const MessageList = ({
 
     return () => {
       unsubscribe()
+      syncImeContentRef.current = null
       imeTransitioningRef.current = false
-      container.style.removeProperty('padding-bottom')
+      clearPaddingBottom()
       clearTransforms()
     }
-  }, [isMobile])
+  }, [isMobile, readOnly, followScrollBottom, syncTopFrostScrolled])
 
   const lastIndex = messages.length - 1
   const uploadRetryId = readOnly ? null : getUploadRetryId(messages, streaming)
@@ -625,10 +682,7 @@ export const MessageList = ({
                 type="button"
                 className={styles.scrollBottomButton}
                 aria-label="Scroll to bottom"
-                onClick={() => {
-                  stickyRef.current = true
-                  scrollToBottom()
-                }}
+                onClick={jumpToBottom}
               >
                 <IconChevronDownOutline14 />
               </button>

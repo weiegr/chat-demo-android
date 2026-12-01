@@ -2459,7 +2459,7 @@ const streamReply = async (
   // v4-pro 无原生识图，且服务端不支持 server-side 工具、title 与 latest_reminder 等扩展能力
   const isV4Pro = model === 'deepseek-v4-pro'
   const useOcrForVisual = isV4Pro
-  // 像素画只由显式命令触发；自然语言出图意图一律走云图轮，无凭据时由其引导配置
+  // 本地像素画只由显式像素画命令触发。
   const imageEnabled = !isRpMode && !isV4Pro && pixelCommand
   /** 旁路搜索：v4-pro 不支持服务端搜索工具，改为发送前客户端先搜、结果注入提问 */
   const bypassSearch = !isRpMode && isV4Pro && (initial.search ?? false)
@@ -2955,7 +2955,7 @@ const streamReply = async (
         const balanceEnabled = serverToolsAllowed && thinking && searchEnabled
         const guideContext = isRpMode || pixelCommand ? '' : buildAppGuideContext(prepared.question.content)
         const guideEnabled = balanceEnabled && Boolean(guideContext)
-        // 绘图工具只在显式像素画命令下声明；自然语言画图意图由云图轮处理或引导配置
+        // 普通对话无需声明本地绘图工具。
         const imagePrompt = isRpMode ? '' : imageEnabled ? DRAW_IMAGE_PROMPT : ''
         // 未声明工具时（默认快速模式、专家模式）把命中的功能文档直接注入，避免只能回答“无法查询”
         const guidePrompt = guideEnabled

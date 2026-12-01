@@ -102,7 +102,12 @@ export const parseImageCommand = (
 }
 
 export const requestsCloudImage = (text: string, hasCurrentImages: boolean): boolean => {
-  const content = text.replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)|`+[^`\n]*`+/g, ' ').trim()
+  const request = text.replace(FENCED_OR_QUOTED, ' ')
+  // SVG 源码由普通对话生成，行内反引号里的格式名称也有效。
+  if (/\bsvg\b/i.test(request)) {
+    return false
+  }
+  const content = request.replace(/`+[^`\n]*`+/g, ' ').trim()
   if (META_REQUEST.test(content)) {
     return false
   }

@@ -1193,9 +1193,9 @@ public class MainActivity extends Activity {
             } else if (imeAnimating) {
                 syncSafeAreasFromInsets(insets);
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    && (extractImeBottomPx(insets) > extractNavBottomPx(insets)) != isImeVisible) {
+                    && hasPendingImeInsetsChange(insets)) {
                 // 延迟确认是否进入 WindowInsetsAnimation，彻底避免 120Hz 下 onApplyWindowInsets 比 onPrepare 早到 1~3 帧时
-                // 提前发 dispatchImeEnd(0, false) 闪现回原位，以及把 isImeVisible 改错引发后续动画方向反判。
+                // 提前发 dispatchImeEnd 闪现回原位，以及提前改写 isImeVisible / currentImeRaiseCss 引发后续动画方向反判。
                 syncSafeAreasFromInsets(insets);
                 pendingNonAnimInsets = insets;
                 mainHandler.removeCallbacks(applyPendingNonAnimInsets);
@@ -1349,6 +1349,20 @@ public class MainActivity extends Activity {
         int sysBottom = insets.getSystemWindowInsetBottom();
         int stableBottom = insets.getStableInsetBottom();
         return sysBottom > stableBottom ? sysBottom : 0;
+    }
+
+    private boolean hasPendingImeInsetsChange(WindowInsets insets) {
+        int navBottomPx = extractNavBottomPx(insets);
+        int imeBottomPx = extractImeBottomPx(insets);
+        boolean nextVisible = imeBottomPx > navBottomPx;
+        if (nextVisible != isImeVisible) {
+            return true;
+        }
+        if (!nextVisible) {
+            return false;
+        }
+        float nextRaiseCss = Math.max(0f, (imeBottomPx - navBottomPx) / getDisplayDensity());
+        return Math.abs(nextRaiseCss - currentImeRaiseCss) >= 0.5f;
     }
 
     private float getDisplayDensity() {
