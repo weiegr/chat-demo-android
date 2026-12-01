@@ -113,18 +113,23 @@ export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promis
 /**
  * POST /anthropic/v1/files 上传附件（不设过期时间，会话里的历史附件一直可用）。
  * purpose 为 null 时不传该字段（图片）；purpose 必须排在 file 之前。
+ * 图片会先归一化成服务端能解码的格式；forceReencode 用于服务端判定数据损坏后的补传。
  */
 export const uploadFile = async (
   apiKey: string,
   file: File,
   purpose: FilePurpose | null,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  { forceReencode = false }: { forceReencode?: boolean } = {}
 ): Promise<FileObject> => {
   const form = new FormData()
   if (purpose) {
     form.append('purpose', purpose)
   }
-  form.append('file', purpose === null ? await resizeUploadImage(file, signal) : file)
+  form.append(
+    'file',
+    purpose === null ? await resizeUploadImage(file, signal, { forceReencode }) : file
+  )
   const response = await request(`${ANTHROPIC_BASE_URL}/files`, {
     method: 'POST',
     headers: anthropicHeaders(apiKey, true),

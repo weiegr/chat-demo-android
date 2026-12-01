@@ -605,6 +605,8 @@ export const en = {
   uploadFileStatusUploading: 'Uploading...',
   uploadServerBusy: 'Server busy',
   uploadParseFailed: 'Parsing failed',
+  uploadImageUnreadable: 'This image cannot be read. Try another image or convert it to JPG/PNG.',
+  imageDataInvalid: 'The image data could not be decoded even after reprocessing. Please send it again.',
   uploadFileCountLimit: 'Uploaded file limit reached ({limit} files). ',
   uploadStorageLimit: 'Uploaded file storage limit reached ({limit} GB). ',
   uploadDeleteFiles: 'Delete files',

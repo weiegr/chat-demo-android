@@ -54,19 +54,24 @@ export const isRetryableApiError = (error: unknown): boolean => {
   )
 }
 
-/** 服务端判定附件失效的情况：本地有原件时重新上传即可自愈 */
-export type FileErrorCode = 'fileIdMissing' | 'fileDataMissing' | 'invalidFileId'
+/** 服务端判定附件不可用的情况：file_id 失效时重传即可，图片数据解不开时重传前必须重新编码。 */
+export type FileErrorCode =
+  | 'fileIdMissing'
+  | 'fileDataMissing'
+  | 'invalidFileId'
+  | 'invalidImageData'
 
 /** 400 只带 message 文本，按文案前缀区分；顺序无关，互不重叠 */
 const FILE_ERROR_PATTERNS: ReadonlyArray<readonly [FileErrorCode, RegExp]> = [
   ['fileIdMissing', /file_ids do not exist or are not created under your account/i],
   ['fileDataMissing', /file data not found for file_id/i],
   ['invalidFileId', /\.source\.file_id: invalid file_id/i],
+  ['invalidImageData', /You have uploaded an invalid image/i],
 ]
 
 /**
- * 只识别「附件 file_id 失效」这一类 400：服务端查不到文件、文件数据丢失、file_id 格式非法。
- * 其余错误（限流、余额、purpose 不合规等）不在这里处理，保持原有失败提示。
+ * 只识别「附件不可用」这一类 400：服务端查不到文件、文件数据丢失、file_id 格式非法，
+ * 以及 file_id 有效但图片字节解不开。其余错误（限流、余额、purpose 不合规等）不在这里处理。
  */
 export const getFileErrorCode = (error: unknown): FileErrorCode | null => {
   if (!(error instanceof ApiError) || error.status !== 400) {
@@ -79,6 +84,14 @@ export const getFileErrorCode = (error: unknown): FileErrorCode | null => {
 export const extractFileIds = (message: string): string[] => [
   ...new Set(message.match(/file-api-[\w-]+/g) ?? []),
 ]
+
+/** 报错里点名的消息块位置：messages.<消息下标>.content.<块下标> */
+export const extractMessageContentRef = (
+  message: string
+): { message: number; content: number } | null => {
+  const match = /messages\.(\d+)\.content\.(\d+)/.exec(message)
+  return match ? { message: Number(match[1]), content: Number(match[2]) } : null
+}
 
 /** 服务端单次输入上限：单条消息超过 max 时返回 400，而不是静默截断 */
 export type InputTooLongInfo = { used: number; max: number }

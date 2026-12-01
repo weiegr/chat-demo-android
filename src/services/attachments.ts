@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import type { LinkedMessage, TranslationMessage } from '../i18n/index.js'
 import { getAbortReason, throwIfAborted } from '../utils/abort.js'
-import { isUploadImageOversized } from '../utils/resizeUploadImage.js'
+import { isUploadImageOversized, UnreadableImageError } from '../utils/resizeUploadImage.js'
 import { uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
 import type { FilePurpose } from './api/types.js'
@@ -73,6 +73,9 @@ export const validateFiles = (
  * 服务端原文多为英文且较长，不直接展示。
  */
 export const describeUploadError = (error: unknown): TranslationMessage => {
+  if (error instanceof UnreadableImageError) {
+    return { key: 'uploadImageUnreadable' }
+  }
   if (classifyApiError(error) === 'serverBusy') {
     return { key: 'uploadServerBusy' }
   }
@@ -113,6 +116,17 @@ type Job = () => Promise<void>
 const queue: Job[] = []
 let running = 0
 
+/**
+ * 服务端判定图片数据无法解码的附件：下次补传必须重新编码，不能原样重发同一份坏字节。
+ * 只记在内存里；刷新后标记丢失，最坏情况是再触发一次同样的报错并重新标记。
+ */
+const reencodeIds = new Set<string>()
+
+/** 标记附件在下一次补传时强制重新编码（格式不支持或服务端解码失败时调用）。 */
+export const requireImageReencode = (id: string) => {
+  reencodeIds.add(id)
+}
+
 const next = () => {
   while (running < MAX_CONCURRENT) {
     const job = queue.shift()
@@ -133,7 +147,8 @@ const enqueueUpload = (
   file: Blob,
   name: string,
   isImage: boolean,
-  signal: AbortSignal
+  signal: AbortSignal,
+  forceReencode: boolean
 ) =>
   new Promise<string>((resolve, reject) => {
     queue.push(async () => {
@@ -143,7 +158,9 @@ const enqueueUpload = (
       }
       try {
         const body = file instanceof File ? file : new File([file], name, { type: file.type })
-        resolve((await uploadFile(apiKey, body, getUploadPurpose(name, isImage), signal)).id)
+        const purpose = getUploadPurpose(name, isImage)
+        const uploaded = await uploadFile(apiKey, body, purpose, signal, { forceReencode })
+        resolve(uploaded.id)
       } catch (error) {
         reject(error)
       }
@@ -188,7 +205,8 @@ export const uploadAttachment = (
   }
   const controller = new AbortController()
   setTask(id, { status: 'uploading' })
-  const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal)
+  const forceReencode = isImage && reencodeIds.has(id)
+  const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal, forceReencode)
     .then((serverId) => {
       if (pending.get(id)?.controller === controller) {
         setTask(id, { status: 'done', serverId })
@@ -205,7 +223,8 @@ export const uploadAttachment = (
         setTask(id, {
           status: 'error',
           error: describeUploadError(error),
-          retryable: isRetryableApiError(error),
+          // 本地解不开的图片换一次也不会成功，不给重试入口。
+          retryable: !(error instanceof UnreadableImageError) && isRetryableApiError(error),
         })
         const notice = describeUploadQuota(error)
         if (notice) {

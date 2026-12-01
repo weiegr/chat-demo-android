@@ -583,6 +583,8 @@ export const zh = {
   uploadFileStatusUploading: '上传中...',
   uploadServerBusy: '服务器繁忙',
   uploadParseFailed: '解析失败',
+  uploadImageUnreadable: '这张图片无法读取，请换一张或转成 JPG/PNG 后重试',
+  imageDataInvalid: '图片数据无法解析，已重新处理仍失败，请重新发送这张图片',
   uploadFileCountLimit: '已上传文件数达到上限（{limit} 个），可 ',
   uploadStorageLimit: '已上传文件占用空间达到上限（{limit}GB），可 ',
   uploadDeleteFiles: '删除文件',

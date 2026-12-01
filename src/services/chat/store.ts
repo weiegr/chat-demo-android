@@ -48,6 +48,7 @@ import type {
 import {
   classifyStatus,
   extractFileIds,
+  extractMessageContentRef,
   getFileErrorCode,
   isRetryableApiError,
 } from '../api/errors.js'
@@ -56,6 +57,7 @@ import {
   checkImageFileIds,
   clearUploadTasks,
   describeUploadError,
+  requireImageReencode,
   uploadAttachment,
   useUploads,
 } from '../attachments.js'
@@ -1922,19 +1924,41 @@ const collectServerFileIds = (request: Request): Set<string> => {
   return ids
 }
 
+/** 从报错点名的 messages.<i>.content.<j> 取出请求体里对应图片块的 file_id */
+const imageFileIdAt = (message: string, body?: CreateMessageRequest): string | undefined => {
+  const ref = extractMessageContentRef(message)
+  const content = ref && body ? body.messages[ref.message]?.content : undefined
+  if (!ref || !content || typeof content === 'string') {
+    return undefined
+  }
+  const block = content[ref.content]
+  return block && block.type === 'image' ? block.source.file_id : undefined
+}
+
 /**
- * 服务端判定 file_id 失效时，清掉对应附件的 serverId 并丢弃旧的上传任务，
- * 下一次补齐会重新读取本地原件上传。报错里点名了 file_id 就只重置这些，
- * 没点名（如 invalid file_id）则重置本次请求用到的全部附件。
+ * 服务端判定附件不可用时，清掉对应附件的 serverId 并丢弃旧的上传任务，
+ * 下一次补齐会重新读取本地原件上传。定位顺序：
+ * - 报错里点名了 file_id 就只重置这些；
+ * - 图片数据解不开时按 messages.<i>.content.<j> 精确取出那一张，并标记补传时重新编码；
+ * - 其余没点名的（如 invalid file_id）重置本次请求用到的全部附件。
  */
-const reuploadInvalidatedFiles = (sessionId: string, request: Request, error: unknown): boolean => {
-  if (!(error instanceof ApiError) || !getFileErrorCode(error)) {
+const reuploadInvalidatedFiles = (
+  sessionId: string,
+  request: Request,
+  error: unknown,
+  body?: CreateMessageRequest
+): boolean => {
+  const code = getFileErrorCode(error)
+  if (!(error instanceof ApiError) || !code) {
     return false
   }
   const mentioned = extractFileIds(error.message)
+  const invalidImageId =
+    code === 'invalidImageData' ? imageFileIdAt(error.message, body) : undefined
   // 重试时原始快照里还是上一轮已被清掉的 serverId，先换成会话里的最新消息
-  const targets =
-    mentioned.length > 0
+  const targets = invalidImageId
+    ? new Set([invalidImageId])
+    : mentioned.length > 0
       ? new Set(mentioned)
       : collectServerFileIds(refreshRequest(sessionId, request))
   const session = getSession(sessionId)
@@ -1953,6 +1977,10 @@ const reuploadInvalidatedFiles = (sessionId: string, request: Request, error: un
       }
       localIds.push(file.id)
       changed = true
+      // 被点名的图片字节本身解不开，原样重传必然再次失败，补传前强制重新编码。
+      if (code === 'invalidImageData') {
+        requireImageReencode(file.id)
+      }
       return { ...file, serverId: null, imageSizeChecked: false }
     })
     return changed ? { ...message, files } : message
@@ -2404,6 +2432,8 @@ const streamReply = async (
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
   }
+  /** 最近一次实际发出的请求体：坏图报错要靠它定位 messages.<i>.content.<j> 对应的 file_id */
+  let lastRequestBody: CreateMessageRequest | undefined
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
   const settingsSnapshot = useSettings.getState()
   const sessionMode = getSession(sessionId)?.mode ?? 'fast'
@@ -3103,6 +3133,7 @@ const streamReply = async (
         const messageBody = writingLength
           ? { ...body, system: `${body.system}\n\n${buildWritingLengthPrompt(writingLength)}` }
           : body
+        lastRequestBody = messageBody
         const events = streamMessage(apiKey ?? '', messageBody, controller.signal)
         const blockIndexes = new Map<number, number>()
         try {
@@ -3338,7 +3369,7 @@ const streamReply = async (
           attempt < FILE_RETRY_LIMIT &&
           !rpTurn?.overflow &&
           !receivedContent &&
-          reuploadInvalidatedFiles(sessionId, request, error)
+          reuploadInvalidatedFiles(sessionId, request, error, lastRequestBody)
         ) {
           await waitForRetry(attempt, controller.signal)
           if (controller.signal.aborted) {
@@ -3346,6 +3377,15 @@ const streamReply = async (
             break
           }
           continue
+        }
+        // 重新编码后仍然解不开：给中文结论，不再把服务端的英文原文甩在气泡里。
+        if (getFileErrorCode(error) === 'invalidImageData') {
+          reply = settleReply(reply, 'error', Date.now(), {
+            kind: 'http',
+            message: '',
+            localMessage: { key: 'imageDataInvalid' },
+          })
+          break
         }
         reply = settleGenerationError(reply, error)
         break
