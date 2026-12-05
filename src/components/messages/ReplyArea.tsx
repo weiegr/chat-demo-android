@@ -1,6 +1,6 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useActiveChatBackgroundUrl } from '../../services/chatBackground.js'
 import {
@@ -79,6 +79,15 @@ const findScrollContainer = (element: HTMLElement | null): HTMLElement | null =>
   return null
 }
 
+type CollapsePhase = 'expanded' | 'collapsing' | 'collapsed' | 'expanding'
+
+const COLLAPSE_FALLBACK_MS = 200
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /**
  * 思考与工具步骤的时间线：
  * 开启深度思考时带可折叠的标题（正在思考 / 正在搜索 / 正在浏览网页 / 已思考（用时 N 秒））；
@@ -99,11 +108,17 @@ export const ReplyArea = memo(function ReplyArea({
   const isMobile = useIsMobile()
   const hasChatBg = useActiveChatBackgroundUrl() !== null
   const reportThinkStuck = useReportThinkStuck()
-  const [open, setOpen] = useState(true)
-  const [stuck, setStuck] = useState(false)
+  const [collapsePhase, setCollapsePhase] = useState<CollapsePhase>('expanded')
+  const open = collapsePhase === 'expanded' || collapsePhase === 'expanding'
   const areaRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
+  const stuckRef = useRef(false)
+  const collapseTimerRef = useRef<number | null>(null)
+  const collapseRaf1Ref = useRef<number | null>(null)
+  const collapseRaf2Ref = useRef<number | null>(null)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const touchMovedRef = useRef(false)
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
 
@@ -114,16 +129,49 @@ export const ReplyArea = memo(function ReplyArea({
     hasContent && thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
   const activeSticky = hasContent && Boolean(title) && open
 
+  const clearCollapseSchedule = useCallback(() => {
+    if (collapseRaf1Ref.current !== null) {
+      cancelAnimationFrame(collapseRaf1Ref.current)
+      collapseRaf1Ref.current = null
+    }
+    if (collapseRaf2Ref.current !== null) {
+      cancelAnimationFrame(collapseRaf2Ref.current)
+      collapseRaf2Ref.current = null
+    }
+    if (collapseTimerRef.current !== null) {
+      window.clearTimeout(collapseTimerRef.current)
+      collapseTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearCollapseSchedule, [clearCollapseSchedule])
+
   useEffect(() => {
+    const applyStuck = (next: boolean) => {
+      const titleElement = titleRef.current
+      if (titleElement) {
+        if (next) {
+          titleElement.dataset.stuck = 'true'
+        } else {
+          delete titleElement.dataset.stuck
+        }
+      }
+      if (stuckRef.current === next) {
+        return
+      }
+      stuckRef.current = next
+      reportThinkStuck(message.id, next)
+    }
+
     if (!activeSticky) {
-      setStuck(false)
+      applyStuck(false)
       return
     }
     const sentinel = sentinelRef.current
     const titleElement = titleRef.current
     const scroller = findScrollContainer(areaRef.current)
     if (!sentinel || !scroller || !titleElement) {
-      setStuck(false)
+      applyStuck(false)
       return
     }
     const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
@@ -133,7 +181,7 @@ export const ReplyArea = memo(function ReplyArea({
           return
         }
         const rootTop = entry.rootBounds?.top ?? 0
-        setStuck(!entry.isIntersecting && entry.boundingClientRect.top <= rootTop)
+        applyStuck(!entry.isIntersecting && entry.boundingClientRect.top <= rootTop)
       },
       { root: scroller, rootMargin: `${-inset}px 0px 0px`, threshold: [0, 1] }
     )
@@ -142,9 +190,14 @@ export const ReplyArea = memo(function ReplyArea({
     // 自定义背景时滚动层延伸至顶栏背后：思考区滚完推走标题时平滑淡出，避免与悬浮顶栏叠字
     if (!hasChatBg || inset <= 0) {
       titleElement.style.removeProperty('opacity')
-      return () => observer.disconnect()
+      return () => {
+        observer.disconnect()
+        applyStuck(false)
+      }
     }
+    let fadeRaf: number | null = null
     const syncExitFade = () => {
+      fadeRaf = null
       const topLimit = scroller.getBoundingClientRect().top + inset
       const rect = titleElement.getBoundingClientRect()
       if (rect.top >= topLimit - 0.5) {
@@ -157,25 +210,23 @@ export const ReplyArea = memo(function ReplyArea({
       const visible = Math.max(0, Math.min(1, (rect.bottom - topLimit) / height))
       titleElement.style.opacity = visible.toFixed(3)
     }
-    syncExitFade()
-    scroller.addEventListener('scroll', syncExitFade, { passive: true })
-    return () => {
-      observer.disconnect()
-      scroller.removeEventListener('scroll', syncExitFade)
-      titleElement.style.removeProperty('opacity')
-    }
-  }, [activeSticky, isMobile, hasChatBg])
-
-  // 同步当前思考区吸顶态给列表顶部连续渐进模糊层，卸载时自动清理
-  useEffect(() => {
-    const active = activeSticky && stuck
-    reportThinkStuck(message.id, active)
-    return () => {
-      if (active) {
-        reportThinkStuck(message.id, false)
+    const scheduleSyncExitFade = () => {
+      if (fadeRaf === null) {
+        fadeRaf = requestAnimationFrame(syncExitFade)
       }
     }
-  }, [activeSticky, stuck, message.id, reportThinkStuck])
+    syncExitFade()
+    scroller.addEventListener('scroll', scheduleSyncExitFade, { passive: true })
+    return () => {
+      observer.disconnect()
+      scroller.removeEventListener('scroll', scheduleSyncExitFade)
+      if (fadeRaf !== null) {
+        cancelAnimationFrame(fadeRaf)
+      }
+      titleElement.style.removeProperty('opacity')
+      applyStuck(false)
+    }
+  }, [activeSticky, isMobile, hasChatBg, message.id, reportThinkStuck])
 
   if (!hasContent) {
     return null
@@ -183,21 +234,53 @@ export const ReplyArea = memo(function ReplyArea({
   const stopped = !streaming && !hasResponse
 
   const toggleOpen = () => {
-    if (open && areaRef.current) {
-      const scroller = findScrollContainer(areaRef.current)
-      if (scroller) {
-        const inset = titleRef.current
-          ? Number.parseFloat(getComputedStyle(titleRef.current).top) || 0
-          : 0
-        const areaTop = areaRef.current.getBoundingClientRect().top
-        const scrollerTop = scroller.getBoundingClientRect().top
-        if (areaTop < scrollerTop + inset + 8) {
-          scroller.scrollTop += areaTop - scrollerTop - inset - 8
+    if (touchMovedRef.current) {
+      touchMovedRef.current = false
+      return
+    }
+    clearCollapseSchedule()
+    if (open) {
+      if (areaRef.current) {
+        const scroller = findScrollContainer(areaRef.current)
+        if (scroller) {
+          const inset = titleRef.current
+            ? Number.parseFloat(getComputedStyle(titleRef.current).top) || 0
+            : 0
+          const areaTop = areaRef.current.getBoundingClientRect().top
+          const scrollerTop = scroller.getBoundingClientRect().top
+          if (areaTop < scrollerTop + inset + 8) {
+            scroller.scrollTop += areaTop - scrollerTop - inset - 8
+          }
         }
       }
+      if (prefersReducedMotion()) {
+        setCollapsePhase('collapsed')
+        return
+      }
+      // 先切入 1fr 网格容器再在下一帧过渡到 0fr，兼顾收起动画与展开态纯块流。
+      setCollapsePhase('collapsing')
+      collapseRaf1Ref.current = requestAnimationFrame(() => {
+        collapseRaf1Ref.current = null
+        collapseRaf2Ref.current = requestAnimationFrame(() => {
+          collapseRaf2Ref.current = null
+          setCollapsePhase('collapsed')
+        })
+      })
+      return
     }
-    setOpen((value) => !value)
+    if (prefersReducedMotion()) {
+      setCollapsePhase('expanded')
+      return
+    }
+    setCollapsePhase('expanding')
+    collapseTimerRef.current = window.setTimeout(() => {
+      collapseTimerRef.current = null
+      setCollapsePhase((phase) => (phase === 'expanding' ? 'expanded' : phase))
+    }, COLLAPSE_FALLBACK_MS)
   }
+
+  const collapseVisible = open || !title
+  const useCollapseGrid = Boolean(title) && collapsePhase !== 'expanded'
 
   return (
     <div ref={areaRef} className={styles.area}>
@@ -207,11 +290,26 @@ export const ReplyArea = memo(function ReplyArea({
       {title ? (
         <div
           ref={titleRef}
-          className={clsx(
-            styles.title,
-            open && styles.titleSticky,
-            open && stuck && styles.titleStuck
-          )}
+          className={clsx(styles.title, open && styles.titleSticky)}
+          onTouchStart={(event) => {
+            const touch = event.touches[0]
+            touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
+            touchMovedRef.current = false
+          }}
+          onTouchMove={(event) => {
+            const start = touchStartRef.current
+            const touch = event.touches[0]
+            if (!start || !touch) {
+              return
+            }
+            if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 8) {
+              touchMovedRef.current = true
+            }
+          }}
+          onTouchCancel={() => {
+            touchStartRef.current = null
+            touchMovedRef.current = false
+          }}
           onClick={toggleOpen}
         >
           <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
@@ -222,8 +320,21 @@ export const ReplyArea = memo(function ReplyArea({
         </div>
       ) : null}
       <div
-        className={clsx(styles.stepsCollapse, !(open || !title) && styles.stepsCollapsed)}
-        aria-hidden={!(open || !title)}
+        className={clsx(
+          styles.stepsCollapse,
+          useCollapseGrid && styles.stepsCollapsing,
+          useCollapseGrid && !collapseVisible && styles.stepsCollapsed
+        )}
+        aria-hidden={!collapseVisible}
+        onTransitionEnd={(event) => {
+          if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') {
+            return
+          }
+          if (collapsePhase === 'expanding') {
+            clearCollapseSchedule()
+            setCollapsePhase('expanded')
+          }
+        }}
       >
         <div className={styles.steps}>
           {view.steps.map((step, index) => (

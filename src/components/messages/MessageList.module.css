@@ -94,7 +94,7 @@
   top: 0;
   right: 0;
   left: 0;
-  height: calc(var(--message-list-inset-top, 0px) + 16px);
+  height: calc(var(--message-list-inset-top, 0px) + 56px);
   background-image: linear-gradient(
     to bottom,
     rgba(255, 255, 255, 0.42) 0%,
@@ -106,10 +106,11 @@
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0%, #000 72%, transparent 100%);
   opacity: 0;
+  transform: translate3d(0, -40px, 0);
   pointer-events: none;
   transition:
     opacity 0.16s ease-out,
-    height 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-ds-dark-theme] [data-chat-bg='true'] .topFrost::before {
@@ -129,7 +130,7 @@
 }
 
 [data-chat-bg='true'] .topFrost[data-think-stuck='true']::before {
-  height: calc(var(--message-list-inset-top, 0px) + 56px);
+  transform: translate3d(0, 0, 0);
 }
 
 .footerSlot {
@@ -165,9 +166,8 @@
   }
 
   .scroll {
-    display: flex;
+    display: block;
     flex: 1;
-    flex-direction: column;
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
@@ -260,7 +260,10 @@
  * 记录已渲染过的高度（auto），来回滚动不会因为估算值而跳动；条数少的会话不启用，
  * 保持 Ctrl+F 能检索到全部正文。编辑态所在条目及遮罩豁免，避免 containment 锁住层叠上下文。
  */
-.column[data-long='true'] > :not([data-editing='true']):not(.editMask) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 160px;
+@supports (contain-intrinsic-size: auto 160px) {
+  .column[data-long='true'] > :not([data-editing='true']):not(.editMask) {
+    content-visibility: auto;
+    contain-intrinsic-size: 160px;
+    contain-intrinsic-size: auto 160px;
+  }
 }

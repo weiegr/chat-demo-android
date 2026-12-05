@@ -1,6 +1,7 @@
 declare const styles: {
   readonly area: string
   readonly stepsCollapse: string
+  readonly stepsCollapsing: string
   readonly stepsCollapsed: string
   readonly steps: string
   readonly title: string

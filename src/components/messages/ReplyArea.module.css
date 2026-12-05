@@ -2,7 +2,12 @@
   margin-bottom: 10px;
 }
 
+/* 展开静止态保持纯块流，避免超大合成层与嵌套 grid 干扰旧 WebView 滚动与粘性定位 */
 .stepsCollapse {
+  display: block;
+}
+
+.stepsCollapsing {
   display: grid;
   grid-template-rows: 1fr;
   opacity: 1;
@@ -11,6 +16,11 @@
     grid-template-rows 0.16s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.14s ease-out,
     transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+
+  > .steps {
+    min-height: 0;
+    overflow: hidden;
+  }
 }
 
 .stepsCollapsed {
@@ -21,8 +31,7 @@
 }
 
 .steps {
-  min-height: 0;
-  overflow: hidden;
+  min-width: 0;
 }
 
 .title {
@@ -62,10 +71,24 @@
   z-index: 6;
   background-color: var(--dsw-alias-bg-base);
   box-shadow: 0 -2px 0 var(--dsw-alias-bg-base);
+  overflow-anchor: none;
+  transform: translateZ(0);
 
   [data-ds-dark-theme] & {
     --think-fade-mid: rgba(0, 0, 0, 0.65);
     --think-fade-end: rgba(0, 0, 0, 0);
+  }
+
+  &::before {
+    position: absolute;
+    right: -4px;
+    bottom: 100%;
+    left: -4px;
+    height: var(--message-list-inset-top, 0px);
+    background-color: var(--dsw-alias-bg-base);
+    opacity: 0;
+    content: '';
+    pointer-events: none;
   }
 
   &::after {
@@ -87,18 +110,9 @@
   }
 }
 
+.titleSticky[data-stuck='true'],
 .titleStuck {
-  &::before {
-    position: absolute;
-    right: -4px;
-    bottom: 100%;
-    left: -4px;
-    height: var(--message-list-inset-top, 0px);
-    background-color: var(--dsw-alias-bg-base);
-    content: '';
-    pointer-events: none;
-  }
-
+  &::before,
   &::after {
     opacity: 1;
   }
