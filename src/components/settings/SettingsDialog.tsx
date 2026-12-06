@@ -40,6 +40,8 @@ import {
 } from '../../services/chat/backup.js'
 import type { SnapshotProgress } from '../../services/chat/snapshot/service.js'
 import { formatSize } from '../../services/attachments.js'
+import { useFontScale } from '../../app/fontScale.js'
+import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
 import {
@@ -53,9 +55,11 @@ import { subscribeDeviceTilt } from '../../services/deviceTilt.js'
 import { useChatStore } from '../../services/chat/store.js'
 import { useGlobalMemory } from '../../services/chat/globalMemory.js'
 import {
+  setAutoCollapseThinking,
   setAutoReadAloud,
   setAllowVideoUpload,
   setLocale,
+  setModeHintsEnabled,
   setPersonalCenterEnabled,
   setThemePreference,
   setTtsVoice,
@@ -81,8 +85,10 @@ import {
   useCoverPicker,
 } from './AccountAvatar.js'
 import { ApiKeySetting } from './ApiKeyField.js'
+import { ChatToolsPage } from './ChatToolsSettings.js'
 import { ImageModelsPage } from './ImageModelsPage.js'
 import { AppBackgroundPage, ChatBackgroundPage } from './ChatBackgroundSettings.js'
+import { FontScalePage } from './FontScaleSettings.js'
 import { LiveAvatarPage } from './LiveAvatarSettings.js'
 import { GlobalMemoryPage, MemoryFilePage } from './GlobalMemorySettings.js'
 import { InfoModalButton } from './InfoModalButton.js'
@@ -121,11 +127,15 @@ type MobileRootSubPage =
   | 'personalCenter'
   | 'nickname'
   | 'appBackground'
+  | 'fontScale'
   | 'liveAvatar'
+  | 'modeHints'
+  | 'thinkingChain'
   | 'importSessions'
   | 'exportInfo'
   | 'voiceBroadcast'
   | 'videoUpload'
+  | 'tools'
   | 'location'
   | 'systemPrompt'
   | 'globalMemory'
@@ -138,7 +148,11 @@ type DesktopSubPage =
   | 'personalCenter'
   | 'appBackground'
   | 'chatBackground'
+  | 'fontScale'
   | 'liveAvatar'
+  | 'modeHints'
+  | 'thinkingChain'
+  | 'tools'
 type MobileSubPage = MobileRootSubPage | MobileL2SubPage
 
 /** Beta 移动端头图完全折叠为顶栏所需的滑动距离（px）：头图高度 340 - 顶栏高度 56 */
@@ -415,11 +429,15 @@ const MOBILE_SUB_TITLE_KEY: Record<MobileSubPage, TranslationKey> = {
   nickname: 'settingsNickname',
   appBackground: 'settingsAppBackground',
   chatBackground: 'settingsChatBackground',
+  fontScale: 'settingsFontScale',
   liveAvatar: 'settingsLiveAvatar',
+  modeHints: 'settingsModeHints',
+  thinkingChain: 'settingsThinkingChain',
   importSessions: 'importSessionsTitle',
   exportInfo: 'exportInfoTitle',
   voiceBroadcast: 'settingsVoiceBroadcast',
   videoUpload: 'settingsVideoUpload',
+  tools: 'settingsTools',
   location: 'settingsLocation',
   systemPrompt: 'settingsSystemPrompt',
   globalMemory: 'globalMemory',
@@ -529,6 +547,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const personalCenterEnabled = useSettings((state) => state.personalCenterEnabled)
   const locale = useSettings((state) => state.locale)
   const themePreference = useSettings((state) => state.themePreference)
+  const darkBackgroundIntensity = useSettings((state) => state.darkBackgroundIntensity)
   const ttsVoice = useSettings((state) => state.ttsVoice)
   const autoReadAloud = useSettings((state) => state.autoReadAloud)
   const allowVideoUpload = useSettings((state) => state.allowVideoUpload)
@@ -537,6 +556,22 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const locationEnabled = useSettings((state) => state.locationEnabled)
   const allowAiLocation = useSettings((state) => state.allowAiLocation)
   const chatParallaxEnabled = useSettings((state) => state.chatParallaxEnabled)
+  const fontScaleFollowSystem = useSettings((state) => state.fontScaleFollowSystem)
+  const fontScale = useSettings((state) => state.fontScale)
+  const effectiveFontScale = useFontScale()
+  const fontScaleSummary = fontScaleFollowSystem
+    ? t('settingsFontScaleFollowSystemShort')
+    : `${Math.round(fontScale * 100)}%`
+  const modeHintsEnabled = useSettings((state) => state.modeHintsEnabled)
+  const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
+  const toolReadLinkEnabled = useSettings((state) => state.toolReadLinkEnabled)
+  const toolCurrentTimeEnabled = useSettings((state) => state.toolCurrentTimeEnabled)
+  const toolBalanceEnabled = useSettings((state) => state.toolBalanceEnabled)
+  const toolAppGuideEnabled = useSettings((state) => state.toolAppGuideEnabled)
+  const toolDrawImageEnabled = useSettings((state) => state.toolDrawImageEnabled)
+  const toolImageGenerationEnabled = useSettings((state) => state.toolImageGenerationEnabled)
+  const toolWritingLengthEnabled = useSettings((state) => state.toolWritingLengthEnabled)
+  const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   const apiKey = useSettings((state) => state.apiKey)
   const apiKeyStorageMode = useSettings((state) => state.apiKeyStorageMode)
   const betaMobile = __BETA__ && isMobile
@@ -608,6 +643,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const tiltWeightRef = useRef(1)
   const tiltRafRef = useRef(0)
   const tiltLastFrameRef = useRef(0)
+  const parallaxDirtyRef = useRef(false)
 
   const getMobileParallaxTargets = useCallback(
     (): HeroParallaxTargets => ({
@@ -648,6 +684,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         curr.y = targetY
         tiltWeightRef.current = weight
       }
+      parallaxDirtyRef.current = true
       applyHeroParallax(getMobileParallaxTargets(), curr.x, curr.y, tiltWeightRef.current)
       if (settled) {
         tiltRafRef.current = 0
@@ -670,13 +707,15 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     return changed
   }, [])
 
+  const heroCollapseDistance = HERO_COLLAPSE_DISTANCE * effectiveFontScale
+
   const applyHeroScroll = useCallback(
     (scrollTop: number, force = false) => {
       if (!force && lastHeroScrollTopRef.current === scrollTop) {
         return
       }
       lastHeroScrollTopRef.current = scrollTop
-      const progress = clamp01(scrollTop / HERO_COLLAPSE_DISTANCE)
+      const progress = clamp01(scrollTop / heroCollapseDistance)
       collapseProgressRef.current = progress
 
       if (heroMetricsRef.current.containerWidth <= 0) {
@@ -686,7 +725,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
 
       if (heroBgRef.current) {
         const bgOpacity = clamp01(1 - progress / 0.92)
-        const bgShift = -Math.min(Math.max(0, scrollTop), HERO_COLLAPSE_DISTANCE) * 0.24
+        const bgShift = -Math.min(Math.max(0, scrollTop), heroCollapseDistance) * 0.24
         heroBgRef.current.style.opacity = bgOpacity.toFixed(3)
         heroBgRef.current.style.transform = `translate3d(0, ${bgShift.toFixed(2)}px, 0)`
       }
@@ -739,11 +778,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       }
 
       if (floatingAvatarRef.current) {
-        const startSize = hasAccountLabel ? HERO_AVATAR_START_SIZE : HERO_AVATAR_LARGE_START_SIZE
+        const startSize =
+          (hasAccountLabel ? HERO_AVATAR_START_SIZE : HERO_AVATAR_LARGE_START_SIZE) *
+          effectiveFontScale
+        const endSize = HERO_AVATAR_END_SIZE * effectiveFontScale
         const startX = containerWidth / 2
-        const startY = safeTop + (hasAccountLabel ? 180 : 194)
-        const endX = containerWidth - 16 - HERO_AVATAR_END_SIZE / 2
-        const endY = safeTop + 28
+        const startY = safeTop + (hasAccountLabel ? 180 : 194) * effectiveFontScale
+        const endX = containerWidth - 16 * effectiveFontScale - endSize / 2
+        const endY = safeTop + 28 * effectiveFontScale
         // 混合轻微 smoothstep 磁滞曲线：贴近展开态与顶栏槽位时带磁极粘滞，中段轻快穿梭落槽
         const smooth = progress * progress * (3 - 2 * progress)
         const avatarXProgress = progress * 0.52 + smooth * 0.48
@@ -751,7 +793,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         const avatarScaleProgress = progress * 0.6 + smooth * 0.4
         const cx = startX + (endX - startX) * avatarXProgress
         const cy = startY + (endY - startY) * avatarYProgress
-        const endScale = HERO_AVATAR_END_SIZE / startSize
+        const endScale = endSize / startSize
         const scale = 1 + (endScale - 1) * avatarScaleProgress
         floatingAvatarRef.current.style.transform = `translate3d(${(cx - startSize / 2).toFixed(2)}px, ${(cy - startSize / 2).toFixed(2)}px, 0) scale(${scale.toFixed(4)})`
       }
@@ -765,14 +807,22 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
 
       const weight = clamp01(1 - progress / 0.55)
       tiltWeightRef.current = weight
-      applyHeroParallax(
-        getMobileParallaxTargets(),
-        prefersReducedMotion() ? 0 : tiltCurrentRef.current.x,
-        prefersReducedMotion() ? 0 : tiltCurrentRef.current.y,
-        weight
-      )
+      if (isLowPerfTier() || prefersReducedMotion()) {
+        if (parallaxDirtyRef.current) {
+          parallaxDirtyRef.current = false
+          applyHeroParallax(getMobileParallaxTargets(), 0, 0, weight)
+        }
+      } else {
+        parallaxDirtyRef.current = true
+        applyHeroParallax(
+          getMobileParallaxTargets(),
+          tiltCurrentRef.current.x,
+          tiltCurrentRef.current.y,
+          weight
+        )
+      }
     },
-    [getMobileParallaxTargets, hasAccountLabel, refreshHeroMetrics]
+    [effectiveFontScale, getMobileParallaxTargets, hasAccountLabel, heroCollapseDistance, refreshHeroMetrics]
   )
 
   const {
@@ -783,7 +833,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   } = useHeroMagneticSnap({
     scrollRef: mobileScrollRef,
     enabled: immersiveMobile && open && mobileStack.length === 0 && !hasSearchQuery,
-    collapseDistance: HERO_COLLAPSE_DISTANCE,
+    collapseDistance: heroCollapseDistance,
     onFrame: applyHeroScroll,
     prefersReducedMotion,
   })
@@ -952,6 +1002,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         apiKeyStatus,
         locale,
         themePreference,
+        darkBackgroundIntensity,
         ttsVoice,
         autoReadAloud,
         allowVideoUpload,
@@ -963,7 +1014,20 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         nickname: account.nickname,
         useNicknameInReply: account.useNicknameInReply,
         chatParallaxEnabled,
+        fontScaleFollowSystem,
+        fontScale,
+        effectiveFontScale,
+        modeHintsEnabled,
+        autoCollapseThinking,
         memoryEnabled,
+        toolReadLinkEnabled,
+        toolCurrentTimeEnabled,
+        toolBalanceEnabled,
+        toolAppGuideEnabled,
+        toolDrawImageEnabled,
+        toolImageGenerationEnabled,
+        toolWritingLengthEnabled,
+        toolRenderHtmlEnabled,
       }),
     [
       t,
@@ -972,6 +1036,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       apiKeyStatus,
       locale,
       themePreference,
+      darkBackgroundIntensity,
       ttsVoice,
       autoReadAloud,
       allowVideoUpload,
@@ -983,7 +1048,20 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       account.nickname,
       account.useNicknameInReply,
       chatParallaxEnabled,
+      fontScaleFollowSystem,
+      fontScale,
+      effectiveFontScale,
+      modeHintsEnabled,
+      autoCollapseThinking,
       memoryEnabled,
+      toolReadLinkEnabled,
+      toolCurrentTimeEnabled,
+      toolBalanceEnabled,
+      toolAppGuideEnabled,
+      toolDrawImageEnabled,
+      toolImageGenerationEnabled,
+      toolWritingLengthEnabled,
+      toolRenderHtmlEnabled,
     ]
   )
   const searchHits = useMemo(
@@ -1333,6 +1411,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       hasL1 ||
       l1Presence.mounted ||
       hasSearchQuery ||
+      isLowPerfTier() ||
       prefersReducedMotion()
     ) {
       tiltTargetRef.current.x = 0
@@ -1341,7 +1420,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       tiltCurrentRef.current.y = 0
       cancelAnimationFrame(tiltRafRef.current)
       tiltRafRef.current = 0
-      if (immersiveMobile) {
+      if (immersiveMobile && !isLowPerfTier()) {
         const weight = clamp01(1 - collapseProgressRef.current / 0.55)
         tiltWeightRef.current = weight
         applyHeroParallax(getMobileParallaxTargets(), 0, 0, weight)
@@ -1441,12 +1520,30 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         case 'appBackground':
           openMobileSubPage('appBackground')
           return
+        case 'darkBackgroundIntensity':
+          openMobileSettingStack(['appBackground'], id)
+          return
         case 'chatBackground':
         case 'chatParallax':
           openMobileSettingStack(['appBackground', 'chatBackground'], id)
           return
+        case 'fontScale':
+          openMobileSubPage('fontScale')
+          return
+        case 'fontScaleFollowSystem':
+          openMobileSettingStack(['fontScale'], id)
+          return
         case 'liveAvatar':
           openMobileSubPage('liveAvatar')
+          return
+        case 'modeHints':
+          openMobileSubPage('modeHints')
+          return
+        case 'thinkingChain':
+          openMobileSubPage('thinkingChain')
+          return
+        case 'autoCollapseThinking':
+          openMobileSettingStack(['thinkingChain'], id)
           return
         case 'systemPrompt':
         case 'fastSystemPrompt':
@@ -1463,6 +1560,19 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         case 'videoAudio':
         case 'quickCameraShortcut':
           openMobileSettingStack(['videoUpload'], id)
+          return
+        case 'chatTools':
+          openMobileSubPage('tools')
+          return
+        case 'toolReadLink':
+        case 'toolCurrentTime':
+        case 'toolBalance':
+        case 'toolAppGuide':
+        case 'toolDrawImage':
+        case 'toolImageGeneration':
+        case 'toolWritingLength':
+        case 'toolRenderHtml':
+          openMobileSettingStack(['tools'], id)
           return
         case 'location':
         case 'locationManual':
@@ -1504,6 +1614,22 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         setDesktopSubPage(null)
         setPendingFocusSettingId('fastSystemPrompt')
         return
+      case 'chatTools':
+        setSection('general')
+        setDesktopSubPage('tools')
+        return
+      case 'toolReadLink':
+      case 'toolCurrentTime':
+      case 'toolBalance':
+      case 'toolAppGuide':
+      case 'toolDrawImage':
+      case 'toolImageGeneration':
+      case 'toolWritingLength':
+      case 'toolRenderHtml':
+        setSection('general')
+        setDesktopSubPage('tools')
+        setPendingFocusSettingId(id)
+        return
       case 'nickname':
       case 'nicknameForReply':
       case 'historyImport':
@@ -1543,15 +1669,42 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         setSection('data')
         setDesktopSubPage('appBackground')
         return
+      case 'darkBackgroundIntensity':
+        setSection('data')
+        setDesktopSubPage('appBackground')
+        setPendingFocusSettingId(id)
+        return
       case 'chatBackground':
       case 'chatParallax':
         setSection('data')
         setDesktopSubPage('chatBackground')
         setPendingFocusSettingId(id)
         return
+      case 'fontScale':
+        setSection('data')
+        setDesktopSubPage('fontScale')
+        return
+      case 'fontScaleFollowSystem':
+        setSection('data')
+        setDesktopSubPage('fontScale')
+        setPendingFocusSettingId(id)
+        return
       case 'liveAvatar':
         setSection('data')
         setDesktopSubPage('liveAvatar')
+        return
+      case 'modeHints':
+        setSection('data')
+        setDesktopSubPage('modeHints')
+        return
+      case 'thinkingChain':
+        setSection('data')
+        setDesktopSubPage('thinkingChain')
+        return
+      case 'autoCollapseThinking':
+        setSection('data')
+        setDesktopSubPage('thinkingChain')
+        setPendingFocusSettingId(id)
         return
       case 'globalMemory':
         setSection('data')
@@ -1754,9 +1907,40 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         <button
           type="button"
           className={styles.mobileNavRow}
+          onClick={() => openMobileSubPage('fontScale')}
+        >
+          <span className={styles.label}>{t('settingsFontScale')}</span>
+          <span className={styles.mobileNavRight}>
+            <span className={styles.mobileNavValue}>{fontScaleSummary}</span>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.mobileNavRow}
           onClick={() => openMobileSubPage('liveAvatar')}
         >
           <span className={styles.label}>{t('settingsLiveAvatar')}</span>
+          <span className={styles.mobileNavRight}>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.mobileNavRow}
+          onClick={() => openMobileSubPage('modeHints')}
+        >
+          <span className={styles.label}>{t('settingsModeHints')}</span>
+          <span className={styles.mobileNavRight}>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.mobileNavRow}
+          onClick={() => openMobileSubPage('thinkingChain')}
+        >
+          <span className={styles.label}>{t('settingsThinkingChain')}</span>
           <span className={styles.mobileNavRight}>
             <IconChevronRightOutline14 />
           </span>
@@ -1781,6 +1965,16 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
           onClick={() => openMobileSubPage('videoUpload')}
         >
           <span className={styles.label}>{t('settingsVideoUpload')}</span>
+          <span className={styles.mobileNavRight}>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.mobileNavRow}
+          onClick={() => openMobileSubPage('tools')}
+        >
+          <span className={styles.label}>{t('settingsTools')}</span>
           <span className={styles.mobileNavRight}>
             <IconChevronRightOutline14 />
           </span>
@@ -2115,6 +2309,16 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                         <IconChevronRightOutline14 />
                       </span>
                     </button>
+                    <button
+                      type="button"
+                      className={styles.mobileNavRow}
+                      onClick={() => openMobileSubPage('tools')}
+                    >
+                      <span className={styles.label}>{t('settingsTools')}</span>
+                      <span className={styles.mobileNavRight}>
+                        <IconChevronRightOutline14 />
+                      </span>
+                    </button>
                   </div>
                   {APP_VERSION ? <div className={styles.version}>{`v${APP_VERSION}`}</div> : null}
                 </div>
@@ -2311,8 +2515,15 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <MobileNicknamePage />
                 ) : renderedL1 === 'appBackground' ? (
                   <AppBackgroundPage onOpenChatBackground={openMobileChatBackground} />
+                ) : renderedL1 === 'fontScale' ? (
+                  <FontScalePage />
                 ) : renderedL1 === 'liveAvatar' ? (
                   <LiveAvatarPage />
+
+                ) : renderedL1 === 'modeHints' ? (
+                  <ModeHintsPage />
+                ) : renderedL1 === 'thinkingChain' ? (
+                  <ThinkingChainPage />
                 ) : renderedL1 === 'importSessions' ? (
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
@@ -2345,6 +2556,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                       <QuickCameraShortcutSetting />
                     </div>
                   </div>
+                ) : renderedL1 === 'tools' ? (
+                  <ChatToolsPage />
                 ) : renderedL1 === 'globalMemory' ? (
                   <GlobalMemoryPage disabled={historyBusy} onOpenFile={openMobileMemoryFile} />
                 ) : renderedL1 === 'location' ? (
@@ -2468,7 +2681,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   </>
                 )}
               </div>
-            ) : section === 'data' && desktopSubPage ? (
+            ) : desktopSubPage ? (
               <div role="tabpanel" className={styles.desktopSubPanel}>
                 <div className={styles.desktopSubHeader}>
                   <IconButton
@@ -2506,8 +2719,17 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <AppBackgroundPage
                     onOpenChatBackground={() => setDesktopSubPage('chatBackground')}
                   />
+                ) : desktopSubPage === 'fontScale' ? (
+                  <FontScalePage />
                 ) : desktopSubPage === 'liveAvatar' ? (
                   <LiveAvatarPage />
+
+                ) : desktopSubPage === 'modeHints' ? (
+                  <ModeHintsPage />
+                ) : desktopSubPage === 'thinkingChain' ? (
+                  <ThinkingChainPage />
+                ) : desktopSubPage === 'tools' ? (
+                  <ChatToolsPage />
                 ) : desktopSubPage === 'apiKey' ? (
                   renderApiKeyPage()
                 ) : desktopSubPage === 'imageModels' ? (
@@ -2528,6 +2750,23 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <AiLocationSetting />
                     <SystemPromptSetting />
                     <VideoSettings />
+                    <SettingCell
+                      dataSettingId="chatTools"
+                      label={t('settingsTools')}
+                      description={t('settingsToolsDesc')}
+                      infoAsModal
+                      status={null}
+                      action={
+                        <Button
+                          variant="outlined"
+                          size="m"
+                          className={styles.cellButton}
+                          onClick={() => setDesktopSubPage('tools')}
+                        >
+                          {t('memoryManage')}
+                        </Button>
+                      }
+                    />
                   </>
                 ) : (
                   <>
@@ -2577,6 +2816,22 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                           }
                         />
                         <SettingCell
+                          dataSettingId="fontScale"
+                          label={t('settingsFontScale')}
+                          description={fontScaleSummary}
+                          status={null}
+                          action={
+                            <Button
+                              variant="outlined"
+                              size="m"
+                              className={styles.cellButton}
+                              onClick={() => setDesktopSubPage('fontScale')}
+                            >
+                              {t('memoryManage')}
+                            </Button>
+                          }
+                        />
+                        <SettingCell
                           dataSettingId="liveAvatar"
                           label={t('settingsLiveAvatar')}
                           status={null}
@@ -2586,6 +2841,36 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                               size="m"
                               className={styles.cellButton}
                               onClick={() => setDesktopSubPage('liveAvatar')}
+                            >
+                              {t('memoryManage')}
+                            </Button>
+                          }
+                        />
+                        <SettingCell
+                          dataSettingId="modeHints"
+                          label={t('settingsModeHints')}
+                          status={null}
+                          action={
+                            <Button
+                              variant="outlined"
+                              size="m"
+                              className={styles.cellButton}
+                              onClick={() => setDesktopSubPage('modeHints')}
+                            >
+                              {t('memoryManage')}
+                            </Button>
+                          }
+                        />
+                        <SettingCell
+                          dataSettingId="thinkingChain"
+                          label={t('settingsThinkingChain')}
+                          status={null}
+                          action={
+                            <Button
+                              variant="outlined"
+                              size="m"
+                              className={styles.cellButton}
+                              onClick={() => setDesktopSubPage('thinkingChain')}
                             >
                               {t('memoryManage')}
                             </Button>
@@ -2970,6 +3255,96 @@ const PersonalCenterPage = () => {
             checked={personalCenterEnabled}
             ariaLabel={label}
             onChange={setPersonalCenterEnabled}
+          />
+        }
+      />
+    </div>
+  )
+}
+
+/** 独立的「模式提示语」页面：控制新对话页快速/专家/RP 模式下方的提示语是否显示 */
+const ModeHintsPage = () => {
+  const t = useTranslate()
+  const isMobile = useIsMobile()
+  const modeHintsEnabled = useSettings((state) => state.modeHintsEnabled)
+  const label = t('settingsModeHints')
+  const description = t('settingsModeHintsDesc')
+
+  if (isMobile) {
+    return (
+      <div className={clsx(styles.content, styles.mobileLocationContent)}>
+        <div className={styles.mobileCard}>
+          <div className={clsx(styles.cell, styles.switchHeader)}>
+            <span className={styles.label}>{label}</span>
+            <Switch
+              checked={modeHintsEnabled}
+              ariaLabel={label}
+              onChange={setModeHintsEnabled}
+            />
+          </div>
+        </div>
+        <p className={styles.mobileCardHint}>{description}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className={styles.desktopSubScroll}>
+      <SettingCell
+        dataSettingId="modeHints"
+        label={label}
+        description={description}
+        status={null}
+        action={
+          <Switch
+            checked={modeHintsEnabled}
+            ariaLabel={label}
+            onChange={setModeHintsEnabled}
+          />
+        }
+      />
+    </div>
+  )
+}
+
+/** 独立的「思考链」页面：控制快速/专家/RP 三模式下思考链是否自动收起 */
+const ThinkingChainPage = () => {
+  const t = useTranslate()
+  const isMobile = useIsMobile()
+  const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
+  const label = t('settingsAutoCollapseThinking')
+  const description = t('settingsAutoCollapseThinkingDesc')
+
+  if (isMobile) {
+    return (
+      <div className={clsx(styles.content, styles.mobileLocationContent)}>
+        <div className={styles.mobileCard}>
+          <div data-setting-id="autoCollapseThinking" className={clsx(styles.cell, styles.switchHeader)}>
+            <span className={styles.label}>{label}</span>
+            <Switch
+              checked={autoCollapseThinking}
+              ariaLabel={label}
+              onChange={setAutoCollapseThinking}
+            />
+          </div>
+        </div>
+        <p className={styles.mobileCardHint}>{description}</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className={styles.desktopSubScroll}>
+      <SettingCell
+        dataSettingId="autoCollapseThinking"
+        label={label}
+        description={description}
+        status={null}
+        action={
+          <Switch
+            checked={autoCollapseThinking}
+            ariaLabel={label}
+            onChange={setAutoCollapseThinking}
           />
         }
       />

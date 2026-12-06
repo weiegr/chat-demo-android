@@ -40,6 +40,8 @@
 }
 
 .top {
+  --selection-header-inset: 10px;
+  --selection-close-size: 28px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -101,6 +103,41 @@
   font-size: 11px;
   line-height: 16px;
   color: var(--dsw-alias-label-caption);
+}
+
+.selectionTitle {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding-inline-start: var(--selection-header-inset);
+  color: var(--dsw-alias-label-primary);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.top .selectionClose {
+  position: relative;
+  flex-shrink: 0;
+  width: var(--selection-close-size);
+  height: var(--selection-close-size);
+  margin-inline-end: var(--selection-header-inset);
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background-color: var(--dsw-alias-button-elevated-fill);
+  color: var(--dsw-alias-label-secondary);
+
+  svg {
+    display: block;
+    width: 14px;
+    height: 14px;
+  }
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: calc((var(--selection-close-size) - 44px) / 2);
+  }
 }
 
 .newChatRow {
@@ -211,17 +248,204 @@
   padding-top: 4px;
 }
 
+.pinnedRowsClip {
+  position: absolute;
+  inset-inline: 0;
+  overflow: visible;
+}
+
+.pinnedRowsCurtain {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.pinnedRows {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.pinnedDivider {
+  position: absolute;
+  inset-inline: 10px;
+  height: 1px;
+  background-color: var(--dsw-alias-border-l2);
+  pointer-events: none;
+}
+
+.sessionRow[data-pin-moving='true'] {
+  z-index: 15;
+}
+
+.sessionRow[data-pin-moving='true'] > div,
+.sessionRow[data-pin-moving='true'] > label {
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.09);
+
+  [data-ds-dark-theme] & {
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+  }
+}
+
 .sectionHeader {
   position: sticky;
   top: 0;
   z-index: 20;
-  padding: 2px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-sizing: border-box;
+  height: 22px;
+  padding: 0 2px 0 10px;
   font-size: 12px;
   line-height: 18px;
   font-weight: 500;
   color: var(--dsw-alias-label-tertiary);
   background-color: var(--dsw-specific-sidebar-fill);
   user-select: none;
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 100%;
+    right: 0;
+    left: 0;
+    height: 16px;
+    background: linear-gradient(to bottom, var(--dsw-specific-sidebar-fill), transparent);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  &[data-stuck]::after {
+    opacity: 1;
+  }
+
+  .sectionAction {
+    flex-shrink: 0;
+    width: 34px;
+    height: 100%;
+    border-radius: 8px;
+  }
+}
+
+.pinnedSectionToggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 0;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+  }
+
+  svg {
+    flex-shrink: 0;
+    width: 12px;
+    height: 12px;
+  }
+
+  &[aria-expanded='true'] svg {
+    transform: rotate(180deg);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sectionHeader::after {
+    transition: opacity 0.14s ease-out;
+  }
+
+  .list[data-scrolling] .sectionHeader[data-stuck]::after {
+    -webkit-backdrop-filter: blur(0.85px);
+    backdrop-filter: blur(0.85px);
+  }
+
+  [data-perf-tier='low'] .list[data-scrolling] .sectionHeader[data-stuck]::after {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .pinnedSectionToggle svg {
+    transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sider[data-selection-phase='entering'] .selectionTitle,
+  .sider[data-selection-phase='entering'] .top .selectionClose {
+    animation: selectionAppear 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sider[data-selection-phase='entering'] .selectionActions {
+    animation: selectionBarAppear 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .sider[data-selection-phase='exiting'] .selectionTitle {
+    animation: selectionTitleOut 0.17s ease-out forwards;
+  }
+
+  .sider[data-selection-phase='exiting'] .top .selectionClose {
+    animation: selectionCloseOut 0.17s ease-out forwards;
+    pointer-events: none;
+  }
+
+  .sider[data-selection-phase='exiting'] .selectionActions {
+    animation: selectionBarOut 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    pointer-events: none;
+  }
+
+  .sider[data-selection-phase='exiting'] .bottomSelecting {
+    border-top-color: transparent;
+    transition: border-top-color 0.16s ease-out;
+  }
+
+  .sider[data-selection-restoring='true'] .searchEntry,
+  .sider[data-selection-restoring='true'] .bottom > button {
+    animation: selectionAppear 0.15s ease-out;
+  }
+}
+
+@keyframes selectionAppear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes selectionTitleOut {
+  to {
+    opacity: 0;
+    transform: translate3d(-6px, 0, 0);
+  }
+}
+
+@keyframes selectionCloseOut {
+  to {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes selectionBarAppear {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+}
+
+@keyframes selectionBarOut {
+  to {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0);
+  }
 }
 
 .bottom {
@@ -229,6 +453,72 @@
   display: flex;
   flex-shrink: 0;
   height: 64px;
+}
+
+.selectionActions {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: 100%;
+
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    inset-inline-start: 50%;
+    width: 1px;
+    height: 22px;
+    background-color: var(--dsw-alias-border-l2);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+  }
+}
+
+.selectionAction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-brand-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    color 0.16s ease,
+    background-color 0.16s ease,
+    transform 0.14s ease;
+
+  &:disabled {
+    color: var(--dsw-alias-label-caption);
+    cursor: default;
+  }
+
+  @media (hover: hover) {
+    &:hover:not(:disabled) {
+      background-color: var(--dsw-alias-interactive-bg-hover);
+    }
+  }
+
+  &:active:not(:disabled) {
+    background-color: var(--dsw-alias-interactive-bg-active);
+    transform: scale(0.97);
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: -3px;
+  }
+}
+
+.selectionDelete {
+  color: var(--dsw-alias-state-error-primary);
 }
 
 /* 会话列表滚动到设置项上方时淡出，不用分割线硬切 */
@@ -241,6 +531,16 @@
   height: 24px;
   pointer-events: none;
   background: linear-gradient(to bottom, transparent, var(--dsw-specific-sidebar-fill));
+}
+
+.bottomSelecting {
+  margin-inline: -12px;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+
+  &::before {
+    inset-inline: 0;
+    height: 18px;
+  }
 }
 
 /* 无昵称时底部不占位、不铺底色与遮罩，右侧完全透明透出历史会话且点击/滑动全穿透 */
@@ -336,6 +636,18 @@
       0 3px 14px rgba(0, 0, 0, 0.36);
     -webkit-backdrop-filter: blur(8px) saturate(1.25);
     backdrop-filter: blur(8px) saturate(1.25);
+  }
+
+  [data-perf-tier='low'] & {
+    background-color: rgba(255, 255, 255, 0.92);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-perf-tier='low'] [data-ds-dark-theme] & {
+    background-color: rgba(34, 36, 44, 0.92);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
   }
 
   @media (hover: hover) {
@@ -444,8 +756,13 @@
   width: 100%;
   height: 100%;
   transform: translate3d(-100%, 0, 0);
-  will-change: transform;
   transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.drawer[data-open='true'] .drawerMotion,
+.drawer[data-sider-active='true'] .drawerMotion,
+.drawerMotion[data-sider-dragging='true'] {
+  will-change: transform;
 }
 
 .drawer[data-open='true'] .drawerMotion {
@@ -460,6 +777,8 @@
   border-right: 1px solid var(--dsw-alias-border-l1);
 
   .top {
+    --selection-header-inset: 12px;
+    --selection-close-size: 32px;
     margin-bottom: 4px;
     padding: 0 0 6px;
   }
@@ -469,6 +788,12 @@
     gap: 10px;
     height: 44px;
     padding: 0 12px 0 14px;
+    font-size: 16px;
+    line-height: 22px;
+  }
+
+  .selectionTitle {
+    min-height: 44px;
     font-size: 16px;
     line-height: 22px;
   }
@@ -483,7 +808,8 @@
   }
 
   .sectionHeader {
-    padding: 6px 12px 4px;
+    height: 30px;
+    padding-inline-start: 12px;
     font-size: 13px;
     line-height: 20px;
   }
@@ -494,6 +820,11 @@
   }
 
   .bottomFloating {
+    padding: 0;
+  }
+
+  .bottomSelecting {
+    min-height: 56px;
     padding: 0;
   }
 
@@ -600,6 +931,11 @@
 
   .mobile .listWrap,
   .mobile .bottom {
+    transition: none;
+  }
+
+  .pinnedSectionToggle svg,
+  .selectionAction {
     transition: none;
   }
 }

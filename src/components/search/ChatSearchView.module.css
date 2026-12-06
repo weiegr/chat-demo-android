@@ -413,6 +413,11 @@
   .row {
     padding: 12px 8px;
   }
+
+  [data-perf-tier='low'] .field,
+  [data-perf-tier='low'] .pageOpen .field {
+    transition: none;
+  }
 }
 
 @media (min-width: 768px) {

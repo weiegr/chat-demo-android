@@ -43,21 +43,28 @@ const openFile = (url: string, mimeType: string, name: string) => {
  */
 export const MessageFile = ({
   file,
+  sessionId,
+  showParseErrorDetail,
   onRetry,
 }: {
   file: FileAttachment
+  sessionId: string
+  showParseErrorDetail: boolean
   /** 本条消息补传失败且可重试时提供 */
   onRetry: (() => void) | null
 }) => {
   const t = useTranslate()
-  const resource = useFileResource(file.id)
+  const resource = useFileResource(file.id, sessionId)
   const url = resource === null ? null : resource?.url
   const [failedUrl, setFailedUrl] = useState<string | null>(null)
   const upload = useUploadState(file)
   const uploading = upload?.status === 'uploading'
   const failed = upload?.status === 'error'
   const retryable = failed && upload.retryable
-  const errorText = failed ? t(upload.error.key, upload.error.params) : undefined
+  const errorMessage = failed
+    ? (showParseErrorDetail ? upload.parseErrorDetail : undefined) ?? upload.error
+    : undefined
+  const errorText = errorMessage && t(errorMessage.key, errorMessage.params)
 
   const retry = retryable ? onRetry : null
 
@@ -72,7 +79,7 @@ export const MessageFile = ({
       )
     ) : null
 
-    // 上传中：本地原件已在 IndexedDB，先垫在蒙层下显示，避免只有一块灰色占位
+    // 上传时仍显示本地缩略图。
     if (uploading) {
       return (
         <div className={clsx(styles.image, styles.imageThumb)} title={file.name}>

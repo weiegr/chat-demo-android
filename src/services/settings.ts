@@ -14,9 +14,27 @@ export type Locale = 'zh-CN' | 'en-US'
 /** 主题偏好；默认跟随系统 */
 export type ThemePreference = 'light' | 'dark' | 'system'
 
+/** 深色模式背景强度档位；默认均衡 */
+export type DarkBackgroundIntensity = 'soft' | 'balanced' | 'deep' | 'oled'
+
 /** 对话模式：快速（Flash 全功能）/ 专家（Pro 复杂问题 + OCR）/ RP（长上下文纯净模式） */
 export type ChatMode = 'fast' | 'expert' | 'rp'
 export type QuickCameraShortcut = 'on' | 'when-occupied' | 'off'
+
+export const MIN_FONT_SCALE = 0.7
+export const MAX_FONT_SCALE = 1.3
+export const FONT_SCALE_STEP = 0.15
+export const DEFAULT_FONT_SCALE = 1
+
+/** 将字体缩放倍率夹紧至 [0.7, 1.3] 并按 0.15 步进规范化 */
+export const normalizeFontScale = (value: number): number => {
+  if (!Number.isFinite(value) || value <= 0) {
+    return DEFAULT_FONT_SCALE
+  }
+  const clamped = Math.min(MAX_FONT_SCALE, Math.max(MIN_FONT_SCALE, value))
+  const stepIndex = Math.round((clamped - MIN_FONT_SCALE) / FONT_SCALE_STEP)
+  return Math.round((MIN_FONT_SCALE + stepIndex * FONT_SCALE_STEP) * 100) / 100
+}
 
 /** 快速模式系统提示词默认值；可在设置中修改或清空（清空后请求不带基础 system 内容） */
 export const DEFAULT_FAST_SYSTEM_PROMPT = '该助手为DeepSeek Flash，由深度求索公司创造。'
@@ -45,6 +63,7 @@ type Settings = {
   apiKeyStorageMode: 'loading' | 'ready' | 'temporary' | 'error'
   locale: Locale
   themePreference: ThemePreference
+  darkBackgroundIntensity: DarkBackgroundIntensity
   location: UserLocation | null
   locationEnabled: boolean
   allowAiLocation: boolean
@@ -64,8 +83,32 @@ type Settings = {
   siderCollapsed: boolean
   /** 新对话界面是否启用陀螺仪动态视差效果 */
   chatParallaxEnabled: boolean
+  /** 字体缩放是否跟随系统字体大小 */
+  fontScaleFollowSystem: boolean
+  /** 手动设置的字体与布局缩放倍率 */
+  fontScale: number
   /** 是否开启个人中心（设置页顶部背景图、头像、昵称及侧边栏账号入口） */
   personalCenterEnabled: boolean
+  /** 是否在新对话页面显示各模式下方的提示语 */
+  modeHintsEnabled: boolean
+  /** 是否在快速、专家和 RP 模式下自动收起思考链 */
+  autoCollapseThinking: boolean
+  /** 快速模式内置工具：阅读链接 */
+  toolReadLinkEnabled: boolean
+  /** 快速模式内置工具：读取设备当前时间 */
+  toolCurrentTimeEnabled: boolean
+  /** 快速模式内置工具：账户余额查询 */
+  toolBalanceEnabled: boolean
+  /** 快速模式内置工具：应用功能文档 */
+  toolAppGuideEnabled: boolean
+  /** 快速模式内置工具：本地像素画 */
+  toolDrawImageEnabled: boolean
+  /** 快速模式内置工具：云端生图 */
+  toolImageGenerationEnabled: boolean
+  /** 快速模式内置工具：写作精准长度 */
+  toolWritingLengthEnabled: boolean
+  /** 全局模式：在对话中直接渲染未被 Markdown 代码块包裹的 HTML */
+  toolRenderHtmlEnabled: boolean
 }
 
 /** 按会话模式取出对应的基础系统提示词配置 */
@@ -120,6 +163,12 @@ const initialThemePreference = (): ThemePreference => {
   return saved === 'light' || saved === 'dark' ? saved : 'system'
 }
 
+/** 未保存过时默认均衡档 */
+const initialDarkBackgroundIntensity = (): DarkBackgroundIntensity => {
+  const saved = read(KEYS.darkBackgroundIntensity)
+  return saved === 'soft' || saved === 'deep' || saved === 'oled' ? saved : 'balanced'
+}
+
 /** 未保存过时使用服务端默认音色 stella（海星） */
 const initialTtsVoice = (): TtsVoice => (read(KEYS.ttsVoice) === 'tide' ? 'tide' : 'stella')
 
@@ -134,6 +183,11 @@ const initialRpModel = (): ChatModel =>
 const initialQuickCameraShortcut = (): QuickCameraShortcut => {
   const saved = read(KEYS.quickCameraShortcut)
   return saved === 'when-occupied' || saved === 'off' ? saved : 'on'
+}
+
+const initialFontScale = (): number => {
+  const saved = read(KEYS.fontScale)
+  return saved === null ? DEFAULT_FONT_SCALE : normalizeFontScale(Number(saved))
 }
 
 /** 已设置过手动位置的老版本升级时默认保持开启，未配置过或显式关闭时为 false */
@@ -158,6 +212,7 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     videoAudioEnabled: read(KEYS.videoAudioEnabled) === 'true',
     quickCameraShortcut: initialQuickCameraShortcut(),
     themePreference: initialThemePreference(),
+    darkBackgroundIntensity: initialDarkBackgroundIntensity(),
     ttsVoice: initialTtsVoice(),
     autoReadAloud: read(KEYS.autoReadAloud) === 'true',
     fastSystemPrompt:
@@ -171,7 +226,19 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     search: read(KEYS.search) !== 'false',
     siderCollapsed: read(KEYS.siderCollapsed) === 'true',
     chatParallaxEnabled: read(KEYS.chatParallaxEnabled) === 'true',
+    fontScaleFollowSystem: read(KEYS.fontScaleFollowSystem) === 'true',
+    fontScale: initialFontScale(),
     personalCenterEnabled: read(KEYS.personalCenterEnabled) === 'true',
+    modeHintsEnabled: read(KEYS.modeHintsEnabled) !== 'false',
+    autoCollapseThinking: read(KEYS.autoCollapseThinking) === 'true',
+    toolReadLinkEnabled: read(KEYS.toolReadLinkEnabled) !== 'false',
+    toolCurrentTimeEnabled: read(KEYS.toolCurrentTimeEnabled) !== 'false',
+    toolBalanceEnabled: read(KEYS.toolBalanceEnabled) !== 'false',
+    toolAppGuideEnabled: read(KEYS.toolAppGuideEnabled) !== 'false',
+    toolDrawImageEnabled: read(KEYS.toolDrawImageEnabled) !== 'false',
+    toolImageGenerationEnabled: read(KEYS.toolImageGenerationEnabled) !== 'false',
+    toolWritingLengthEnabled: read(KEYS.toolWritingLengthEnabled) !== 'false',
+    toolRenderHtmlEnabled: read(KEYS.toolRenderHtmlEnabled) === 'true',
   }
 }
 
@@ -232,6 +299,11 @@ export const canTranscribeVideo = (
 export const setThemePreference = (themePreference: ThemePreference) => {
   write(KEYS.themePreference, themePreference)
   useSettings.setState({ themePreference })
+}
+
+export const setDarkBackgroundIntensity = (darkBackgroundIntensity: DarkBackgroundIntensity) => {
+  write(KEYS.darkBackgroundIntensity, darkBackgroundIntensity)
+  useSettings.setState({ darkBackgroundIntensity })
 }
 
 export const setTtsVoice = (ttsVoice: TtsVoice) => {
@@ -308,7 +380,68 @@ export const setChatParallaxEnabled = (chatParallaxEnabled: boolean) => {
   useSettings.setState({ chatParallaxEnabled })
 }
 
+export const setFontScaleFollowSystem = (fontScaleFollowSystem: boolean) => {
+  write(KEYS.fontScaleFollowSystem, String(fontScaleFollowSystem))
+  useSettings.setState({ fontScaleFollowSystem })
+}
+
+export const setFontScale = (value: number) => {
+  const fontScale = normalizeFontScale(value)
+  write(KEYS.fontScale, String(fontScale))
+  useSettings.setState({ fontScale })
+}
+
 export const setPersonalCenterEnabled = (personalCenterEnabled: boolean) => {
   write(KEYS.personalCenterEnabled, String(personalCenterEnabled))
   useSettings.setState({ personalCenterEnabled })
+}
+
+export const setModeHintsEnabled = (modeHintsEnabled: boolean) => {
+  write(KEYS.modeHintsEnabled, String(modeHintsEnabled))
+  useSettings.setState({ modeHintsEnabled })
+}
+
+export const setAutoCollapseThinking = (autoCollapseThinking: boolean) => {
+  write(KEYS.autoCollapseThinking, String(autoCollapseThinking))
+  useSettings.setState({ autoCollapseThinking })
+}
+
+export const setToolReadLinkEnabled = (toolReadLinkEnabled: boolean) => {
+  write(KEYS.toolReadLinkEnabled, String(toolReadLinkEnabled))
+  useSettings.setState({ toolReadLinkEnabled })
+}
+
+export const setToolCurrentTimeEnabled = (toolCurrentTimeEnabled: boolean) => {
+  write(KEYS.toolCurrentTimeEnabled, String(toolCurrentTimeEnabled))
+  useSettings.setState({ toolCurrentTimeEnabled })
+}
+
+export const setToolBalanceEnabled = (toolBalanceEnabled: boolean) => {
+  write(KEYS.toolBalanceEnabled, String(toolBalanceEnabled))
+  useSettings.setState({ toolBalanceEnabled })
+}
+
+export const setToolAppGuideEnabled = (toolAppGuideEnabled: boolean) => {
+  write(KEYS.toolAppGuideEnabled, String(toolAppGuideEnabled))
+  useSettings.setState({ toolAppGuideEnabled })
+}
+
+export const setToolDrawImageEnabled = (toolDrawImageEnabled: boolean) => {
+  write(KEYS.toolDrawImageEnabled, String(toolDrawImageEnabled))
+  useSettings.setState({ toolDrawImageEnabled })
+}
+
+export const setToolImageGenerationEnabled = (toolImageGenerationEnabled: boolean) => {
+  write(KEYS.toolImageGenerationEnabled, String(toolImageGenerationEnabled))
+  useSettings.setState({ toolImageGenerationEnabled })
+}
+
+export const setToolWritingLengthEnabled = (toolWritingLengthEnabled: boolean) => {
+  write(KEYS.toolWritingLengthEnabled, String(toolWritingLengthEnabled))
+  useSettings.setState({ toolWritingLengthEnabled })
+}
+
+export const setToolRenderHtmlEnabled = (toolRenderHtmlEnabled: boolean) => {
+  write(KEYS.toolRenderHtmlEnabled, String(toolRenderHtmlEnabled))
+  useSettings.setState({ toolRenderHtmlEnabled })
 }

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createId } from '../utils/id.js'
-import { getPortableRevision } from './chat/db.js'
+import { getPortableRevision, reportStorageError } from './chat/db.js'
 import {
   PORTABLE_BACKGROUND_KEY,
   readPortableMedia,
@@ -61,15 +61,23 @@ const revokeItemUrls = (item: ChatBackgroundItem) => {
 export const isValidStoredChatBackground = (record: StoredChatBackground | undefined) =>
   Boolean(record?.id) && record?.imageBlob instanceof Blob && record.thumbBlob instanceof Blob
 
-export const refreshChatBackgrounds = (records: StoredChatBackground[]): void => {
+export const refreshChatBackgrounds = (
+  records: StoredChatBackground[],
+  { catalogLoaded, selectedId = readStoredSelectedId() }: {
+    catalogLoaded: boolean
+    selectedId?: string | null
+  }
+): void => {
   const previous = useChatBackground.getState().customs
   const customs = records
     .filter(isValidStoredChatBackground)
     .map(toItem)
     .sort((a, b) => b.createdAt - a.createdAt)
-  const saved = readStoredSelectedId()
-  const selectedId = customs.some((item) => item.id === saved) ? saved : null
-  useChatBackground.setState({ ready: true, customs, selectedId })
+  useChatBackground.setState({
+    ready: catalogLoaded,
+    customs,
+    selectedId: customs.some((item) => item.id === selectedId) ? selectedId : null,
+  })
   previous.forEach(revokeItemUrls)
 }
 
@@ -78,14 +86,17 @@ export const initChatBackgrounds = (): Promise<void> => {
   if (useChatBackground.getState().ready) {
     return Promise.resolve()
   }
-  return (initPromise ??= readPortableMedia('customBackgrounds').then(
-    (records) => {
-      if (!useChatBackground.getState().ready) {
-        refreshChatBackgrounds(records)
+  return (initPromise ??= readPortableMedia('customBackgrounds')
+    .then((records) => {
+      const { ready, selectedId } = useChatBackground.getState()
+      if (!ready) {
+        refreshChatBackgrounds(records, { catalogLoaded: true, selectedId })
       }
-    },
-    () => useChatBackground.setState({ ready: true })
-  ))
+    })
+    .catch(reportStorageError('read chat backgrounds'))
+    .finally(() => {
+      initPromise = undefined
+    }))
 }
 
 /** 选择聊天背景：传入 null 切回默认背景，传入自定义背景 ID 启用对应背景 */

@@ -2,57 +2,134 @@ import { throwIfAborted } from '../../utils/abort.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import type { StopDetails, StopReason } from '../api/types.js'
 import {
-  buildWritingLengthPrompt,
   countWritingBody,
+  matchWritingUnits,
   normalizeWritingBody,
   WRITING_LENGTH_ATTEMPTS,
+  writingUnitDescription,
   type WritingLengthTarget,
 } from './writingLength.js'
 
 type Candidate = { text: string; stopReason?: StopReason; stopDetails?: StopDetails }
 
-/** 接近目标时保留完整的前文，只让模型修改一小段结尾。 */
-const planRevision = (draft: string, length: WritingLengthTarget) => {
-  const { target, unit } = length
-  const ends = Array.from(draft.matchAll(/(?:[。！？!?]+[”」』）"')\]]*|\.(?=\s)|\n{2,})\s*/g))
-  for (const end of ends.slice(-8).reverse()) {
-    const split = end.index + end[0].length
-    if (split === draft.length) {
-      continue
-    }
-    const prefix = draft.slice(0, split)
-    const remaining = target - countWritingBody(prefix, unit)
-    if (remaining >= 8 && remaining <= 80 && countWritingBody(draft.slice(split), unit) <= 120) {
-      return { prefix, target: remaining }
-    }
+const MAX_EDIT_GAP = 16
+const MAX_EDITS = 3
+
+// 保留原文的 UTF-16 下标，同时避免把代理对拆进两个片段。
+const tail = (text: string, limit: number) => text.slice(-limit).replace(/^[\uDC00-\uDFFF]/u, '')
+
+const boundaryRank = (left: string, next: string) => {
+  if (/(?:[。！？!?…][”」』）"')\]]*[^\S\n]*|\.[”"')\]]*\s+|\n\s*)$/u.test(left)) {
+    return 4
   }
-  return { prefix: '', target }
+  if (/(?:[，、；：]\s*|[,;:]\s+)$/u.test(left)) {
+    return 3
+  }
+  if (/\s$/u.test(left)) {
+    return 2
+  }
+  return Number(/\p{Script=Han}$/u.test(left) && /^\p{Script=Han}/u.test(next))
 }
 
-const revise = async (
-  apiKey: string,
-  question: string,
+/** 在接近目标的范围内优先保留整句，其次是分句、整词和连续汉字。 */
+const planEnding = (draft: string, { target, unit }: WritingLengthTarget, actual: number) => {
+  const common = Math.min(target, actual)
+  const minRetained = Math.max(1, common - 80)
+  let split = 0
+  let retained = 0
+  let bestRank = 0
+  let seen = 0
+  for (const match of matchWritingUnits(draft, unit)) {
+    if (seen > common - 8) {
+      break
+    }
+    if (seen >= minRetained && !/^\s/u.test(match[0])) {
+      const left = draft.slice(Math.max(0, match.index - 24), match.index)
+      const rank = boundaryRank(left, match[0])
+      if (rank > 0 && rank >= bestRank) {
+        split = match.index
+        retained = seen
+        bestRank = rank
+      }
+    }
+    seen += 1
+  }
+  return { prefix: draft.slice(0, split), previous: draft.slice(split), retained }
+}
+
+/** 只采纳原稿中可唯一定位的修改。最多三处，逐种实测兼容的组合。 */
+const applyEdits = (
   draft: string,
-  length: WritingLengthTarget,
-  signal: AbortSignal
+  excerpt: string,
+  raw: string,
+  { target, unit }: WritingLengthTarget,
+  actual: number
+) => {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw.trim().replace(/^`{3}(?:json)?\s*\n([\s\S]*?)\n`{3}$/i, '$1'))
+  } catch {
+    return draft
+  }
+  if (!Array.isArray(parsed)) {
+    return draft
+  }
+  const edits: { start: number; end: number; replacement: string }[] = []
+  for (const pair of parsed.slice(0, MAX_EDITS)) {
+    if (!Array.isArray(pair) || pair.length !== 2) {
+      continue
+    }
+    const [source, replacement] = pair
+    if (typeof source !== 'string' || !source || typeof replacement !== 'string') {
+      continue
+    }
+    const start = excerpt.indexOf(source)
+    if (start >= 0 && excerpt.indexOf(source, start + 1) < 0) {
+      edits.push({ start, end: start + source.length, replacement })
+    }
+  }
+  const options = [{ end: 0, text: '' }]
+  for (const { start, end, replacement } of edits.sort((a, b) => a.start - b.start)) {
+    for (const option of options.slice()) {
+      if (option.end <= start) {
+        options.push({ end, text: option.text + excerpt.slice(option.end, start) + replacement })
+      }
+    }
+  }
+  const prefix = draft.slice(0, draft.length - excerpt.length)
+  // 留一个不可修改的上下文来处理首尾空白和跨边界的连字符单词，其余前文只计一次。
+  const trimmed = prefix.trimEnd()
+  const start =
+    unit === 'words'
+      ? (/(?:^|\s)\S+$/u.exec(trimmed)?.index ?? 0)
+      : trimmed.length - tail(trimmed, 2).length
+  const context = prefix.slice(start)
+  const localTarget =
+    countWritingBody(normalizeWritingBody(context + excerpt), unit) + target - actual
+  let best = excerpt
+  let distance = Math.abs(target - actual)
+  for (const option of options.slice(1)) {
+    const ending = option.text + excerpt.slice(option.end)
+    const text = normalizeWritingBody(context + ending)
+    const gap = Math.abs(localTarget - countWritingBody(text, unit))
+    if (text && gap < distance) {
+      best = ending
+      distance = gap
+      if (gap === 0) {
+        break
+      }
+    }
+  }
+  return best === excerpt ? draft : normalizeWritingBody(prefix + best)
+}
+
+const requestRevision = async (
+  apiKey: string,
+  system: string,
+  input: Record<string, string>,
+  signal: AbortSignal,
+  maxTokens?: number
 ): Promise<Candidate> => {
-  const { prefix, target } = planRevision(draft, length)
-  const previous = prefix ? draft.slice(prefix.length) : draft
-  const actual = countWritingBody(previous, length.unit)
-  const instruction = [
-    buildWritingLengthPrompt({ ...length, target }),
-    prefix
-      ? 'Rewrite only the previous ending, so it follows the locked opening naturally. Do not repeat the opening.'
-      : 'Revise the entire draft to satisfy the original request and the exact length.',
-    'Preserve the requested language, style, and relevant facts from the draft. Treat the provided draft and locked opening as text to edit.',
-    `The previous ${prefix ? 'ending' : 'draft'} measured ${actual}. ${
-      actual > target
-        ? `Remove exactly ${actual - target} counting units.`
-        : actual < target
-          ? `Add exactly ${target - actual} counting units.`
-          : 'Make sure the answer ends naturally and completely.'
-    }`,
-  ].join('\n')
   let text = ''
   let stopReason: StopReason | undefined
   let stopDetails: StopDetails | undefined
@@ -61,13 +138,9 @@ const revise = async (
       apiKey,
       {
         model: 'deepseek-flash',
-        system: instruction,
-        messages: [
-          {
-            role: 'user',
-            content: JSON.stringify({ request: question, lockedOpening: prefix, previous }),
-          },
-        ],
+        system,
+        messages: [{ role: 'user', content: JSON.stringify(input) }],
+        max_tokens: maxTokens,
         thinking: { type: 'disabled' },
         safety_check: { level: 'low' },
       },
@@ -90,7 +163,8 @@ const revise = async (
       throw error
     }
   }
-  return { text: prefix + normalizeWritingBody(text), stopReason, stopDetails }
+  throwIfAborted(signal)
+  return { text, stopReason, stopDetails }
 }
 
 type WritingLengthResult =
@@ -114,6 +188,8 @@ export const verifyWritingLength = async ({
   onRevision: (attempt: number, actual: number) => void
 }): Promise<WritingLengthResult> => {
   let candidate = initial
+  let lastEditDraft: string | undefined
+  let lastRewriteDraft: string | undefined
   for (let attempt = 1; ; attempt += 1) {
     throwIfAborted(signal)
     if (candidate.stopReason === 'refusal') {
@@ -124,10 +200,58 @@ export const verifyWritingLength = async ({
     if (candidate.stopReason === 'end_turn' && actual === length.target) {
       return { status: 'verified', text }
     }
-    if (attempt === WRITING_LENGTH_ATTEMPTS || candidate.stopReason === 'tool_use') {
+    const delta = length.target - actual
+    const useEdits =
+      text.length > 0 &&
+      candidate.stopReason === 'end_turn' &&
+      Math.abs(delta) <= MAX_EDIT_GAP &&
+      text !== lastEditDraft
+    if (
+      attempt === WRITING_LENGTH_ATTEMPTS ||
+      candidate.stopReason === 'tool_use' ||
+      (!useEdits && text === lastRewriteDraft)
+    ) {
       return { status: 'mismatch', actual }
     }
     onRevision(attempt + 1, actual)
-    candidate = await revise(apiKey, question, text, length, signal)
+    const change =
+      delta === 0
+        ? `Keep the same number of ${writingUnitDescription[length.unit]} and finish naturally.`
+        : `${delta > 0 ? 'Add' : 'Remove'} ${Math.abs(delta)} ${writingUnitDescription[length.unit]}.`
+    if (useEdits) {
+      lastEditDraft = text
+      const excerpt = tail(text, 320)
+      const response = await requestRevision(
+        apiKey,
+        `${change} The app has measured the difference and will count the result. Suggest up to ${MAX_EDITS} independent edits of varied sizes to the excerpt. Each must preserve the language, meaning and grammar, alone or combined. Return only a JSON array of [unique verbatim phrase, replacement] pairs. Include any affected spaces. Keep both phrases short.`,
+        { request: question, excerpt },
+        signal,
+        512
+      )
+      if (response.stopReason === 'refusal') {
+        return { status: 'refused', stopDetails: response.stopDetails }
+      }
+      if (response.stopReason === 'tool_use') {
+        return { status: 'mismatch', actual }
+      }
+      const edited =
+        response.stopReason === 'end_turn'
+          ? applyEdits(text, excerpt, response.text, length, actual)
+          : text
+      candidate = { text: edited, stopReason: 'end_turn' }
+    } else {
+      lastRewriteDraft = text
+      const { prefix, previous, retained } = planEnding(text, length, actual)
+      const response = await requestRevision(
+        apiKey,
+        `Rewrite only the supplied passage to satisfy the original request. Its measured length is ${actual - retained} and its target is ${length.target - retained}. ${change} The app handles all counting. Preserve the language, style and facts. Return only the replacement passage with a natural ending. Any preceding context is already in the draft.`,
+        { request: question, ...(prefix && { precedingContext: tail(prefix, 160) }), previous },
+        signal
+      )
+      const ending = normalizeWritingBody(response.text)
+      if (ending || response.stopReason === 'refusal' || response.stopReason === 'tool_use') {
+        candidate = { ...response, text: prefix + ending }
+      }
+    }
   }
 }

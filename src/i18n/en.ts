@@ -28,7 +28,8 @@ export const en = {
   sessionLoadFailed: 'Unable to load this chat. Please try again.',
   sessionSaveFailed:
     'Chats or attachments have not been saved locally. Retry before closing this page.',
-  sessionDeleteFailed: 'Unable to delete this chat. Please try again.',
+  sessionDeleteFailed: 'Unable to delete the selected chats. Please try again.',
+  sessionPinFailed: 'Unable to update pinned chats. Please try again.',
   storageEphemeral:
     'Local storage is unavailable in this view. Chats will be lost when the page is closed.',
   settings: 'Settings',
@@ -46,6 +47,10 @@ export const en = {
   searchNoResultHint: 'Try another keyword',
   searchBranch: 'Branch {index}',
   deleteSessionModalContentTitle: 'Delete chat?',
+  deleteSelectedChatsTitle: 'Permanently delete {count} chats?',
+  deleteSelectedChatsDescription:
+    'The selected chats and their uploaded files cannot be recovered.',
+  deleteSelectedChatsMemoryNotice: 'Information already saved to global memory will remain there.',
   deleteSessionWithFilesDescription:
     'This chat and its uploaded files will be permanently deleted and cannot be recovered. Delete this chat?',
   deleteSessionWithMemoryDescription:
@@ -57,10 +62,18 @@ export const en = {
   more: 'More',
   close: 'Close',
   imagePreviewFailed: 'Image failed to load',
+  sessionHistoryPinned: 'Pinned',
+  sessionHistoryPinnedCount: 'Pinned · {count}',
   sessionHistoryTimelineLabelToday: 'Today',
   sessionHistoryTimelineLabelYesterday: 'Yesterday',
   sessionHistoryTimelineLabel7days: '7 Days',
   sessionHistoryTimelineLabel30days: '30 Days',
+  managePinnedChats: 'Pin chats',
+  selectChats: 'Select chats',
+  selectedChatsCount: '{count} selected',
+  pinChats: 'Pin',
+  unpinChats: 'Unpin',
+  scrollChatToTop: 'Go to start of chat',
   copy: 'Copy',
   copied: 'Copied',
   copyFailed: 'Copy failed. Please long-press or select the text to copy.',
@@ -79,7 +92,8 @@ export const en = {
   writingLengthStopped: 'Exact-length writing stopped',
   writingLengthMismatch:
     'The body failed the length check (target {target}, measured {actual}). You can regenerate it.',
-  writingLengthIncomplete: 'The body reached the target length but was incomplete. You can regenerate it.',
+  writingLengthIncomplete:
+    'The body reached the target length but was incomplete. You can regenerate it.',
   changeApiKey: 'Change API Key',
   topUp: 'Top up',
   messageSearchSummary: '1 web page',
@@ -187,17 +201,17 @@ export const en = {
   settingsAiLocation: 'Allow AI to request real location',
   settingsAiLocationDescription: 'Let AI request current device location when needed',
   settingsAiLocationRequiresDescription:
-    'Let AI request current device location when needed (requires deep thinking and web search)',
+    'Enable DeepThink to let AI request your current location when needed.',
   settingsAiLocationFastOnlyDescription:
-    'The location tool is available only in Fast mode. Switch to Fast mode and enable DeepThink and Search to use it.',
+    'Switch to Fast mode and enable DeepThink to let AI request your current location.',
   settingsAiLocationCoarseDescription:
     'Only approximate location is granted, which may fail or be inaccurate. Enable precise location for better accuracy.',
   settingsAiLocationCoarseRequiresDescription:
-    'Only approximate location is granted. Enable precise location, along with deep thinking and web search, to let AI request your location.',
+    'Enable DeepThink to let AI request your location. Grant precise location for better accuracy.',
   settingsAiLocationDeniedDescription:
     'Location permission is not granted yet. Grant access to let AI request your current location when needed.',
   settingsAiLocationDeniedRequiresDescription:
-    'Location permission is not granted yet. Grant access and enable deep thinking and web search to let AI request your location.',
+    'Grant location access and enable DeepThink to let AI request your current location.',
   settingsAiLocationUpgradeAction: 'Enable precise',
   settingsAiLocationGrantAction: 'Grant access',
   toolLocationFetchingTitle: 'Getting location',
@@ -210,6 +224,10 @@ export const en = {
   toolLocationServiceDisabled: 'Location services disabled',
   toolLocationTimeout: 'Location request timed out',
   toolLocationUnavailable: 'Location unavailable',
+  toolCurrentTimePending: 'Getting current time',
+  toolCurrentTimeDone: 'Time retrieved',
+  toolCurrentTimeStopped: 'Time request stopped',
+  toolCurrentTimeFailed: 'Failed to get the current time',
   toolBalancePending: 'Checking balance...',
   toolBalanceDone: 'Account balance',
   toolBalanceStopped: 'Balance check stopped',
@@ -286,6 +304,24 @@ export const en = {
   settingsNicknameForReplyDesc:
     'When enabled, appends your nickname to the prompt in Fast and Expert modes so the assistant can address you naturally.',
   settingsAppBackground: 'App background',
+  settingsFontScale: 'Font scaling',
+  settingsFontScalePreviewUser: 'Summarize my main schedule for today',
+  settingsFontScalePreviewAssistant:
+    'Here is your summary: finalize the design specs this morning and complete API integration this afternoon.',
+  settingsFontScaleSliderLabel: 'Text & UI size',
+  settingsFontScaleSmall: 'Small',
+  settingsFontScaleStandard: 'Standard',
+  settingsFontScaleLarge: 'Large',
+  settingsFontScaleFollowSystem: 'Follow system font size',
+  settingsFontScaleFollowSystemShort: 'System',
+  settingsFontScaleSystemBadge: 'System · {percent}%',
+  settingsFontScaleDesc:
+    'Automatically matches your system font size when enabled, or adjust manually with the slider when off. Both typography and UI layout scale proportionally.',
+  settingsDarkBackgroundIntensity: 'Dark background intensity',
+  settingsDarkBackgroundSoft: 'Soft',
+  settingsDarkBackgroundBalanced: 'Balanced',
+  settingsDarkBackgroundDeep: 'Deep',
+  settingsDarkBackgroundOled: 'Pure black',
   settingsChatBackground: 'Chat background',
   settingsChatBackgroundChooseAlbum: 'Choose from album',
   settingsChatBackgroundParallax: 'Dynamic parallax',
@@ -356,12 +392,17 @@ export const en = {
   imageGatewayClear: 'Clear configuration',
   imageGatewaySaved: 'Configuration saved',
   imageGatewayCleared: 'Configuration cleared',
-  imageGatewayTemporary: 'Secure storage is unavailable. This configuration is available for the current session.',
-  imageGatewayInvalidRequest: 'Enter one base URL and one model ID. Remote addresses require HTTPS.',
-  imageGatewayInvalidConfig: 'Enter a base URL and at least one model ID. Separate IDs with commas. Remote addresses require HTTPS.',
-  imageGatewayAmbiguous: 'More than one image gateway matches. Specify a base URL or make the intended gateway the default.',
+  imageGatewayTemporary:
+    'Secure storage is unavailable. This configuration is available for the current session.',
+  imageGatewayInvalidRequest:
+    'Enter one base URL and one model ID. Remote addresses require HTTPS.',
+  imageGatewayInvalidConfig:
+    'Enter a base URL and at least one model ID. Separate IDs with commas. Remote addresses require HTTPS.',
+  imageGatewayAmbiguous:
+    'More than one image gateway matches. Specify a base URL or make the intended gateway the default.',
   imageGatewayChanged: 'The image gateway configuration changed. Send your request again.',
-  imageGatewayEndpointMissing: 'The custom image gateway could not find the requested route. Check the base URL and API protocol.',
+  imageGatewayEndpointMissing:
+    'The custom image gateway could not find the requested route. Check the base URL and API protocol.',
   imageKeySave: 'Save key',
   imageKeySaving: 'Saving…',
   imageKeySaved: 'Saved',
@@ -400,16 +441,22 @@ export const en = {
     'Set up a provider API key under Settings → Image generation models first. Local pixel art is unaffected — use “/pixel-art description” anytime.',
   imageGenerationKeyMissing: 'Set up an API key for {provider} first.',
   imageGenerationFastOnly: 'Switch to Fast mode to generate images.',
-  imageGenerationPromptMissing: 'Describe the image you want to create, such as “/生成图片 Draw a cat”.',
-  imageGenerationUnknownModel: 'The image model {model} is unavailable. Check its name and try again.',
-  imageGenerationReferenceMissing: 'The reference image was not found. Attach an image and try again.',
+  imageGenerationPromptMissing:
+    'Describe the image you want to create, such as “/生成图片 Draw a cat”.',
+  imageGenerationUnknownModel:
+    'The image model {model} is unavailable. Check its name and try again.',
+  imageGenerationReferenceMissing:
+    'The reference image was not found. Attach an image and try again.',
   imageGenerationReferenceLimit: 'Use up to {count} reference images per request.',
   imageGenerationReferenceInvalid: 'The reference image could not be read. Try PNG, JPEG, or WebP.',
-  imageGenerationAuth: '{provider} could not authorize this request. Check your API key and model access.',
+  imageGenerationAuth:
+    '{provider} could not authorize this request. Check your API key and model access.',
   imageGenerationModelAccess: '{provider} cannot access {model}. Check that the model is enabled.',
   imageGenerationLimit: '{provider} has reached a quota or rate limit. Try again later.',
-  imageGenerationFiltered: '{provider} could not generate this image. Adjust the description and try again.',
-  imageGenerationRejected: '{provider} could not finish generating the image. Check the provider and try again.',
+  imageGenerationFiltered:
+    '{provider} could not generate this image. Adjust the description and try again.',
+  imageGenerationRejected:
+    '{provider} could not finish generating the image. Check the provider and try again.',
   imageGenerationNetwork: 'Could not connect to {provider}. Check your network and try again.',
   imageGenerationTimeout: '{provider} took too long to respond. Try regenerating.',
   imageGenerationResponse: 'The image from {provider} could not be read. Try regenerating.',
@@ -607,15 +654,29 @@ export const en = {
   uploadParseFailed: 'Parsing failed',
   uploadImageUnreadable: 'This image cannot be read. Try another image or convert it to JPG/PNG.',
   imageDataInvalid: 'The image data could not be decoded even after reprocessing. Please send it again.',
+  uploadParsePasswordProtected: 'Parsing failed · File requires a password to open',
+  uploadParseTooManyPages: 'Parsing failed · Document exceeds 1,000 pages',
+  uploadParseImageTooLarge: 'Parsing failed · Image dimensions are too large',
+  uploadParseFileTooLarge: 'Parsing failed · File is too large',
+  uploadParseTimeout: 'Parsing failed · Recognition timed out',
+  uploadParseUnsupported: 'Parsing failed · Unsupported file format',
+  uploadParseInvalid: 'Parsing failed · Invalid file contents',
+  uploadParseUnreadable: 'Parsing failed · Could not read the file contents',
+  historyAttachmentsOmitted: 'Unavailable history attachments skipped: {count}',
+  missingHistoryAttachmentPrompt: '[The attachment from this earlier turn is unavailable.]',
+  reattachUnavailableFile:
+    'The attachment “{name}” is unavailable. Edit this message and attach the file again.',
   uploadFileCountLimit: 'Uploaded file limit reached ({limit} files). ',
   uploadStorageLimit: 'Uploaded file storage limit reached ({limit} GB). ',
   uploadDeleteFiles: 'Delete files',
   dragFileToUpload: 'Drop files here to upload',
   dragFileDesc: 'Up to {count} files, {size} MB each',
   voiceInput: 'Voice input',
-  voiceInputTimer: 'Recording {seconds}s',
-  voiceInputStop: 'Stop recording and transcribe',
-  voiceInputCancel: 'Transcribing. Click to cancel',
+  voiceInputKeyboard: 'Switch to keyboard',
+  voiceInputHold: 'Hold to talk',
+  voiceInputOpening: 'Opening microphone…',
+  voiceInputRelease: 'Release to transcribe',
+  voiceInputTranscribing: 'Transcribing…',
   voiceInputPermissionDenied:
     'Microphone access is blocked. Please allow it in your browser settings.',
   voiceInputNoDevice: 'No microphone detected',
@@ -664,4 +725,39 @@ export const en = {
   toolImageSaving: 'Saving…',
   toolImageSaved: 'Image saved to Downloads',
   toolImageSaveFail: 'Save failed, please retry',
+  settingsModeHints: 'Mode Hints',
+  settingsModeHintsDesc:
+    'Show hint text under Fast, Expert, and RP modes on the new chat screen; turn off to hide them.',
+  settingsThinkingChain: 'Thinking chain',
+  settingsAutoCollapseThinking: 'Auto-collapse thinking chain',
+  settingsAutoCollapseThinkingDesc:
+    'Automatically collapse the thinking process in Fast, Expert, and RP modes when the reply begins or when opening past chats. Tap the thinking header to expand it anytime.',
+  settingsTools: 'Tools',
+  settingsToolsDesc: 'Control built-in tools and rendering capabilities across Fast and global modes.',
+  settingsToolGroupFast: 'Fast mode',
+  settingsToolGroupGlobal: 'Global mode',
+  settingsToolReadLink: 'Read links',
+  settingsToolReadLinkDesc:
+    'Fast mode only. Allows the model to read web pages when your message contains links.',
+  settingsToolCurrentTime: 'Current time',
+  settingsToolCurrentTimeDesc:
+    'With DeepThink enabled in Fast mode, AI can read the device’s local time to the second and its time zone.',
+  settingsToolBalance: 'Account balance query',
+  settingsToolBalanceDesc:
+    'Ask for your current API key balance in Fast mode. With DeepThink enabled, AI can also check it when needed.',
+  settingsToolAppGuide: 'App feature guide',
+  settingsToolAppGuideDesc:
+    'Ask about app features and settings in Fast mode. With DeepThink enabled, AI can also look up the built-in guide when needed.',
+  settingsToolDrawImage: 'Pixel art',
+  settingsToolDrawImageDesc:
+    'Fast mode only. Allows /像素画 or /pixel-art commands to invoke the local 64×64 pixel-art drawing tool.',
+  settingsToolImageGeneration: 'Cloud image generation',
+  settingsToolImageGenerationDesc:
+    'Fast mode only. When image keys or gateways are configured, allows /生成图片 or drawing/editing prompts to plan and generate images.',
+  settingsToolWritingLength: 'Exact writing length',
+  settingsToolWritingLengthDesc:
+    'Fast mode only. Automatically verifies exact letter, character, or word count requirements and revises drafts until matched.',
+  settingsToolRenderHtml: 'Render UI styling (HTML)',
+  settingsToolRenderHtmlDesc:
+    'Applies to all chat modes. When enabled, raw HTML in AI replies not wrapped in Markdown code blocks (such as styled cards, status panels, and inline styling tags) renders directly in chat instead of as raw text. HTML inside code blocks is unaffected. Off by default.',
 } satisfies Record<keyof typeof zh, string>

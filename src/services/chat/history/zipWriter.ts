@@ -3,8 +3,12 @@ import { Zip, ZipPassThrough } from 'fflate'
 // ZIP32 字段中的哨兵值表示需要 ZIP64；当前格式不支持 ZIP64。
 const ZIP64_SIZE = 0xffffffff
 const ZIP64_COUNT = 0xffff
-/** 单次读取与向原生桥接刷写的分片上限（256KB），将导出峰值内存控制在极低水平 */
-const STREAM_CHUNK_SIZE = 256 * 1024
+// 顺序预读多个条目，原生桥接仍以最多 256 KiB 接收并确认每次写入。
+const READ_CHUNK_SIZE = 1024 * 1024
+const WRITE_CHUNK_SIZE = 256 * 1024
+const MAX_BLOB_PARTS = 128
+const encoder = new TextEncoder()
+const decoder = new TextDecoder()
 
 export class ArchiveLimitError extends Error {
   constructor() {
@@ -33,66 +37,44 @@ const entryName = (name: string) => {
   ) {
     invalid()
   }
-  const bytes = new TextEncoder().encode(normalized)
+  const bytes = encoder.encode(normalized)
   if (bytes.length > 0xffff) {
     throw new ArchiveLimitError()
   }
   // 拒绝孤立代理项，避免编码时替换成 U+FFFD 后改变附件的关联路径。
-  if (new TextDecoder().decode(bytes) !== normalized) {
+  if (decoder.decode(bytes) !== normalized) {
     invalid()
   }
   return { name: normalized, byteLength: bytes.length }
 }
 
-/** 分块读取 Blob：优先 stream()，在不支持 Blob.prototype.stream 的旧 WebView 上降级为 slice().arrayBuffer() */
-const readBlobChunks = async (
-  blob: Blob,
-  onChunk: (chunk: Uint8Array) => Promise<void> | void
-): Promise<number> => {
-  let written = 0
-  if (typeof blob.stream === 'function') {
-    const reader = blob.stream().getReader()
-    try {
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) {
-          break
-        }
-        for (let offset = 0; offset < value.byteLength; offset += STREAM_CHUNK_SIZE) {
-          const end = Math.min(value.byteLength, offset + STREAM_CHUNK_SIZE)
-          const slice =
-            offset === 0 && end === value.byteLength ? value : value.subarray(offset, end)
-          written += slice.byteLength
-          if (written > blob.size) {
-            invalid()
-          }
-          await onChunk(slice)
-        }
-      }
-      return written
-    } finally {
-      await reader.cancel().catch(() => {})
-      reader.releaseLock()
-    }
-  }
-
-  for (let offset = 0; offset < blob.size; offset += STREAM_CHUNK_SIZE) {
-    const end = Math.min(blob.size, offset + STREAM_CHUNK_SIZE)
-    const buffer = await blob.slice(offset, end).arrayBuffer()
-    const slice = new Uint8Array(buffer)
-    written += slice.byteLength
-    if (written > blob.size) {
+/** 合并相邻 Blob 的引用；延迟加载的条目只在轮到写它时取出并校验。 */
+const loadPayloadBatch = async (entries: readonly ArchiveWriteEntry[], start: number) => {
+  const entry = entries[start]
+  let end = start + 1
+  if ('load' in entry) {
+    const blob = (await entry.load()) ?? invalid()
+    if (blob.size !== entry.size) {
       invalid()
     }
-    await onChunk(slice)
+    return { end, blob }
   }
-  return written
+  const parts = [entry.blob]
+  while (end < entries.length && parts.length < MAX_BLOB_PARTS) {
+    const next = entries[end]
+    if (!('blob' in next)) {
+      break
+    }
+    parts.push(next.blob)
+    end++
+  }
+  return { end, blob: parts.length === 1 ? entry.blob : new Blob(parts) }
 }
 
-/** STORE 流式写出到异步消费端：单次仅刷出 ≤ 256KB 分片，避免移动端 WebView 大导出 OOM */
+/** STORE 流式写出。归档只引用原始 Blob，JS 分块取出字节，写入端逐块确认。 */
 export const writeArchiveToSink = async (
   entries: readonly ArchiveWriteEntry[],
-  writeChunk: (chunk: Uint8Array) => Promise<void> | void
+  writeChunk: (chunk: Uint8Array<ArrayBuffer>) => Promise<void> | void
 ): Promise<void> => {
   if (entries.length >= ZIP64_COUNT) {
     throw new ArchiveLimitError()
@@ -118,43 +100,13 @@ export const writeArchiveToSink = async (
     if (dataSize >= ZIP64_SIZE || directorySize >= ZIP64_SIZE) {
       throw new ArchiveLimitError()
     }
-    return { name: normalized.name, size: entrySize, entry }
+    return { name: normalized.name, size: entrySize }
   })
 
   const expectedSize = dataSize + directorySize + 22
-  let pending: Uint8Array[] = []
-  let pendingBytes = 0
+  const pending: Uint8Array[] = []
   let size = 0
   let completed = false
-
-  const flushPending = async (force: boolean) => {
-    if (pendingBytes === 0 || (!force && pendingBytes < STREAM_CHUNK_SIZE)) {
-      return
-    }
-    const batch = pending
-    const total = pendingBytes
-    pending = []
-    pendingBytes = 0
-
-    if (batch.length === 1 && batch[0].byteLength <= STREAM_CHUNK_SIZE) {
-      await writeChunk(batch[0])
-      return
-    }
-
-    const merged = new Uint8Array(total)
-    let cursor = 0
-    for (const part of batch) {
-      merged.set(part, cursor)
-      cursor += part.byteLength
-    }
-    for (let offset = 0; offset < merged.byteLength; offset += STREAM_CHUNK_SIZE) {
-      const end = Math.min(merged.byteLength, offset + STREAM_CHUNK_SIZE)
-      await writeChunk(
-        offset === 0 && end === merged.byteLength ? merged : merged.subarray(offset, end)
-      )
-    }
-  }
-
   const zip = new Zip((error, chunk, final) => {
     if (error) {
       throw error
@@ -163,52 +115,84 @@ export const writeArchiveToSink = async (
     if (size > expectedSize) {
       invalid()
     }
-    if (chunk.byteLength > 0) {
+    if (chunk.byteLength) {
       pending.push(chunk)
-      pendingBytes += chunk.byteLength
     }
     completed = final
   })
 
+  let output = new Uint8Array(Math.min(WRITE_CHUNK_SIZE, expectedSize))
+  let used = 0
+  let written = 0
+  const drain = async () => {
+    for (const part of pending) {
+      let offset = 0
+      while (offset < part.length) {
+        const count = Math.min(output.length - used, part.length - offset)
+        output.set(part.subarray(offset, offset + count), used)
+        used += count
+        offset += count
+        if (used === output.length) {
+          await writeChunk(output)
+          written += used
+          output = new Uint8Array(Math.min(WRITE_CHUNK_SIZE, expectedSize - written))
+          used = 0
+        }
+      }
+    }
+    pending.length = 0
+  }
+
   try {
-    for (const { name, size: expectedEntrySize, entry: source } of prepared) {
-      const blob = 'blob' in source ? source.blob : await source.load()
-      if (!blob || blob.size !== expectedEntrySize) {
-        return invalid()
+    for (let index = 0; index < prepared.length; ) {
+      const batch = await loadPayloadBatch(entries, index)
+      let block = new Uint8Array()
+      let cursor = 0
+      let nextRead = 0
+      for (; index < batch.end; index++) {
+        const entry = prepared[index]
+        const member = new ZipPassThrough(entry.name)
+        member.mtime = new Date(1980, 0, 1)
+        zip.add(member)
+        let remaining = entry.size
+        do {
+          if (remaining && cursor === block.length) {
+            const end = Math.min(nextRead + READ_CHUNK_SIZE, batch.blob.size)
+            block = new Uint8Array(await batch.blob.slice(nextRead, end).arrayBuffer())
+            if (!block.length || block.length !== end - nextRead) {
+              invalid()
+            }
+            nextRead = end
+            cursor = 0
+          }
+          const count = Math.min(remaining, block.length - cursor)
+          remaining -= count
+          member.push(block.subarray(cursor, cursor + count), remaining === 0)
+          cursor += count
+          if (size - written >= WRITE_CHUNK_SIZE) {
+            await drain()
+          }
+        } while (remaining)
       }
-      const zipEntry = new ZipPassThrough(name)
-      zipEntry.mtime = new Date(1980, 0, 1)
-      zip.add(zipEntry)
-      const written = await readBlobChunks(blob, async (slice) => {
-        zipEntry.push(slice)
-        await flushPending(false)
-      })
-      if (written !== expectedEntrySize) {
-        invalid()
-      }
-      zipEntry.push(new Uint8Array(), true)
-      await flushPending(false)
     }
     zip.end()
-    await flushPending(true)
     if (!completed || size !== expectedSize) {
       invalid()
     }
+    await drain()
   } finally {
     zip.terminate()
   }
 }
 
-/** STORE 流式写入为内存 Blob（浏览器直接下载使用）；成品必须能再次导入。 */
+/** 浏览器下载使用不可变 Blob 分片，避免额外复制每段输出。 */
 export const writeArchive = async (
   entries: readonly ArchiveWriteEntry[],
   onWrite?: (bytes: number) => void
 ): Promise<Blob> => {
   const chunks: Blob[] = []
   await writeArchiveToSink(entries, (chunk) => {
-    const copy = new Uint8Array(chunk.byteLength)
-    copy.set(chunk)
-    chunks.push(new Blob([copy]))
+    chunks.push(new Blob([chunk]))
     onWrite?.(chunk.byteLength)
   })
   return new Blob(chunks, { type: 'application/zip' })

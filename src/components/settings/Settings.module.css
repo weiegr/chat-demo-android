@@ -148,6 +148,25 @@
   overflow-y: auto;
 }
 
+.desktopGroup {
+  display: flex;
+  flex-direction: column;
+}
+
+.desktopGroup + .desktopGroup {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1);
+}
+
+.desktopGroupTitle {
+  margin: 10px 0 2px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--dsw-alias-label-secondary);
+}
+
 .desktopMemoryAlert {
   padding: 4px 0 8px;
 }
@@ -627,13 +646,13 @@
     }
 
     [data-ds-dark-theme] & {
-      --settings-page-bg: #000000;
-      --settings-page-bg-soft: rgba(0, 0, 0, 0.84);
-      --settings-page-bg-clear: rgba(0, 0, 0, 0);
-      --settings-card-bg: #1c1d22;
-      --settings-card-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+      --settings-page-bg: var(--dsw-alias-bg-base);
+      --settings-page-bg-soft: rgba(var(--dsw-alias-bg-base-rgb), 0.86);
+      --settings-page-bg-clear: rgba(var(--dsw-alias-bg-base-rgb), 0);
+      --settings-card-bg: var(--dsw-alias-bg-layer-2);
+      --settings-card-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
       --settings-float-shadow:
-        0 4px 18px rgba(0, 0, 0, 0.44), inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+        0 4px 18px rgba(0, 0, 0, 0.36), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
       background-color: var(--settings-page-bg);
       box-shadow: -4px 0 16px rgba(0, 0, 0, 0.34);
     }
@@ -1045,6 +1064,15 @@
     font-weight: 500;
     line-height: 18px;
     color: var(--dsw-alias-label-secondary);
+  }
+
+  .mobileGroup {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .mobileGroup > .mobileGroupTitle {
+    margin-top: 4px;
   }
 
   .mobileCard {
@@ -2013,8 +2041,8 @@
     [data-ds-dark-theme] & {
       background: linear-gradient(
         to bottom,
-        rgba(12, 13, 18, 0.56) 0%,
-        rgba(12, 13, 18, 0.76) 76%,
+        rgba(var(--dsw-alias-bg-base-rgb), 0.56) 0%,
+        rgba(var(--dsw-alias-bg-base-rgb), 0.78) 76%,
         var(--settings-page-bg) 100%
       );
       box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
@@ -3016,11 +3044,112 @@
     }
   }
 
+  .dialog.dialog[data-animating='true'] .mobileBackButton.mobileBackButtonOverlay {
+    background-color: rgba(255, 255, 255, 0.9);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+
+    [data-ds-dark-theme] & {
+      background-color: rgba(28, 30, 38, 0.88);
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  .dialog.dialog[data-animating='true'] .mobileSettingsSheetGlass {
+    background: linear-gradient(
+      to bottom,
+      rgba(242, 244, 249, 0.88) 0%,
+      rgba(242, 244, 249, 0.94) 76%,
+      var(--settings-page-bg) 100%
+    );
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+
+    [data-ds-dark-theme] & {
+      background: linear-gradient(
+        to bottom,
+        rgba(var(--dsw-alias-bg-base-rgb), 0.86) 0%,
+        rgba(var(--dsw-alias-bg-base-rgb), 0.94) 76%,
+        var(--settings-page-bg) 100%
+      );
+      -webkit-backdrop-filter: none;
+      backdrop-filter: none;
+    }
+  }
+
+  [data-perf-tier='low'] .dialog.dialog {
+    box-shadow: none;
+    border-left: 1px solid var(--dsw-alias-border-l1);
+  }
+
+  [data-perf-tier='low'] [data-ds-dark-theme] .dialog.dialog {
+    box-shadow: none;
+  }
+
+  [data-perf-tier='low'] .mobileSubPage {
+    box-shadow: none;
+    border-left: 1px solid var(--dsw-alias-border-l1);
+  }
+
+  [data-perf-tier='low'] [data-ds-dark-theme] .mobileSubPage {
+    box-shadow: none;
+  }
+
+  [data-perf-tier='low'] .mobileBackButton.mobileBackButtonOverlay {
+    background-color: rgba(255, 255, 255, 0.92);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-perf-tier='low'] [data-ds-dark-theme] .mobileBackButton.mobileBackButtonOverlay {
+    background-color: rgba(28, 30, 38, 0.9);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-perf-tier='low'] .mobileSettingsSheetGlass {
+    background: linear-gradient(
+      to bottom,
+      rgba(242, 244, 249, 0.9) 0%,
+      rgba(242, 244, 249, 0.95) 76%,
+      var(--settings-page-bg) 100%
+    );
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-perf-tier='low'] [data-ds-dark-theme] .mobileSettingsSheetGlass {
+    background: linear-gradient(
+      to bottom,
+      rgba(var(--dsw-alias-bg-base-rgb), 0.88) 0%,
+      rgba(var(--dsw-alias-bg-base-rgb), 0.95) 76%,
+      var(--settings-page-bg) 100%
+    );
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-perf-tier='low'] .floatingAvatarLayer,
+  [data-perf-tier='low'] .floatingAvatarAnchor,
+  [data-perf-tier='low'] .mobileHeroBackdrop,
+  [data-perf-tier='low'] .mobileHeroBackdropParallax {
+    will-change: auto;
+  }
+
   .mobileSearchCancelButtonVisible {
     opacity: 1;
     transform: scale(1);
     pointer-events: auto;
   }
+}
+
+[data-perf-tier='low'] .heroAvatar3d {
+  transform-style: flat;
+}
+
+[data-perf-tier='low'] .heroEditOnCover {
+  filter: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

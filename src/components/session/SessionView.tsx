@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useLayoutEffect, useRef } from 'react'
+import { memo, useLayoutEffect, useRef } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import type { Session } from '../../services/chat/types.js'
@@ -14,7 +14,7 @@ import { SessionMemoryButton } from './SessionMemoryButton.js'
 import styles from './SessionView.module.css'
 
 /** 会话页：标题栏（移动端为顶栏）+ 消息列表，输入框吸底 */
-export const SessionView = ({
+export const SessionView = memo(function SessionView({
   session,
   streaming,
   siderCollapsed,
@@ -24,13 +24,15 @@ export const SessionView = ({
   streaming: boolean
   siderCollapsed: boolean
   onStartCall?: (sessionId: string | null) => void
-}) => {
+}) {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const editing = useUserEdit((state) => state.active?.sessionId === session.id)
   const viewRef = useRef<HTMLDivElement>(null)
   const headerSlotRef = useRef<HTMLDivElement>(null)
   const cameraShortcutRef = useRef<(() => void) | null>(null)
+  const scrollToTopRef = useRef<(() => void) | null>(null)
+  const scrollToTop = () => scrollToTopRef.current?.()
   const title = session.title || t('untitledChat')
   const mode = session.mode ?? 'fast'
   const modeMeta = getChatModeMeta(mode)
@@ -69,6 +71,7 @@ export const SessionView = ({
             mode={mode}
             memorySession={session}
             onTakePhoto={() => cameraShortcutRef.current?.()}
+            onTitleClick={scrollToTop}
           />
         ) : (
           <div className={styles.header}>
@@ -76,7 +79,14 @@ export const SessionView = ({
               className={clsx(styles.titleGroup, siderCollapsed && styles.withCollapsedSider)}
               data-rp-context={__BETA__ && mode === 'rp' ? 'true' : undefined}
             >
-              <div className={styles.title}>{title}</div>
+              <button
+                type="button"
+                className={styles.title}
+                onClick={scrollToTop}
+                title={t('scrollChatToTop')}
+              >
+                {title}
+              </button>
               <button
                 type="button"
                 className={styles.modeBadge}
@@ -90,13 +100,16 @@ export const SessionView = ({
                 <span className={styles.modeLabel}>{t(modeMeta.labelKey)}</span>
               </button>
             </div>
-            <SessionMemoryButton session={session} desktop />
+            <div className={styles.headerActions}>
+              <SessionMemoryButton session={session} desktop />
+            </div>
           </div>
         )}
       </div>
       <MessageList
         session={session}
         streaming={streaming}
+        scrollToTopRef={scrollToTopRef}
         footer={
           <div className={clsx(styles.inputContainer, editing && styles.inputContainerEditing)}>
             <ChatInput
@@ -109,4 +122,4 @@ export const SessionView = ({
       />
     </div>
   )
-}
+})

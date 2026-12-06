@@ -71,13 +71,15 @@ export type ReadLinkStep = {
   status: ToolStatus | 'stopped'
 }
 
-export type LocationStep = {
-  type: 'location'
+type ToolSummaryStep = {
   id: string
   status: ToolStatus
   summary?: string
   errorCode?: string
 }
+
+export type LocationStep = ToolSummaryStep & { type: 'location' }
+export type TimeStep = ToolSummaryStep & { type: 'time' }
 
 export type BalanceStep = {
   type: 'balance'
@@ -143,6 +145,7 @@ export type Step =
   | FindStep
   | ReadLinkStep
   | LocationStep
+  | TimeStep
   | BalanceStep
   | GuideStep
   | ImageStep
@@ -392,8 +395,11 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
       }
       return
     }
-    if (block.type === 'tool_use' && block.name === 'get_location') {
-      // 模型发起定位调用前吐出的过场提示语（如「我来查一下你的位置」）不单独生成步骤节点，保持与搜索工具一致
+    if (
+      block.type === 'tool_use' &&
+      (block.name === 'get_location' || block.name === 'get_current_time')
+    ) {
+      // 设备工具前的过场提示不单独成节点，与搜索工具一致。
       pendingText = []
       const res = clientResults.get(block.id)
       const status: ToolStatus = !res
@@ -404,7 +410,7 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
           ? 'failed'
           : 'done'
       steps.push({
-        type: 'location',
+        type: block.name === 'get_location' ? 'location' : 'time',
         id: block.id,
         status,
         summary: res?.summary,
@@ -676,6 +682,9 @@ export const getAreaTitle = (
   }
   if (last?.type === 'location' && last.status === 'wip') {
     return translate('toolLocationFetchingTitle')
+  }
+  if (last?.type === 'time' && last.status === 'wip') {
+    return translate('toolCurrentTimePending')
   }
   if (last?.type === 'memory_tool_step' && last.status === 'wip') {
     return translate(

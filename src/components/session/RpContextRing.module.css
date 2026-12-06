@@ -32,20 +32,6 @@
   transition: stroke 0.28s ease;
 }
 
-.lightTone {
-  &:focus-visible {
-    outline-color: rgba(255, 255, 255, 0.85);
-  }
-
-  .track {
-    stroke: rgba(255, 255, 255, 0.36);
-  }
-
-  .progress {
-    stroke: var(--dsw-static-neutral-bluish-00);
-  }
-}
-
 .popover {
   position: fixed;
   z-index: 2000;

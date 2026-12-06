@@ -93,6 +93,11 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
+.errorDescription {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
 /* 与输入框内的图片缩略图一致：常显，触摸设备也能点得到 */
 .remove {
   position: absolute;

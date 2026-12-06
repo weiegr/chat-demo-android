@@ -144,8 +144,7 @@
   }
 
   /* 对话界面在上层：被侧边栏往右推开时，对话界面左缘向侧边栏投射一层柔和克制的阴影 */
-  .main::before {
-    content: '';
+  .mainEdgeShadow {
     position: absolute;
     top: 0;
     bottom: 0;
@@ -153,7 +152,7 @@
     z-index: 1;
     width: 14px;
     pointer-events: none;
-    opacity: var(--sider-shadow-opacity, 0);
+    opacity: 0;
     background: linear-gradient(
       to left,
       rgba(15, 23, 42, 0.09) 0%,
@@ -163,7 +162,7 @@
     transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
   }
 
-  [data-ds-dark-theme] .main::before {
+  [data-ds-dark-theme] .mainEdgeShadow {
     background: linear-gradient(
       to left,
       rgba(0, 0, 0, 0.28) 0%,
@@ -172,7 +171,7 @@
     );
   }
 
-  .main[data-sider-dragging='true']::before {
+  .main[data-sider-dragging='true'] .mainEdgeShadow {
     transition: none;
   }
 
@@ -188,7 +187,7 @@
     transform: translate3d(var(--mobile-sider-width), 0, 0);
   }
 
-  .mainPushed::before {
+  .mainPushed .mainEdgeShadow {
     opacity: 1;
   }
 
@@ -198,14 +197,14 @@
     pointer-events: none;
   }
 
-  .mainSearchPushed::before {
+  .mainSearchPushed .mainEdgeShadow {
     opacity: 0;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .main,
-  .main::before {
+  .mainEdgeShadow {
     transition: none;
   }
 }

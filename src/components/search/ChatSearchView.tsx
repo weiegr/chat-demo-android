@@ -9,6 +9,7 @@ import {
   useState,
   useSyncExternalStore,
 } from 'react'
+import { bindImeSettledVar } from '../../app/imeMotion.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import { useSettings } from '../../services/settings.js'
@@ -242,6 +243,13 @@ export const ChatSearchView = () => {
       pageRef.current.inert = !open
     }
   }, [open])
+
+  useLayoutEffect(() => {
+    if (!isMobile || !open) {
+      return
+    }
+    return bindImeSettledVar(pageRef.current)
+  }, [isMobile, open])
 
   useEffect(() => {
     if (open) {

@@ -1,5 +1,6 @@
 import clsx from 'clsx'
 import { useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
+import { useFontScale } from '../../app/fontScale.js'
 import styles from './Settings.module.css'
 
 const WHEEL_ITEM_HEIGHT = 44
@@ -19,6 +20,7 @@ export const WheelColumn = ({
   onChange: (value: string) => void
 }) => {
   const containerRef = useRef<HTMLDivElement>(null)
+  const wheelItemHeight = WHEEL_ITEM_HEIGHT * useFontScale()
   const itemsSignature = items.map((item) => item.value).join(',')
   const selectedIndex = Math.max(
     0,
@@ -34,10 +36,10 @@ export const WheelColumn = ({
       return
     }
     const clamped = Math.max(0, Math.min(items.length - 1, initialIndexRef.current))
-    el.scrollTop = clamped * WHEEL_ITEM_HEIGHT
+    el.scrollTop = clamped * wheelItemHeight
     liveIndexRef.current = clamped
     setActiveIndex(clamped)
-  }, [itemsSignature, items.length, liveIndexRef])
+  }, [itemsSignature, items.length, liveIndexRef, wheelItemHeight])
 
   const commitIndex = (idx: number) => {
     const target = items[idx]
@@ -53,7 +55,7 @@ export const WheelColumn = ({
     }
     const idx = Math.max(
       0,
-      Math.min(items.length - 1, Math.round(el.scrollTop / WHEEL_ITEM_HEIGHT))
+      Math.min(items.length - 1, Math.round(el.scrollTop / wheelItemHeight))
     )
     liveIndexRef.current = idx
     if (idx !== activeIndex) {
@@ -83,7 +85,7 @@ export const WheelColumn = ({
             onClick={() => {
               const el = containerRef.current
               if (el) {
-                el.scrollTo({ top: idx * WHEEL_ITEM_HEIGHT, behavior: 'smooth' })
+                el.scrollTo({ top: idx * wheelItemHeight, behavior: 'smooth' })
               }
             }}
           >

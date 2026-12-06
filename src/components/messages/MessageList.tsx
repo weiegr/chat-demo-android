@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { IconChevronDownOutline14 } from '../base/icons.js'
@@ -42,8 +42,6 @@ import styles from './MessageList.module.css'
 const STICKY_THRESHOLD = 40
 const IME_SETTLE_DURATION_MS = 180
 const EMPTY_VERSIONS: MessageVersions = { ids: [], index: -1 }
-/** 超过该条数后交给浏览器跳过屏幕外消息的布局与绘制 */
-const LONG_LIST_THRESHOLD = 120
 
 /**
  * 最后一条回复单独订阅草稿槽：流式增量只重渲染这一条，
@@ -54,7 +52,6 @@ const LiveAssistantMessage = ({
   message,
   isLast,
   streaming,
-  busy,
   readOnly,
   versions,
   onSelectVersion,
@@ -63,7 +60,6 @@ const LiveAssistantMessage = ({
   message: AssistantMessageType
   isLast: boolean
   streaming: boolean
-  busy: boolean
   readOnly: boolean
   versions: MessageVersions
   onSelectVersion: SelectMessageVersion
@@ -77,7 +73,6 @@ const LiveAssistantMessage = ({
       message={draft?.id === message.id ? draft : message}
       isLast={isLast}
       streaming={streaming}
-      busy={busy}
       readOnly={readOnly}
       versions={versions}
       onSelectVersion={onSelectVersion}
@@ -90,11 +85,13 @@ export const MessageList = ({
   streaming,
   footer,
   readOnly = false,
+  scrollToTopRef,
 }: {
   session: Session
   streaming: boolean
   footer?: React.ReactNode
   readOnly?: boolean
+  scrollToTopRef?: React.Ref<() => void>
 }) => {
   const isMobile = useIsMobile()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -107,7 +104,14 @@ export const MessageList = ({
   const scrollTopRef = useRef(0)
   const stuckThinkIdsRef = useRef(new Set<string>())
   const imeTransitioningRef = useRef(false)
+  const showScrollButtonRef = useRef(false)
   const [showScrollButton, setShowScrollButton] = useState(false)
+  const updateShowScrollButton = useCallback((next: boolean) => {
+    if (showScrollButtonRef.current !== next) {
+      showScrollButtonRef.current = next
+      setShowScrollButton(next)
+    }
+  }, [])
   const restoreScrollRef = useRef<{ messageId: string; top: number } | null>(null)
   const messages = useMemo(() => getVisibleMessages(session), [session])
   const [previousVersions, setPreviousVersions] = useState(() =>
@@ -159,9 +163,9 @@ export const MessageList = ({
       }
       scrollTopRef.current = el.scrollTop
       syncTopFrostScrolled(el)
-      setShowScrollButton(false)
+      updateShowScrollButton(false)
     },
-    [syncTopFrostScrolled]
+    [syncTopFrostScrolled, updateShowScrollButton]
   )
 
   const scrollToBottom = useCallback(() => {
@@ -187,6 +191,16 @@ export const MessageList = ({
     scrollToBottom()
   }, [scrollToBottom])
 
+  useImperativeHandle(scrollToTopRef, () => () => {
+    const el = scrollRef.current
+    if (!el || el.scrollTop <= 0) {
+      return
+    }
+    stickyRef.current = false
+    const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    el.scrollTo({ top: 0, behavior: reduceMotion ? 'instant' : 'smooth' })
+  }, [])
+
   const editingUserMessage = useUserEdit(
     (state) => !readOnly && state.active?.sessionId === session.id
   )
@@ -200,14 +214,26 @@ export const MessageList = ({
     if (!content || !scroll) {
       return
     }
+    let resizeRaf: number | null = null
     const observer = new ResizeObserver(() => {
-      if (!editingUserMessageRef.current) {
-        scrollToBottom()
+      if (editingUserMessageRef.current || resizeRaf !== null) {
+        return
       }
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null
+        if (!editingUserMessageRef.current) {
+          scrollToBottom()
+        }
+      })
     })
     observer.observe(content)
     observer.observe(scroll)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (resizeRaf !== null) {
+        cancelAnimationFrame(resizeRaf)
+      }
+    }
   }, [isMobile, scrollToBottom])
 
   // 切换版本后将选择器留在原位置，避免回答长短变化导致操作区跳出视口。
@@ -294,21 +320,41 @@ export const MessageList = ({
       el.scrollTop = scrollTopRef.current
     }
     syncTopFrostScrolled(el)
-    const onScroll = () => {
-      const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < STICKY_THRESHOLD
+    let scrollCheckRaf: number | null = null
+    let lastReportedScrollTop = el.scrollTop
+    const runScrollFrame = () => {
+      scrollCheckRaf = null
+      const top = el.scrollTop
+      const nearBottom = el.scrollHeight - top - el.clientHeight < STICKY_THRESHOLD
       // 仅在用户向上滚动时停止跟随底部，布局或内容增高时保持跟随状态。
-      if (nearBottom) {
+      if (nearBottom && top >= scrollTopRef.current) {
         stickyRef.current = true
-      } else if (el.scrollTop < scrollTopRef.current) {
+      } else if (!nearBottom && top < scrollTopRef.current) {
         stickyRef.current = false
       }
-      scrollTopRef.current = el.scrollTop
+      scrollTopRef.current = top
+      lastReportedScrollTop = top
       syncTopFrostScrolled(el)
-      setShowScrollButton(!stickyRef.current && !nearBottom)
+      updateShowScrollButton(!stickyRef.current && !nearBottom)
+    }
+    const onScroll = () => {
+      const top = el.scrollTop
+      if (top < lastReportedScrollTop) {
+        stickyRef.current = false
+      }
+      lastReportedScrollTop = top
+      if (scrollCheckRaf === null) {
+        scrollCheckRaf = requestAnimationFrame(runScrollFrame)
+      }
     }
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
-  }, [isMobile, scrollToBottom, syncTopFrostScrolled])
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      if (scrollCheckRaf !== null) {
+        cancelAnimationFrame(scrollCheckRaf)
+      }
+    }
+  }, [isMobile, scrollToBottom, syncTopFrostScrolled, updateShowScrollButton])
 
   // Android 原生键盘动效：动画期间以纯 GPU transform 同步托起输入区与底部消息，静止后无缝移交真实底距以保留原生滚动
   // readOnly 仅用于 Live 通话记录，外部 LiveCallView 已通过 --live-ime-inset 避让键盘，避免双倍扣减
@@ -331,6 +377,7 @@ export const MessageList = ({
     let closeStartShift = 0
     let closeDeltaScroll = 0
     let currentContentLift = 0
+    let cachedGapBelow: number | null = null
     let settleFrame: number | null = null
 
     const getPaddingBottom = () => Number.parseFloat(container.style.paddingBottom) || 0
@@ -381,12 +428,12 @@ export const MessageList = ({
       const safeLift = lift > 0.05 ? lift : 0
       currentContentLift = safeLift
       if (safeLift > 0) {
-        content.style.willChange = 'transform'
-        content.style.transform = `translate3d(0, ${(-safeLift).toFixed(2)}px, 0)`
+        scroll.style.willChange = 'transform'
+        scroll.style.transform = `translate3d(0, ${(-safeLift).toFixed(2)}px, 0)`
       } else {
-        content.style.removeProperty('transform')
+        scroll.style.removeProperty('transform')
         if (mode === 'idle') {
-          content.style.removeProperty('will-change')
+          scroll.style.removeProperty('will-change')
         }
       }
     }
@@ -394,23 +441,27 @@ export const MessageList = ({
     const clearTransforms = () => {
       cancelSettle()
       currentContentLift = 0
+      cachedGapBelow = null
       const footerSlot = footerSlotRef.current
       if (footerSlot) {
         footerSlot.style.removeProperty('transform')
         footerSlot.style.removeProperty('will-change')
       }
-      content.style.removeProperty('transform')
-      content.style.removeProperty('will-change')
+      scroll.style.removeProperty('transform')
+      scroll.style.removeProperty('will-change')
       const btn = scrollButtonRef.current
       if (btn) {
         btn.style.removeProperty('transform')
       }
     }
 
-    /** 键盘动画期间流式内容增高时，实时对齐自然底部并按最新剩余空白重算 GPU 抬升量 */
-    const syncStickyContentForShift = (shift: number) => {
-      followScrollBottom(scroll)
-      const lift = shift > 0.05 ? Math.max(0, shift - getGapBelow()) : 0
+    /** 键盘动画期间按缓存的底距计算 GPU 抬升量，仅在打开起点或流式内容增长时刷新布局读取 */
+    const syncStickyContentForShift = (shift: number, refreshMetrics = false) => {
+      if (refreshMetrics || cachedGapBelow === null) {
+        followScrollBottom(scroll)
+        cachedGapBelow = getGapBelow()
+      }
+      const lift = shift > 0.05 ? Math.max(0, shift - cachedGapBelow) : 0
       setContentLift(lift)
     }
 
@@ -421,9 +472,8 @@ export const MessageList = ({
 
     const applyImeTransforms = (shift: number) => {
       activeShift = shift
-      resetContainerScroll()
       if (followsDuringIme()) {
-        syncStickyContentForShift(shift)
+        syncStickyContentForShift(shift, false)
       } else {
         const lift =
           mode === 'closing' && closeDeltaScroll > 0.5 && closeStartShift > 0.5
@@ -449,9 +499,14 @@ export const MessageList = ({
       resetContainerScroll()
       imeTransitioningRef.current = true
       mode = 'opening'
-      // 编辑态下 .editMask (position: fixed) 挂在 .column 内：禁止给 .column 挂 transform，
-      // 既避免 fixed 遮罩被 transform 劫持错位重建合成层，也保持正在编辑的气泡稳稳停在原位。
+      // 编辑态下保留正在编辑的气泡在原位，不对滚动层施加跟随抬升。
       openSticky = !editingUserMessageRef.current && stickyRef.current
+      if (openSticky) {
+        followScrollBottom(scroll)
+        cachedGapBelow = getGapBelow()
+      } else {
+        cachedGapBelow = null
+      }
       if (footerSlotRef.current) {
         footerSlotRef.current.style.willChange = 'transform'
       }
@@ -461,6 +516,7 @@ export const MessageList = ({
       cancelSettle()
       resetContainerScroll()
       imeTransitioningRef.current = true
+      cachedGapBelow = null
       closeSticky = !editingUserMessageRef.current && stickyRef.current
       const settledPx = getPaddingBottom()
       if (settledPx > 0.5) {
@@ -491,6 +547,7 @@ export const MessageList = ({
       mode = 'idle'
       closeStartShift = 0
       closeDeltaScroll = 0
+      cachedGapBelow = null
       if (shift > 0.5) {
         container.style.paddingBottom = `${shift.toFixed(2)}px`
       } else {
@@ -541,7 +598,7 @@ export const MessageList = ({
       }
       if (followsDuringIme()) {
         resetContainerScroll()
-        syncStickyContentForShift(activeShift)
+        syncStickyContentForShift(activeShift, true)
       }
     }
 
@@ -617,19 +674,22 @@ export const MessageList = ({
     <ScrollToBottomContext.Provider value={scrollToBottom}>
       <ThinkStuckContext.Provider value={reportThinkStuck}>
         <div ref={isMobile ? containerRef : scrollRef} className={styles.container}>
-          <div className={styles.scrollArea}>
+          <div
+            className={styles.scrollArea}
+            data-editing={editingUserMessage ? 'true' : undefined}
+          >
+            <div
+              ref={topFrostRef}
+              className={clsx(styles.topFrost, editingUserMessage && styles.topFrostHidden)}
+              data-read-only={readOnly ? 'true' : undefined}
+              aria-hidden="true"
+            />
             <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
-              <div
-                ref={topFrostRef}
-                className={clsx(styles.topFrost, editingUserMessage && styles.topFrostHidden)}
-                data-read-only={readOnly ? 'true' : undefined}
-                aria-hidden="true"
-              />
               <div
                 ref={contentRef}
                 className={styles.column}
                 data-inset-header={readOnly ? undefined : 'true'}
-                data-long={messages.length > LONG_LIST_THRESHOLD ? 'true' : undefined}
+                data-busy={streaming ? 'true' : undefined}
               >
                 {editingUserMessage ? (
                   <div data-open="true" className={styles.editMask} onClick={cancelUserEdit} />
@@ -641,9 +701,9 @@ export const MessageList = ({
                       sessionId={session.id}
                       message={message}
                       retryUploadId={uploadRetryId}
+                      showParseErrorDetail={session.mode === 'rp'}
                       isFirst={index === 0}
                       isLast={index === lastIndex || index === lastIndex - 1}
-                      busy={streaming}
                       readOnly={readOnly}
                       versions={versions.get(message.id) ?? EMPTY_VERSIONS}
                       onSelectVersion={selectVersion}
@@ -655,7 +715,6 @@ export const MessageList = ({
                       message={message}
                       isLast
                       streaming={streaming}
-                      busy={streaming}
                       readOnly={readOnly}
                       versions={versions.get(message.id) ?? EMPTY_VERSIONS}
                       onSelectVersion={selectVersion}
@@ -667,7 +726,6 @@ export const MessageList = ({
                       message={message}
                       isLast={false}
                       streaming={false}
-                      busy={streaming}
                       readOnly={readOnly}
                       versions={versions.get(message.id) ?? EMPTY_VERSIONS}
                       onSelectVersion={selectVersion}

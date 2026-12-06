@@ -24,6 +24,14 @@
   &:active {
     opacity: 0.88;
   }
+
+  [data-busy='true'] & {
+    cursor: default;
+
+    &:active {
+      opacity: 1;
+    }
+  }
 }
 
 .files {
@@ -169,4 +177,16 @@
   justify-content: flex-end;
   gap: 8px;
   margin: 6px 10px 10px;
+}
+
+[data-perf-tier='low'] [data-chat-bg='true'] .bubble {
+  background-color: rgba(232, 242, 255, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-perf-tier='low'] [data-ds-dark-theme] [data-chat-bg='true'] .bubble {
+  background-color: rgba(38, 44, 62, 0.9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

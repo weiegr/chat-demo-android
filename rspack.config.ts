@@ -20,6 +20,10 @@ const cssLoader = {
   loader: 'builtin:lightningcss-loader',
   options: { targets },
 }
+const pxToRemLoader = {
+  loader: path.resolve(root, 'scripts/px-to-rem-loader.cjs'),
+  options: { rootValue: 16, minPixelValue: 1.5 },
+}
 
 type ConfigOptions = {
   /** 公开 API 的地址，注入为 __API_ORIGIN__ */
@@ -69,8 +73,25 @@ export const createConfig = ({
     parser: { 'css/module': { namedExports: false } },
     generator: { 'css/module': { localIdentName: '[local]-[hash:6]' } },
     rules: [
-      { test: /\.module\.css$/, type: 'css/module', use: [cssLoader] },
-      { test: /\.css$/, exclude: /\.module\.css$/, type: 'css', use: [cssLoader] },
+      {
+        test: /\.module\.css$/,
+        include: path.resolve(root, 'src'),
+        type: 'css/module',
+        use: [cssLoader, pxToRemLoader],
+      },
+      {
+        test: /\.css$/,
+        exclude: /\.module\.css$/,
+        include: path.resolve(root, 'src'),
+        type: 'css',
+        use: [cssLoader, pxToRemLoader],
+      },
+      {
+        test: /\.css$/,
+        exclude: path.resolve(root, 'src'),
+        type: 'css',
+        use: [cssLoader],
+      },
       {
         test: /\.(j|t)sx?$/,
         exclude: /[\\/]node_modules[\\/]/,

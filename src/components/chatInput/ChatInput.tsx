@@ -4,12 +4,19 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ChangeEvent,
+  type ClipboardEvent,
+  type ClipboardEventHandler,
+  type FocusEventHandler,
   type MutableRefObject,
+  type ReactNode,
   type Ref,
+  type RefObject,
 } from 'react'
+import { flushSync } from 'react-dom'
 import {
   IconCameraOutline20,
   IconCheckOutline16,
@@ -29,7 +36,12 @@ import {
   resolveModeModel,
   useSettings,
 } from '../../services/settings.js'
-import { computeImeShift, subscribeImeMotion } from '../../app/imeMotion.js'
+import {
+  bindImeSettledVar,
+  computeImeShift,
+  getImeMotionState,
+  subscribeImeMotion,
+} from '../../app/imeMotion.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { editMessage, sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -50,7 +62,7 @@ import { stopReadAloud } from '../../services/speech/readAloud.js'
 import { IconButton } from '../base/IconButton.js'
 import { Menu } from '../base/Menu.js'
 import { ensureApiKey } from '../settings/settingsDialogState.js'
-import { dismissKeyboard } from '../sider/mobileSiderState.js'
+import { dismissKeyboard, isKeyboardOpen } from '../sider/mobileSiderState.js'
 import { DragMask, useFileDrop } from './DragMask.js'
 import { showToast } from '../base/toastState.js'
 import { ACCEPT, useUploads } from '../../services/attachments.js'
@@ -67,8 +79,7 @@ import { DraftAttachments } from './DraftAttachments.js'
 import { useAudioInput } from './useAudioInput.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { useVideoInput } from './useVideoInput.js'
-import { VoiceButton } from './VoiceButton.js'
-import { Spectrum } from './Spectrum.js'
+import { VoiceButton, VoiceInputSurface } from './VoiceButton.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
 
@@ -133,6 +144,53 @@ export const ChatInput = memo(function ChatInput({
   )
 })
 
+/**
+ * 独立订阅当前草稿文本：连续打字只重渲染文本框自身，
+ * 避免外层 1000+ 行 Input 及其附件/模式栏/隐藏面板随每次按键整棵重渲染。
+ */
+const DraftTextarea = memo(function DraftTextarea({
+  draftKey,
+  inputRef,
+  autoFocus,
+  disabled,
+  onSend,
+  onFocus,
+  onBlur,
+  onPaste,
+  children,
+}: {
+  draftKey: string | null
+  inputRef: RefObject<HTMLTextAreaElement>
+  autoFocus?: boolean
+  disabled?: boolean
+  onSend: () => void
+  onFocus: FocusEventHandler<HTMLTextAreaElement>
+  onBlur: FocusEventHandler<HTMLTextAreaElement>
+  onPaste: ClipboardEventHandler<HTMLTextAreaElement>
+  children?: ReactNode
+}) {
+  const value = useDrafts((state) => state.drafts.get(draftKey)?.text ?? '')
+  const handleTextChange = useCallback(
+    (next: string) => setDraftText(draftKey, next),
+    [draftKey]
+  )
+  return (
+    <ChatTextarea
+      inputRef={inputRef}
+      value={value}
+      autoFocus={autoFocus}
+      disabled={disabled}
+      onTextChange={handleTextChange}
+      onSend={onSend}
+      onFocus={onFocus}
+      onBlur={onBlur}
+      onPaste={onPaste}
+    >
+      {children}
+    </ChatTextarea>
+  )
+})
+
 const Input = ({
   sessionId,
   onStartCall,
@@ -145,9 +203,11 @@ const Input = ({
   const draftKey = activeEdit
     ? getEditDraftKey(activeEdit.sessionId, activeEdit.messageId)
     : sessionId
-  const draft = useDrafts((state) => state.drafts.get(draftKey) ?? EMPTY_DRAFT)
-  const { text, attachments } = draft
-  const setText = (value: string) => setDraftText(draftKey, value)
+  const hasText = useDrafts((state) => Boolean(state.drafts.get(draftKey)?.text.trim()))
+  const attachments = useDrafts(
+    (state) => state.drafts.get(draftKey)?.attachments ?? EMPTY_DRAFT.attachments
+  )
+  const draftVideo = useDrafts((state) => state.drafts.get(draftKey)?.video)
   const globalMode = useSettings((state) => state.chatMode)
   const rpModel = useSettings((state) => state.rpModel)
   const sessionMode = useChatStore((state) =>
@@ -168,9 +228,9 @@ const Input = ({
     audio.failure && attachments.some((item) => item.id === audio.failure?.id)
       ? audio.failure
       : null
-  const videoBlocked = !videoAllowed && Boolean(draft.video)
+  const videoBlocked = !videoAllowed && Boolean(draftVideo)
   const videoAudioFailed =
-    videoAudioEnabled && draft.video && video.audioFailureId === draft.video.id
+    videoAudioEnabled && draftVideo && video.audioFailureId === draftVideo.id
   const draftOptions = { useOcrModel, videoAllowed, audioAllowed, existingFiles: activeEdit?.files }
 
   useEffect(() => {
@@ -180,30 +240,60 @@ const Input = ({
   }, [useOcrModel, attachments.length, draftKey])
 
   const draftReady = useUploads(
-    (state) => prepareDraftMessage(draft, state.tasks, draftOptions) !== null
+    (state) =>
+      prepareDraftMessage(
+        { text: hasText ? 'x' : '', attachments, video: draftVideo },
+        state.tasks,
+        draftOptions
+      ) !== null
   )
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
   )
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
+  const rootRef = useRef<HTMLDivElement>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const videoInputRef = useRef<HTMLInputElement>(null)
   const albumInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+
+  useLayoutEffect(() => {
+    if (!isMobile) {
+      return
+    }
+    return bindImeSettledVar(rootRef.current)
+  }, [isMobile])
+  const mountedRef = useRef(false)
   const attachPanelRef = useRef<HTMLDivElement>(null)
+  const attachPanelInnerRef = useRef<HTMLDivElement>(null)
+  const trailingSlotRef = useRef<HTMLDivElement>(null)
   const attachDismissCleanupRef = useRef<(() => void) | null>(null)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
   const [attachDismissMode, setAttachDismissMode] = useState<'idle' | 'to-ime'>('idle')
   const [inputFocused, setInputFocused] = useState(false)
   const [desktopAttachMenuOpen, setDesktopAttachMenuOpen] = useState(false)
   const [galleryGranted, setGalleryGranted] = useState(
-    () => getAndroidHost()?.hasGalleryPermission?.() ?? false
+    () => isMobile && (getAndroidHost()?.hasGalleryPermission?.() ?? false)
   )
-  const [recentPhotos, setRecentPhotos] = useState<RecentPhotoItem[]>([])
+  const [recentPhotos, setRecentPhotos] = useState<RecentPhotoItem[] | null>(null)
   const [pendingPhotoId, setPendingPhotoId] = useState<string | null>(null)
   const [mediaAttachmentMap, setMediaAttachmentMap] = useState<Record<string, string>>({})
+
+  useLayoutEffect(() => {
+    const panel = attachPanelRef.current
+    const inner = attachPanelInnerRef.current
+    if (!panel || !inner) {
+      return
+    }
+    // 内容以自然高度排版；展开时只改变外框高度，不逐帧重新计算网格的固有尺寸。
+    const observer = new ResizeObserver(() => {
+      panel.style.setProperty('--attach-content-height', `${inner.offsetHeight}px`)
+    })
+    observer.observe(inner, { box: 'border-box' })
+    return () => observer.disconnect()
+  }, [isMobile])
 
   const clearAttachToImeStyles = (panel: HTMLDivElement | null) => {
     if (!panel) {
@@ -278,10 +368,7 @@ const Input = ({
       finished = true
       cleanupAll()
       clearAttachToImeStyles(panel)
-      // 交还 idle 时先钉住过渡：此刻面板高度已是 0，但 grid-template-rows 还是
-      // minmax(0,1fr)，允许过渡的话 0fr 会以内容高度为起点补一段动画，
-      // 面板先弹回满高再塌下去，把输入区顶起一次（观感上整屏闪一下）。
-      // 过渡在下次展开时恢复。
+      // 交还关闭态时避免从键盘接管的高度再补一段 CSS 退场动画。
       panel.style.transition = 'none'
       setAttachDismissMode('idle')
       attachDismissCleanupRef.current = null
@@ -393,6 +480,13 @@ const Input = ({
     }
   }, [cancelAttachToIme])
 
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+    }
+  }, [])
+
   useEffect(() => () => cancelAttachToIme(), [cancelAttachToIme])
 
   const editingId = activeEdit?.messageId
@@ -410,26 +504,62 @@ const Input = ({
   }, [editingId, closeAttachMenu])
 
   useEffect(() => {
-    const handlePermission = (event: Event) => {
-      const granted = Boolean((event as CustomEvent<{ granted?: boolean }>).detail?.granted)
-      setGalleryGranted(granted)
-      if (granted) {
-        getAndroidHost()?.requestRecentPhotos?.(RECENT_PHOTOS_LIMIT)
-      }
+    const host = getAndroidHost()
+    if (!isMobile || !host?.requestRecentPhotos) {
+      return
     }
-    const handleRecentPhotos = (event: Event) => {
-      const photos = (event as CustomEvent<RecentPhotoItem[] | undefined>).detail
-      if (Array.isArray(photos)) {
+    let revision = 0
+    const handleRecentPhotos = async (event: Event) => {
+      const result = (event as CustomEvent<{ granted: boolean; photos: RecentPhotoItem[] }>).detail
+      if (!attachMenuOpen || document.hidden || !Array.isArray(result?.photos)) {
+        return
+      }
+      const { granted, photos } = result
+      const current = ++revision
+      setGalleryGranted(granted)
+      // 照片列表先就绪；首次缩略图的解码与纹理上传留到面板展开后。
+      if (photos.length > 0) {
+        const reveal = attachPanelRef.current
+          ?.getAnimations?.()
+          .find(
+            (animation) =>
+              'transitionProperty' in animation && animation.transitionProperty === 'height'
+          )
+        if (reveal) {
+          await reveal.finished.catch(() => {})
+        }
+      }
+      if (current === revision && !document.hidden) {
         setRecentPhotos(photos)
       }
     }
-    window.addEventListener('android-gallery-permission', handlePermission)
-    window.addEventListener('android-recent-photos', handleRecentPhotos)
-    return () => {
-      window.removeEventListener('android-gallery-permission', handlePermission)
-      window.removeEventListener('android-recent-photos', handleRecentPhotos)
+    const refresh = () => host.requestRecentPhotos?.(RECENT_PHOTOS_LIMIT)
+    const onVisibilityChange = () => {
+      if (document.hidden) {
+        revision++
+        setRecentPhotos(null)
+      } else if (attachMenuOpen) {
+        refresh()
+      } else {
+        setGalleryGranted(host.hasGalleryPermission?.() ?? false)
+      }
     }
-  }, [])
+    // 先让加号和面板绘制第一帧，再向原生端请求轻量的照片列表。
+    let frame = 0
+    if (attachMenuOpen) {
+      frame = requestAnimationFrame(() => {
+        frame = requestAnimationFrame(refresh)
+      })
+    }
+    window.addEventListener('android-recent-photos', handleRecentPhotos)
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => {
+      revision++
+      cancelAnimationFrame(frame)
+      window.removeEventListener('android-recent-photos', handleRecentPhotos)
+      document.removeEventListener('visibilitychange', onVisibilityChange)
+    }
+  }, [isMobile, attachMenuOpen])
 
   useEffect(() => {
     if (!isMobile || !attachMenuOpen) {
@@ -489,19 +619,18 @@ const Input = ({
 
   const toggleAttachMenu = () => {
     cancelAttachToIme()
-    const next = !attachMenuOpen
-    if (next) {
-      // 恢复 finish() 钉住的过渡，让展开动画生效；此刻面板高度为 0，恢复不会补出多余动画
-      attachPanelRef.current?.style.removeProperty('transition')
-      dismissKeyboard()
-      const host = getAndroidHost()
-      const granted = host?.hasGalleryPermission?.() ?? false
-      setGalleryGranted(granted)
-      if (granted) {
-        host?.requestRecentPhotos?.(RECENT_PHOTOS_LIMIT)
+    if (!attachMenuOpen) {
+      const ime = getImeMotionState()
+      if (
+        document.activeElement === textareaRef.current ||
+        ime.opening ||
+        ime.raise > 0 ||
+        document.documentElement.dataset.imeOpen === 'true'
+      ) {
+        dismissKeyboard()
       }
     }
-    setAttachMenuOpen(next)
+    setAttachMenuOpen(!attachMenuOpen)
   }
   const toggleRecentPhoto = async (photo: RecentPhotoItem) => {
     if (useChatStore.getState().importingHistory || !ensureApiKey()) {
@@ -573,7 +702,7 @@ const Input = ({
     const current = getDraft(draftKey).text
     const start = textarea?.selectionStart ?? current.length
     const end = textarea?.selectionEnd ?? current.length
-    setText(current.slice(0, start) + transcript + current.slice(end))
+    setDraftText(draftKey, current.slice(0, start) + transcript + current.slice(end))
     requestAnimationFrame(() => {
       textarea?.focus({ preventScroll: true })
       textarea?.setSelectionRange(start + transcript.length, start + transcript.length)
@@ -592,17 +721,43 @@ const Input = ({
     [cancelVoice]
   )
 
-  // 移动端录音时用频谱替代输入框内容
-  const recording = voice.status === 'recording'
+  const voiceActive = voice.status !== 'idle'
   const processingAudio =
     audio.status !== null || (video.status !== null && video.status.phase !== 'frames')
+
+  useEffect(() => {
+    if (streaming || processingAudio) {
+      cancelVoice()
+    }
+  }, [streaming, processingAudio, cancelVoice])
+
+  const toggleVoiceMode = () => {
+    if (voiceActive) {
+      // 在这次点击内恢复可聚焦的文本框，让系统键盘直接弹出；麦克风释放延后，避免阻塞弹键盘首帧。
+      flushSync(() => cancelVoice({ deferRelease: true }))
+      textareaRef.current?.focus({ preventScroll: true })
+      return
+    }
+    if (
+      useChatStore.getState().importingHistory ||
+      audio.isProcessing() ||
+      video.isProcessing() ||
+      !ensureApiKey()
+    ) {
+      return
+    }
+    const hadKeyboard = isMobile && isKeyboardOpen()
+    closeAttachMenu()
+    dismissKeyboard()
+    void voice.prepare({ waitForImeHide: hadKeyboard })
+  }
 
   const parallaxPaused =
     inputFocused ||
     attachMenuOpen ||
     attachDismissMode !== 'idle' ||
     desktopAttachMenuOpen ||
-    voice.status !== 'idle'
+    voiceActive
 
   useEffect(() => {
     onParallaxPauseChange?.(parallaxPaused)
@@ -664,6 +819,36 @@ const Input = ({
     }
   }
   const send = () => void sendWithMedia()
+  const sendRef = useRef(send)
+  sendRef.current = send
+  const handleTextareaSend = useCallback(() => sendRef.current(), [])
+  const focusHandlerRef = useRef<() => void>(() => {})
+  focusHandlerRef.current = () => {
+    if (onParallaxPauseChange) {
+      setInputFocused(true)
+    }
+    if (isMobile && attachMenuOpen) {
+      dismissAttachToKeyboard()
+    }
+  }
+  const handleTextareaFocus = useCallback(() => focusHandlerRef.current(), [])
+  const handleTextareaBlur = useCallback(() => {
+    if (onParallaxPauseChange) {
+      setInputFocused(false)
+    }
+  }, [onParallaxPauseChange])
+  const pasteHandlerRef = useRef<(event: ClipboardEvent<HTMLTextAreaElement>) => void>(() => {})
+  pasteHandlerRef.current = (event) => {
+    const files = Array.from(event.clipboardData.files)
+    if (files.length > 0) {
+      event.preventDefault()
+      acceptFiles(files)
+    }
+  }
+  const handleTextareaPaste = useCallback<ClipboardEventHandler<HTMLTextAreaElement>>(
+    (event) => pasteHandlerRef.current(event),
+    []
+  )
 
   const hasNativeGallery = Boolean(getAndroidHost())
   const fileAction = {
@@ -699,29 +884,55 @@ const Input = ({
     label: t('attachCamera'),
     onClick: openCamera,
   }
-  const attachActions = [
-    activeEdit ? cameraAction : (videoAction ?? cameraAction),
-    {
-      key: 'gallery',
-      icon: <IconImageOutline20 />,
-      label: t('attachAlbum'),
-      onClick: () => openPicker('gallery', albumInputRef.current),
-    },
-    fileAction,
-    ...(activeEdit && videoAction ? [videoAction] : []),
-    ...(callAction ? [callAction] : []),
-  ]
+  const galleryAction = {
+    key: 'gallery',
+    icon: <IconImageOutline20 />,
+    label: t('attachAlbum'),
+    onClick: () => openPicker('gallery', albumInputRef.current),
+  }
+  const primaryIsVideo = !activeEdit && videoAction !== null
+  const primaryAction = primaryIsVideo ? videoAction : cameraAction
+  const trailingAction = activeEdit ? videoAction : callAction
+  const trailingKind =
+    trailingAction === null ? null : trailingAction.key === 'video' ? 'video' : 'call'
+  const showTrailing = trailingKind !== null
+  // 切换模式收起第 4 张卡期间保留切换前的图标与文案，避免退场中途闪变
+  const [shownTrailingKind, setShownTrailingKind] = useState<'call' | 'video'>(
+    trailingKind ?? (activeEdit ? 'video' : 'call')
+  )
+
+  useEffect(() => {
+    if (trailingKind !== null) {
+      setShownTrailingKind(trailingKind)
+    }
+  }, [trailingKind])
+
+  useLayoutEffect(() => {
+    if (trailingSlotRef.current) {
+      trailingSlotRef.current.inert = !showTrailing
+    }
+  }, [isMobile, showTrailing])
+
+  const trailingDisplay =
+    shownTrailingKind === 'video'
+      ? { icon: <IconVideoOutline20 />, label: t('attachVideo') }
+      : { icon: <IconPhoneOutline20 />, label: t('liveCall') }
 
   return (
-    <div data-composer-shell="true" className={clsx(styles.root, activeEdit && styles.rootEditing)}>
+    <div
+      ref={rootRef}
+      data-composer-shell="true"
+      className={clsx(styles.root, activeEdit && styles.rootEditing)}
+    >
       <div
         className={clsx(
           styles.wrapper,
           sessionId === null ? styles.home : styles.session,
-          activeEdit && styles.editing
+          activeEdit && styles.editing,
+          voiceActive && styles.voiceActive
         )}
         onClick={(event) => {
-          if (event.target === event.currentTarget) {
+          if (!voiceActive && event.target === event.currentTarget) {
             textareaRef.current?.focus({ preventScroll: true })
           }
         }}
@@ -744,8 +955,9 @@ const Input = ({
           sessionId={sessionId}
           existingFiles={activeEdit?.files}
           existingVideo={activeEdit?.video}
-          video={draft.video}
+          video={draftVideo}
           useOcrModel={useOcrModel}
+          showParseErrorDetail={activeMode === 'rp'}
           videoAllowed={videoAllowed}
           onRetry={retryFile}
           onRemove={removeFile}
@@ -814,30 +1026,28 @@ const Input = ({
           </div>
         ) : null}
         {videoBlocked ? <div className={styles.videoStatus}>{t('videoEnableToSend')}</div> : null}
-        <ChatTextarea
+        <DraftTextarea
+          draftKey={draftKey}
           inputRef={textareaRef}
-          value={text}
           autoFocus={!isMobile}
           disabled={importingHistory}
-          onTextChange={setText}
-          onSend={send}
-          onFocus={() => {
-            setInputFocused(true)
-            if (isMobile && attachMenuOpen) {
-              dismissAttachToKeyboard()
-            }
-          }}
-          onBlur={() => setInputFocused(false)}
-          onPaste={(event) => {
-            const files = Array.from(event.clipboardData.files)
-            if (files.length > 0) {
-              event.preventDefault()
-              acceptFiles(files)
-            }
-          }}
+          onSend={handleTextareaSend}
+          onFocus={handleTextareaFocus}
+          onBlur={handleTextareaBlur}
+          onPaste={handleTextareaPaste}
         >
-          {recording && isMobile ? <Spectrum getAnalyser={voice.getAnalyser} /> : null}
-        </ChatTextarea>
+          {voice.status !== 'idle' ? (
+            <VoiceInputSurface
+              status={voice.status}
+              seconds={voice.seconds}
+              disabled={importingHistory || streaming || processingAudio}
+              getAnalyser={voice.getAnalyser}
+              onStart={voice.start}
+              onFinish={voice.finish}
+              onDiscard={voice.discard}
+            />
+          ) : null}
+        </DraftTextarea>
         <div ref={controlsParallaxRef} className={styles.functionRow}>
           <ChatModeToggles mode={activeMode} />
           <div className={styles.right}>
@@ -932,7 +1142,7 @@ const Input = ({
               >
                 <IconStopFill16 />
               </button>
-            ) : voice.status === 'idle' && canSend ? (
+            ) : canSend ? (
               <button
                 type="button"
                 className={styles.sendButton}
@@ -943,23 +1153,10 @@ const Input = ({
               </button>
             ) : processingAudio ? null : (
               <VoiceButton
-                status={voice.status}
+                active={voiceActive}
                 mobile={isMobile}
                 disabled={!voice.available}
-                seconds={voice.seconds}
-                onClick={() => {
-                  if (
-                    voice.status !== 'idle' ||
-                    (!useChatStore.getState().importingHistory &&
-                      !audio.isProcessing() &&
-                      !video.isProcessing() &&
-                      ensureApiKey())
-                  ) {
-                    setAttachMenuOpen(false)
-                    cancelAttachToIme()
-                    void voice.toggle()
-                  }
-                }}
+                onClick={toggleVoiceMode}
               />
             )}
           </div>
@@ -975,79 +1172,155 @@ const Input = ({
             attachDismissMode === 'to-ime' && styles.attachPanelToIme
           )}
           data-open={attachMenuOpen ? 'true' : undefined}
+          data-attach-to-ime={attachDismissMode === 'to-ime' ? 'true' : undefined}
           aria-hidden={!attachMenuOpen}
         >
-          <div className={styles.attachPanelClip}>
-            <div className={styles.attachPanelInner}>
-              {hasNativeGallery ? (
-                !galleryGranted ? (
-                  <div className={styles.permissionBanner}>
-                    <span className={styles.permissionText}>{t('recentPhotosGrant')}</span>
-                    <button
-                      type="button"
-                      className={styles.permissionButton}
-                      onClick={() => getAndroidHost()?.requestGalleryPermission?.()}
-                    >
-                      {t('grantAccess')}
-                    </button>
-                  </div>
-                ) : recentPhotos.length > 0 ? (
-                  <div className={styles.recentSection}>
-                    <div className={styles.recentTitle}>{t('recentPhotosTitle')}</div>
-                    <div className={styles.recentPhotosBar}>
-                      {recentPhotos.map((photo) => {
-                        const mappedId = mediaAttachmentMap[photo.id]
-                        const selected = Boolean(
-                          mappedId && attachments.some((item) => item.id === mappedId)
-                        )
-                        const loading = pendingPhotoId === photo.id
-                        return (
-                          <button
-                            key={photo.id}
-                            type="button"
-                            className={clsx(
-                              styles.recentPhoto,
-                              selected && styles.recentPhotoSelected
-                            )}
-                            aria-pressed={selected}
-                            aria-label={photo.name}
-                            disabled={loading}
-                            onClick={() => void toggleRecentPhoto(photo)}
-                          >
-                            <img src={photo.thumb || photo.url} alt={photo.name} loading="lazy" />
-                            <span
-                              className={clsx(
-                                styles.recentPhotoCheck,
-                                selected && styles.recentPhotoCheckActive
-                              )}
-                            >
-                              {selected ? <IconCheckOutline16 /> : null}
-                            </span>
-                          </button>
-                        )
-                      })}
-                    </div>
-                  </div>
-                ) : null
-              ) : null}
-              <div
-                className={clsx(
-                  styles.attachGrid,
-                  attachActions.length === 4 && styles.attachGridFourColumns
-                )}
-              >
-                {attachActions.map((item) => (
+          <div ref={attachPanelInnerRef} className={styles.attachPanelInner}>
+            {hasNativeGallery && (attachMenuOpen || attachDismissMode !== 'idle') ? (
+              !galleryGranted ? (
+                <div className={styles.permissionBanner}>
+                  <span className={styles.permissionText}>{t('recentPhotosGrant')}</span>
                   <button
-                    key={item.key}
+                    type="button"
+                    className={styles.permissionButton}
+                    onClick={() => getAndroidHost()?.requestGalleryPermission?.()}
+                  >
+                    {t('grantAccess')}
+                  </button>
+                </div>
+              ) : recentPhotos?.length !== 0 ? (
+                <div className={styles.recentSection}>
+                  <div className={styles.recentTitle}>{t('recentPhotosTitle')}</div>
+                  <div className={styles.recentPhotosBar} aria-busy={recentPhotos === null}>
+                    {recentPhotos === null &&
+                      [0, 1, 2, 3].map((slot) => (
+                        <span key={slot} className={styles.recentPhoto} aria-hidden="true" />
+                      ))}
+                    {recentPhotos?.map((photo) => {
+                      const mappedId = mediaAttachmentMap[photo.id]
+                      const selected = Boolean(
+                        mappedId && attachments.some((item) => item.id === mappedId)
+                      )
+                      const loading = pendingPhotoId === photo.id
+                      return (
+                        <button
+                          key={photo.id}
+                          type="button"
+                          className={clsx(
+                            styles.recentPhoto,
+                            selected && styles.recentPhotoSelected
+                          )}
+                          aria-pressed={selected}
+                          aria-label={photo.name}
+                          disabled={loading}
+                          onClick={() => void toggleRecentPhoto(photo)}
+                        >
+                          <img
+                            src={photo.thumb}
+                            alt={photo.name}
+                            loading="lazy"
+                            decoding="async"
+                            onError={() =>
+                              setRecentPhotos(
+                                (current) =>
+                                  current?.filter((item) => item.thumb !== photo.thumb) ?? null
+                              )
+                            }
+                          />
+                          <span
+                            className={clsx(
+                              styles.recentPhotoCheck,
+                              selected && styles.recentPhotoCheckActive
+                            )}
+                          >
+                            {selected ? <IconCheckOutline16 /> : null}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                </div>
+              ) : null
+            ) : null}
+            <div className={styles.attachGrid}>
+              <button
+                type="button"
+                className={styles.attachCard}
+                disabled={importingHistory}
+                onClick={primaryAction.onClick}
+              >
+                <span className={clsx(styles.attachCardIcon, styles.attachSwapStack)}>
+                  <span
+                    aria-hidden={!primaryIsVideo}
+                    className={clsx(
+                      styles.attachSwapItem,
+                      primaryIsVideo ? styles.attachSwapActive : styles.attachSwapExitUp
+                    )}
+                  >
+                    <IconVideoOutline20 />
+                  </span>
+                  <span
+                    aria-hidden={primaryIsVideo}
+                    className={clsx(
+                      styles.attachSwapItem,
+                      primaryIsVideo ? styles.attachSwapExitDown : styles.attachSwapActive
+                    )}
+                  >
+                    <IconCameraOutline20 />
+                  </span>
+                </span>
+                <span className={clsx(styles.attachCardLabel, styles.attachSwapStack)}>
+                  <span
+                    aria-hidden={!primaryIsVideo}
+                    className={clsx(
+                      styles.attachSwapItem,
+                      primaryIsVideo ? styles.attachSwapActive : styles.attachSwapExitUp
+                    )}
+                  >
+                    {t('attachVideo')}
+                  </span>
+                  <span
+                    aria-hidden={primaryIsVideo}
+                    className={clsx(
+                      styles.attachSwapItem,
+                      primaryIsVideo ? styles.attachSwapExitDown : styles.attachSwapActive
+                    )}
+                  >
+                    {t('attachCamera')}
+                  </span>
+                </span>
+              </button>
+              {[galleryAction, fileAction].map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  className={styles.attachCard}
+                  disabled={importingHistory}
+                  onClick={item.onClick}
+                >
+                  <span className={styles.attachCardIcon}>{item.icon}</span>
+                  <span className={styles.attachCardLabel}>{item.label}</span>
+                </button>
+              ))}
+              <div
+                ref={trailingSlotRef}
+                className={clsx(
+                  styles.attachTrailingSlot,
+                  !showTrailing && styles.attachTrailingSlotHidden
+                )}
+                aria-hidden={!showTrailing}
+              >
+                <div className={styles.attachTrailingInner}>
+                  <button
                     type="button"
                     className={styles.attachCard}
-                    disabled={importingHistory}
-                    onClick={item.onClick}
+                    disabled={importingHistory || !showTrailing}
+                    onClick={() => trailingAction?.onClick()}
                   >
-                    <span className={styles.attachCardIcon}>{item.icon}</span>
-                    <span className={styles.attachCardLabel}>{item.label}</span>
+                    <span className={styles.attachCardIcon}>{trailingDisplay.icon}</span>
+                    <span className={styles.attachCardLabel}>{trailingDisplay.label}</span>
                   </button>
-                ))}
+                </div>
               </div>
             </div>
           </div>

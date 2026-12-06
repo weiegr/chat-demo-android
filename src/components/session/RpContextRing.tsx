@@ -1,4 +1,3 @@
-import clsx from 'clsx'
 import { useEffect, useId, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslate } from '../../i18n/index.js'
@@ -6,28 +5,12 @@ import { useAnchoredPosition } from '../base/anchored.js'
 import { useRpContextPercent } from './RpContextProgress.js'
 import styles from './RpContextRing.module.css'
 
-export const RpContextRing = ({
-  mobile = false,
-  lightTone = false,
-}: {
-  mobile?: boolean
-  lightTone?: boolean
-}) => {
+export const RpContextRing = ({ mobile = false }: { mobile?: boolean }) => {
   const percent = useRpContextPercent()
-  return percent === undefined ? null : (
-    <Ring percent={percent} mobile={mobile} lightTone={lightTone} />
-  )
+  return percent === undefined ? null : <Ring percent={percent} mobile={mobile} />
 }
 
-const Ring = ({
-  percent,
-  mobile,
-  lightTone,
-}: {
-  percent: number
-  mobile: boolean
-  lightTone: boolean
-}) => {
+const Ring = ({ percent, mobile }: { percent: number; mobile: boolean }) => {
   const t = useTranslate()
   const label = t('rpContextTokens', { percent: Math.round(percent) })
   const id = useId()
@@ -64,7 +47,7 @@ const Ring = ({
       <button
         type="button"
         ref={anchorRef}
-        className={clsx(mobile ? styles.mobile : styles.button, lightTone && styles.lightTone)}
+        className={mobile ? styles.mobile : styles.button}
         aria-label={label}
         aria-expanded={open}
         aria-controls={open ? id : undefined}

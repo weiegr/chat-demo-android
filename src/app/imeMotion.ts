@@ -68,12 +68,29 @@ const state: ImeMotionState = {
 /** 未经中间帧过渡、单步 end 跳变超过该阈值（CSS px）时启用短促 GPU 兜底过渡 */
 const SMOOTH_SETTLE_JUMP_THRESHOLD = 16
 
-const syncSettledCssVar = (settledShift: number) => {
-  const root = document.documentElement
+const applyImeSettledVar = (element: HTMLElement, settledShift: number) => {
   if (settledShift > 0.5) {
-    root.style.setProperty('--ime-settled', `${settledShift.toFixed(1)}px`)
+    element.style.setProperty('--ime-settled', `${settledShift.toFixed(1)}px`)
   } else {
-    root.style.removeProperty('--ime-settled')
+    element.style.removeProperty('--ime-settled')
+  }
+}
+
+/** 仅在需要感知键盘落定高度的局部容器上写入 --ime-settled，避免改写 <html> 引发全文档样式重算 */
+export const bindImeSettledVar = (element: HTMLElement | null): (() => void) => {
+  if (!element) {
+    return () => {}
+  }
+  ensureBridgeInstalled()
+  applyImeSettledVar(element, state.settled)
+  const unsubscribe = subscribeImeMotion((phase, ime) => {
+    if (phase === 'end') {
+      applyImeSettledVar(element, ime.settled)
+    }
+  })
+  return () => {
+    unsubscribe()
+    element.style.removeProperty('--ime-settled')
   }
 }
 
@@ -125,7 +142,6 @@ const bridge: NativeImeBridge = {
     state.opening = Boolean(visible)
     state.targetRaise = safeRaise
     state.smoothSettle = Math.abs(nextShift - prevShift) > SMOOTH_SETTLE_JUMP_THRESHOLD
-    syncSettledCssVar(nextShift)
     notify('end')
     if (visible && !wasSettled) {
       window.dispatchEvent(new Event('android-ime-shown'))
@@ -159,7 +175,6 @@ const ensureBridgeInstalled = () => {
       state.settled = initialShift
       state.opening = true
       state.targetRaise = initialRaise
-      syncSettledCssVar(initialShift)
     }
   }
 }

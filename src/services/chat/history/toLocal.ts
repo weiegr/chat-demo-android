@@ -417,6 +417,7 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
     title: file.title ?? '',
     createdAt: time(file.inserted_at),
     updatedAt: time(file.updated_at),
+    ...(file.pinned ? { pinned: true } : {}),
     ...(file.mode ? { mode: file.mode } : {}),
     ...(file.origin ? { origin: file.origin } : {}),
     ...(file.api_demo_live_memory && {

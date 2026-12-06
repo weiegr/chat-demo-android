@@ -2,9 +2,11 @@ package xyz.app566512.apidemo;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.content.ActivityNotFoundException;
 import android.app.DownloadManager;
 import android.content.ClipData;
+import android.content.ContentResolver;
 import android.content.ContentUris;
 import android.content.ContentValues;
 import android.content.Context;
@@ -68,6 +70,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.json.JSONArray;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.BufferedOutputStream;
@@ -83,6 +86,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -105,14 +109,17 @@ public class MainActivity extends Activity {
     private static final String PROXY_PATH = "/__android_proxy__";
     private static final String PREF_IME_LAYOUT = "ime_layout_prefs";
     private static final String KEY_LAST_IME_RAISE_CSS = "last_ime_raise_css";
+    private static final String PREF_THEME_LAYOUT = "theme_layout_prefs";
+    private static final String KEY_DARK_BG_COLOR = "dark_bg_color";
+    private static final int APP_BG_COLOR_DARK = 0xFF18181A;
     /** 弹出动画前瞻时间（ms），温和抵消 WebView 跨进程渲染上屏的 ~2 帧延迟 */
     private static final float IME_OPEN_LEAD_MS = 18f;
     /** 弹出前瞻速度上限（css px / ms）与单帧前瞻偏移上限（css px），防止中途打断或跳帧时冲过头再回砸 */
     private static final float MAX_IME_LEAD_VEL = 2.4f;
     private static final float MAX_IME_OPEN_LEAD_PX = 36f;
-    /** 非动画 Insets 确认延迟（ms），避免 120Hz 下 onApplyWindowInsets 早于 onPrepare 1~3 帧到达时提前闪现回原位 */
-    private static final long NON_ANIM_INSETS_DELAY_MS = 56L;
-    private static final long IME_ANIM_WATCHDOG_MS = 800L;
+    /** 非动画 Insets 确认延迟（ms），避免 120Hz 下 onApplyWindowInsets 早于 onPrepare 1~2 帧到达时提前闪现回原位 */
+    private static final long NON_ANIM_INSETS_DELAY_MS = 28L;
+    private static final long IME_ANIM_WATCHDOG_MS = 450L;
     /** 陀螺仪/重力融合姿态推送最小间隔（ns），约 60Hz 节流以兼顾顺滑与功耗 */
     private static final long TILT_DISPATCH_INTERVAL_NS = 16_000_000L;
     private static final int REQ_FILE_CHOOSER = 1001;
@@ -125,7 +132,7 @@ public class MainActivity extends Activity {
 
     private final ExecutorService mediaExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final Map<String, Uri> recentMediaUris = new ConcurrentHashMap<>();
+    private volatile Map<String, Uri> recentMediaUris = Collections.emptyMap();
     private final Map<Integer, ActiveExportSession> activeExports = new ConcurrentHashMap<>();
     private final VideoAudio videoAudio = new VideoAudio();
 
@@ -153,12 +160,14 @@ public class MainActivity extends Activity {
     private Sensor tiltSensor;
     private boolean tiltSensorRequested = false;
     private boolean tiltSensorRegistered = false;
+    private boolean tiltDispatchInFlight = false;
     private long lastTiltDispatchNs = 0L;
+    private int cachedWebViewMajorVersion = -1;
     private final float[] tiltRotationMatrix = new float[9];
     private final SensorEventListener tiltSensorListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
-            if (event == null || event.values == null || event.values.length < 3 || webView == null) {
+            if (event == null || event.values == null || event.values.length < 3 || webView == null || tiltDispatchInFlight) {
                 return;
             }
             long nowNs = System.nanoTime();
@@ -218,7 +227,8 @@ public class MainActivity extends Activity {
                     roll,
                     pitch
             );
-            webView.evaluateJavascript(js, null);
+            tiltDispatchInFlight = true;
+            webView.evaluateJavascript(js, value -> tiltDispatchInFlight = false);
         }
 
         @Override
@@ -241,6 +251,7 @@ public class MainActivity extends Activity {
     private int safeTopCss = 24;
     private int safeBottomCss = 0;
     private int lastNavBottomPx = 0;
+    private float lastDispatchedSystemFontScale = -1f;
     private volatile float currentImeRaiseCss = 0f;
     private float lastDispatchedImeRaiseCss = -1f;
     private volatile int lastKnownImeRaiseCss = 0;
@@ -255,6 +266,8 @@ public class MainActivity extends Activity {
     private float prevAnimRawRaiseCss = 0f;
     private float smoothedOpenVel = 0f;
     private long prevAnimFrameNs = 0L;
+    private boolean imeProgressInFlight = false;
+    private float pendingImeProgressRaiseCss = -1f;
     private WindowInsets pendingNonAnimInsets = null;
     private final Runnable applyPendingNonAnimInsets = () -> {
         WindowInsets pending = pendingNonAnimInsets;
@@ -272,6 +285,8 @@ public class MainActivity extends Activity {
         animTargetRaiseCss = 0f;
         smoothedOpenVel = 0f;
         prevAnimFrameNs = 0L;
+        imeProgressInFlight = false;
+        pendingImeProgressRaiseCss = -1f;
         if (rootContainer != null) {
             WindowInsets rootInsets = rootContainer.getRootWindowInsets();
             if (rootInsets != null) {
@@ -286,12 +301,13 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        lastDispatchedSystemFontScale = readSystemFontScale();
         lastKnownImeRaiseCss = getSharedPreferences(PREF_IME_LAYOUT, MODE_PRIVATE)
                 .getInt(KEY_LAST_IME_RAISE_CSS, 0);
 
         boolean isDark = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        int bgColor = isDark ? Color.BLACK : Color.WHITE;
+        int bgColor = isDark ? getSavedDarkBgColor() : Color.WHITE;
 
         rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(bgColor);
@@ -301,6 +317,9 @@ public class MainActivity extends Activity {
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(rootContainer);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+        }
         setupEdgeToEdge();
         applySystemBarsTheme(isDark);
 
@@ -332,7 +351,7 @@ public class MainActivity extends Activity {
                         return proxyExternalGet(request, uri);
                     }
                     if (path != null && path.startsWith(MEDIA_PREFIX)) {
-                        return serveMediaUri(path.substring(MEDIA_PREFIX.length()));
+                        return serveMediaUri(path.substring(MEDIA_PREFIX.length()), uri.getQueryParameter("thumb") != null);
                     }
                     if (path != null && path.startsWith(VideoAudio.PATH_PREFIX)) {
                         if (request.isForMainFrame() || !"GET".equals(request.getMethod())) {
@@ -552,13 +571,42 @@ public class MainActivity extends Activity {
                 + "\nReason: " + reason;
     }
 
+    private int resolveWebViewMajorVersion() {
+        if (cachedWebViewMajorVersion >= 0) {
+            return cachedWebViewMajorVersion;
+        }
+        int major = 0;
+        try {
+            PackageInfo wvPkg = WebView.getCurrentWebViewPackage();
+            if (wvPkg != null && wvPkg.versionName != null) {
+                String version = wvPkg.versionName.trim();
+                int dotIdx = version.indexOf('.');
+                String head = dotIdx > 0 ? version.substring(0, dotIdx) : version;
+                major = Integer.parseInt(head.replaceAll("[^0-9]", ""));
+            }
+        } catch (Throwable ignored) {
+            major = 0;
+        }
+        cachedWebViewMajorVersion = Math.max(0, major);
+        return cachedWebViewMajorVersion;
+    }
+
+    private boolean isLowRamDeviceInternal() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            return am != null && am.isLowRamDevice();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private void showRenderCrashFallback(RenderProcessGoneDetail detail) {
         if (rootContainer == null || isFinishing() || isDestroyed()) {
             return;
         }
         boolean isDark = (getResources().getConfiguration().uiMode
                 & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-        int bgColor = isDark ? Color.BLACK : Color.WHITE;
+        int bgColor = isDark ? getSavedDarkBgColor() : Color.WHITE;
         int titleColor = isDark ? Color.WHITE : 0xFF1F2329;
         int descColor = isDark ? 0xFFA3A7B0 : 0xFF646A73;
         int cardBgColor = isDark ? 0xFF1C1D22 : 0xFFF5F6F7;
@@ -648,6 +696,7 @@ public class MainActivity extends Activity {
         if (webView != null) {
             dispatchLocationPermissionState(false);
         }
+        dispatchSystemFontScaleIfChanged();
     }
 
     @Override
@@ -771,6 +820,7 @@ public class MainActivity extends Activity {
             sensorManager.unregisterListener(tiltSensorListener);
         }
         tiltSensorRegistered = false;
+        tiltDispatchInFlight = false;
         lastTiltDispatchNs = 0L;
     }
 
@@ -912,17 +962,17 @@ public class MainActivity extends Activity {
         );
     }
 
-    private WebResourceResponse serveMediaUri(String id) {
+    private WebResourceResponse serveMediaUri(String id, boolean thumbnail) {
         Uri mediaUri = recentMediaUris.get(id);
         if (mediaUri == null) {
             return notFoundResponse();
         }
         try {
-            InputStream stream = getContentResolver().openInputStream(mediaUri);
+            InputStream stream = thumbnail ? openThumbnail(mediaUri) : getContentResolver().openInputStream(mediaUri);
             if (stream == null) {
                 return notFoundResponse();
             }
-            String mimeType = getContentResolver().getType(mediaUri);
+            String mimeType = thumbnail ? "image/jpeg" : getContentResolver().getType(mediaUri);
             if (mimeType == null || mimeType.isEmpty()) {
                 mimeType = "image/jpeg";
             }
@@ -1062,96 +1112,88 @@ public class MainActivity extends Activity {
     }
 
     private void loadRecentPhotosAsync(final int limit) {
-        if (!checkGalleryPermission()) {
-            return;
-        }
         mediaExecutor.execute(() -> {
-            JSONArray array = new JSONArray();
-            String[] projection = {
-                    MediaStore.Images.Media._ID,
-                    MediaStore.Images.Media.DISPLAY_NAME,
-                    MediaStore.Images.Media.MIME_TYPE,
-                    MediaStore.Images.Media.SIZE
-            };
-            String sortOrder = MediaStore.Images.Media.DATE_ADDED + " DESC";
-            try (Cursor cursor = getContentResolver().query(
-                    MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
-                    projection,
-                    null,
-                    null,
-                    sortOrder
-            )) {
-                if (cursor != null) {
-                    int idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID);
-                    int nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME);
-                    int mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE);
-                    int sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE);
-                    while (cursor.moveToNext() && array.length() < limit) {
-                        long id = cursor.getLong(idCol);
-                        long size = cursor.getLong(sizeCol);
-                        if (size <= 0) {
-                            continue;
-                        }
-                        String idStr = String.valueOf(id);
-                        Uri contentUri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id);
-                        String thumb = loadThumbnailDataUrl(contentUri, id);
-                        if (thumb == null) {
-                            continue;
-                        }
-                        recentMediaUris.put(idStr, contentUri);
-                        String name = cursor.getString(nameCol);
-                        if (name == null || name.isEmpty()) {
-                            name = "image_" + idStr + ".jpg";
-                        }
-                        String mimeType = cursor.getString(mimeCol);
-                        if (mimeType == null || mimeType.isEmpty()) {
-                            mimeType = "image/jpeg";
-                        }
-                        JSONObject item = new JSONObject();
-                        item.put("id", idStr);
-                        item.put("name", name);
-                        item.put("mimeType", mimeType);
-                        item.put("url", APP_ORIGIN + MEDIA_PREFIX + idStr);
-                        item.put("thumb", thumb);
-                        array.put(item);
-                    }
+            boolean granted = checkGalleryPermission();
+            Map<String, Uri> uris = new HashMap<>();
+            JSONArray photos = new JSONArray();
+            if (granted) {
+                try {
+                    queryRecentPhotos(limit, uris, photos);
+                } catch (SecurityException e) {
+                    granted = false;
+                    uris.clear();
+                    photos = new JSONArray();
+                } catch (Exception e) {
+                    Log.w("ApiDemoMedia", "Could not query recent photos", e);
                 }
-            } catch (Exception ignored) {
             }
-            final String payload = array.toString();
-            runOnUiThread(() -> {
-                if (webView != null) {
-                    webView.evaluateJavascript(
-                            "window.dispatchEvent(new CustomEvent('android-recent-photos',{detail:" + payload + "}));",
-                            null
-                    );
-                }
-            });
+            recentMediaUris = uris;
+            JSONObject result = new JSONObject();
+            try {
+                result.put("granted", granted);
+                result.put("photos", photos);
+            } catch (JSONException e) {
+                return;
+            }
+            dispatchCustomEventJson("android-recent-photos", result);
         });
     }
 
+    private void queryRecentPhotos(int limit, Map<String, Uri> uris, JSONArray photos) throws JSONException {
+        Uri collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+        String[] projection = {
+                MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.MIME_TYPE,
+                MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.DATE_MODIFIED, MediaStore.Images.Media.SIZE
+        };
+        Bundle args = new Bundle();
+        args.putString(ContentResolver.QUERY_ARG_SQL_SELECTION, MediaStore.Images.Media.SIZE + " > 0");
+        args.putString(ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                MediaStore.Images.Media.DATE_ADDED + " DESC, " + MediaStore.Images.Media._ID + " DESC");
+        args.putInt(ContentResolver.QUERY_ARG_LIMIT, limit);
+        try (Cursor cursor = getContentResolver().query(collection, projection, args, null)) {
+            if (cursor == null) {
+                return;
+            }
+            int idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID);
+            int nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME);
+            int mimeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE);
+            int modifiedCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_MODIFIED);
+            int sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE);
+            while (photos.length() < limit && cursor.moveToNext()) {
+                long id = cursor.getLong(idCol);
+                String idStr = String.valueOf(id);
+                String name = cursor.getString(nameCol);
+                String type = cursor.getString(mimeCol);
+                String url = APP_ORIGIN + MEDIA_PREFIX + idStr;
+                JSONObject item = new JSONObject();
+                item.put("id", idStr);
+                item.put("name", name == null || name.isEmpty() ? "image_" + idStr + ".jpg" : name);
+                item.put("mimeType", type == null || type.isEmpty() ? "image/jpeg" : type);
+                item.put("url", url);
+                item.put("thumb", url + "?thumb=" + cursor.getLong(modifiedCol) + "-" + cursor.getLong(sizeCol));
+                photos.put(item);
+                uris.put(idStr, ContentUris.withAppendedId(collection, id));
+            }
+        }
+    }
+
+    // WebView 的资源请求在后台线程按需读取缩略图。原图只在用户选中后读取。
     @SuppressWarnings("deprecation")
-    private String loadThumbnailDataUrl(Uri uri, long id) {
+    private InputStream openThumbnail(Uri uri) throws IOException {
         Bitmap bitmap = null;
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 bitmap = getContentResolver().loadThumbnail(uri, new Size(200, 200), null);
             } else {
                 bitmap = MediaStore.Images.Thumbnails.getThumbnail(
-                        getContentResolver(),
-                        id,
-                        MediaStore.Images.Thumbnails.MINI_KIND,
-                        null
-                );
+                        getContentResolver(), ContentUris.parseId(uri), MediaStore.Images.Thumbnails.MINI_KIND, null);
             }
             if (bitmap == null) {
                 return null;
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out);
-            return "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-        } catch (Exception ignored) {
-            return null;
+            return bitmap.compress(Bitmap.CompressFormat.JPEG, 75, out)
+                    ? new ByteArrayInputStream(out.toByteArray()) : null;
         } finally {
             if (bitmap != null && !bitmap.isRecycled()) {
                 bitmap.recycle();
@@ -1299,6 +1341,8 @@ public class MainActivity extends Activity {
                     animTargetRaiseCss = 0f;
                     smoothedOpenVel = 0f;
                     prevAnimFrameNs = 0L;
+                    imeProgressInFlight = false;
+                    pendingImeProgressRaiseCss = -1f;
                     WindowInsets rootInsets = rootContainer.getRootWindowInsets();
                     if (rootInsets != null) {
                         syncFinalWindowInsetsState(rootInsets);
@@ -1506,12 +1550,14 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchImePrepare() {
+        pendingImeProgressRaiseCss = -1f;
         if (webView != null) {
             webView.evaluateJavascript("window.__imeBridge&&window.__imeBridge.prepare();", null);
         }
     }
 
     private void dispatchImeStart(float targetRaiseCss, long durationMs, boolean opening) {
+        pendingImeProgressRaiseCss = -1f;
         if (webView != null) {
             webView.evaluateJavascript(
                     "window.__imeBridge&&window.__imeBridge.start("
@@ -1521,14 +1567,41 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchImeProgress(float raiseCss) {
-        if (webView != null) {
-            webView.evaluateJavascript(
-                    "window.__imeBridge&&window.__imeBridge.progress(" + formatCssPx(raiseCss) + ");",
-                    null);
+        if (webView == null) {
+            return;
         }
+        if (imeProgressInFlight) {
+            pendingImeProgressRaiseCss = raiseCss;
+            return;
+        }
+        sendImeProgressNow(raiseCss);
+    }
+
+    private void sendImeProgressNow(float raiseCss) {
+        if (webView == null) {
+            imeProgressInFlight = false;
+            pendingImeProgressRaiseCss = -1f;
+            return;
+        }
+        imeProgressInFlight = true;
+        pendingImeProgressRaiseCss = -1f;
+        webView.evaluateJavascript(
+                "window.__imeBridge&&window.__imeBridge.progress(" + formatCssPx(raiseCss) + ");",
+                value -> {
+                    imeProgressInFlight = false;
+                    if (imeAnimating && pendingImeProgressRaiseCss >= 0f && webView != null) {
+                        float next = pendingImeProgressRaiseCss;
+                        pendingImeProgressRaiseCss = -1f;
+                        sendImeProgressNow(next);
+                    } else {
+                        pendingImeProgressRaiseCss = -1f;
+                    }
+                });
     }
 
     private void dispatchImeEnd(float finalRaiseCss, boolean visible) {
+        imeProgressInFlight = false;
+        pendingImeProgressRaiseCss = -1f;
         if (webView != null) {
             webView.evaluateJavascript(
                     "window.__imeBridge&&window.__imeBridge.end("
@@ -1538,6 +1611,8 @@ public class MainActivity extends Activity {
     }
 
     private void dispatchImeInstant(float raiseCss, boolean visible) {
+        imeProgressInFlight = false;
+        pendingImeProgressRaiseCss = -1f;
         if (webView != null) {
             String px = formatCssPx(raiseCss);
             webView.evaluateJavascript(
@@ -1562,12 +1637,16 @@ public class MainActivity extends Activity {
         String js = "(function(){"
                 + "if(window.__androidHooksInstalled)return;"
                 + "window.__androidHooksInstalled=true;"
+                + "var toneMap={soft:'#212124',balanced:'#18181a',deep:'#0e0e10',oled:'#000000'};"
                 + "var syncTheme=function(){"
                 + "var dark=Boolean(document.body&&document.body.hasAttribute('data-ds-dark-theme'));"
-                + "if(window.AndroidHost&&window.AndroidHost.onThemeChanged){window.AndroidHost.onThemeChanged(dark);}"
+                + "var tone=(document.body&&document.body.getAttribute('data-ds-dark-tone'))||'balanced';"
+                + "var bgHex=dark?(toneMap[tone]||'#18181a'):'#ffffff';"
+                + "if(window.AndroidHost&&window.AndroidHost.onThemeChangedWithBg){window.AndroidHost.onThemeChangedWithBg(dark,bgHex);}"
+                + "else if(window.AndroidHost&&window.AndroidHost.onThemeChanged){window.AndroidHost.onThemeChanged(dark);}"
                 + "};"
                 + "syncTheme();"
-                + "if(document.body){new MutationObserver(syncTheme).observe(document.body,{attributes:true,attributeFilter:['data-ds-dark-theme','class']});}"
+                + "if(document.body){new MutationObserver(syncTheme).observe(document.body,{attributes:true,attributeFilter:['data-ds-dark-theme','data-ds-dark-tone','class']});}"
                 + "document.addEventListener('click',function(e){"
                 + "var a=e.target&&e.target.closest?e.target.closest('a[download]'):null;"
                 + "if(a&&a.href&&a.href.indexOf('blob:')===0&&window.AndroidHost){"
@@ -1612,6 +1691,34 @@ public class MainActivity extends Activity {
         }
     }
 
+    private int getSavedDarkBgColor() {
+        return getSharedPreferences(PREF_THEME_LAYOUT, MODE_PRIVATE)
+                .getInt(KEY_DARK_BG_COLOR, APP_BG_COLOR_DARK);
+    }
+
+    private int parseHexBgColor(String hex, int fallback) {
+        if (hex == null) {
+            return fallback;
+        }
+        try {
+            return Color.parseColor(hex.trim());
+        } catch (IllegalArgumentException ignored) {
+            return fallback;
+        }
+    }
+
+    private void applyThemeBgOnUiThread(final boolean isDark, final int bgColor) {
+        runOnUiThread(() -> {
+            applySystemBarsTheme(isDark);
+            if (rootContainer != null) {
+                rootContainer.setBackgroundColor(bgColor);
+            }
+            if (webView != null) {
+                webView.setBackgroundColor(bgColor);
+            }
+        });
+    }
+
     private boolean tryStartActivity(Intent intent) {
         try {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -1643,12 +1750,29 @@ public class MainActivity extends Activity {
         return "application/octet-stream";
     }
 
+    private float readSystemFontScale() {
+        float scale = getResources().getConfiguration().fontScale;
+        return (Float.isFinite(scale) && scale > 0f) ? scale : 1.0f;
+    }
+
+    private void dispatchSystemFontScaleIfChanged() {
+        float current = readSystemFontScale();
+        if (lastDispatchedSystemFontScale > 0f && Math.abs(current - lastDispatchedSystemFontScale) < 0.001f) {
+            return;
+        }
+        lastDispatchedSystemFontScale = current;
+        if (webView != null) {
+            webView.evaluateJavascript("window.dispatchEvent(new Event('os-font-scale-change'));", null);
+        }
+    }
+
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         if (webView != null) {
             webView.evaluateJavascript("window.dispatchEvent(new Event('os-theme-change'));", null);
         }
+        dispatchSystemFontScaleIfChanged();
     }
 
     @Override
@@ -1658,9 +1782,12 @@ public class MainActivity extends Activity {
             return;
         }
         String checkJs = "(function(){"
-                + "var hasLayer=Boolean(document.querySelector('[role=\"dialog\"][aria-modal=\"true\"]')||document.querySelector('[data-open=\"true\"]')||document.querySelector('aside[class*=\"panel\"]'));"
+                + "var hasLayer=Boolean(document.querySelector('[role=\"dialog\"][aria-modal=\"true\"]')"
+                + "||document.querySelector('[data-open=\"true\"]')"
+                + "||document.querySelector('aside[class*=\"panel\"]')"
+                + "||document.querySelector('[data-session-selecting=\"true\"]'));"
                 + "if(hasLayer){"
-                + "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));"
+                + "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}));"
                 + "return true;"
                 + "}"
                 + "return false;"
@@ -1723,16 +1850,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (requestCode == REQ_GALLERY_PERMISSION) {
-            boolean granted = checkGalleryPermission();
-            if (webView != null) {
-                webView.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('android-gallery-permission',{detail:{granted:" + granted + "}}));",
-                        null
-                );
-            }
-            if (granted) {
-                loadRecentPhotosAsync(10);
-            }
+            loadRecentPhotosAsync(10);
             return;
         }
         if (requestCode == REQ_LOCATION_PERMISSION) {
@@ -2072,6 +2190,23 @@ public class MainActivity extends Activity {
         });
     }
 
+    private void dispatchCustomEventJson(final String eventName, final JSONObject payload) {
+        final String json = payload.toString()
+                .replace("\u2028", "\\u2028")
+                .replace("\u2029", "\\u2029");
+        runOnUiThread(() -> {
+            if (webView != null) {
+                try {
+                    webView.evaluateJavascript(
+                            "window.dispatchEvent(new CustomEvent('" + eventName + "',{detail:" + json + "}));",
+                            null
+                    );
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     private class AndroidBridge {
         @JavascriptInterface
         public void connectApiKeyStorage(String requestId) {
@@ -2100,6 +2235,21 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean hasUrlDownloadProxy() {
             return true;
+        }
+
+        @JavascriptInterface
+        public int getAndroidSdkInt() {
+            return Build.VERSION.SDK_INT;
+        }
+
+        @JavascriptInterface
+        public int getWebViewMajorVersion() {
+            return resolveWebViewMajorVersion();
+        }
+
+        @JavascriptInterface
+        public boolean isLowRamDevice() {
+            return isLowRamDeviceInternal();
         }
 
         @JavascriptInterface
@@ -2161,17 +2311,27 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public float getSystemFontScale() {
+            return readSystemFontScale();
+        }
+
+        @JavascriptInterface
         public void onThemeChanged(final boolean isDark) {
-            runOnUiThread(() -> {
-                applySystemBarsTheme(isDark);
-                int bgColor = isDark ? Color.BLACK : Color.WHITE;
-                if (rootContainer != null) {
-                    rootContainer.setBackgroundColor(bgColor);
-                }
-                if (webView != null) {
-                    webView.setBackgroundColor(bgColor);
-                }
-            });
+            applyThemeBgOnUiThread(isDark, isDark ? getSavedDarkBgColor() : Color.WHITE);
+        }
+
+        @JavascriptInterface
+        public void onThemeChangedWithBg(final boolean isDark, final String bgHex) {
+            int bgColor = Color.WHITE;
+            if (isDark) {
+                int parsed = parseHexBgColor(bgHex, getSavedDarkBgColor());
+                bgColor = parsed;
+                getSharedPreferences(PREF_THEME_LAYOUT, MODE_PRIVATE)
+                        .edit()
+                        .putInt(KEY_DARK_BG_COLOR, parsed)
+                        .apply();
+            }
+            applyThemeBgOnUiThread(isDark, bgColor);
         }
 
         @JavascriptInterface
@@ -2494,23 +2654,6 @@ public class MainActivity extends Activity {
         }
         String msg = t != null ? t.getMessage() : null;
         return (msg != null && !msg.trim().isEmpty()) ? msg : fallback;
-    }
-
-    private void dispatchCustomEventJson(final String eventName, final JSONObject payload) {
-        final String json = payload.toString()
-                .replace("\u2028", "\\u2028")
-                .replace("\u2029", "\\u2029");
-        runOnUiThread(() -> {
-            if (webView != null) {
-                try {
-                    webView.evaluateJavascript(
-                            "window.dispatchEvent(new CustomEvent('" + eventName + "',{detail:" + json + "}));",
-                            null
-                    );
-                } catch (Throwable ignored) {
-                }
-            }
-        });
     }
 
     private void dispatchExportJson(final JSONObject payload) {

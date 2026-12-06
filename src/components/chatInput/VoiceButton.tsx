@@ -1,90 +1,164 @@
 import clsx from 'clsx'
+import { memo, useRef } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { IconMicFill16, IconMicOutline16, IconVoiceCircleOutline24 } from '../base/icons.js'
+import {
+  IconKeyboardCircleOutline24,
+  IconMicOutline16,
+  IconVoiceCircleOutline24,
+} from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
+import { Spectrum } from './Spectrum.js'
 import type { VoiceInputStatus } from './useVoiceInput.js'
 import styles from './VoiceButton.module.css'
 
-/**
- * 语音输入按钮。
- * 移动端采用与附件加号成对的 24px 圆形声波图标；录音中为外层呼吸光圈 + 内层品牌蓝圆，
- * 移动端内层为白色三段声波逐层脉冲，桌面端为实心麦克风。
- */
-export const VoiceButton = ({
-  status,
+export const VoiceButton = memo(function VoiceButton({
+  active,
   mobile = false,
   disabled = false,
-  seconds,
   onClick,
 }: {
-  status: VoiceInputStatus
-  /** 移动端采用圆形声波样式，与左侧 24px 圆形加号按钮视觉成对 */
+  active: boolean
   mobile?: boolean
-  /** 非安全上下文中按钮置灰，tooltip 提示录音需要 HTTPS */
   disabled?: boolean
-  /** 本次录音已录秒数，录音中显示在按钮左侧 */
-  seconds: number
   onClick: () => void
-}) => {
+}) {
   const t = useTranslate()
-  const recording = status === 'recording'
-
   const label = disabled
     ? t('voiceInputRequiresHttps')
-    : recording
-      ? t('voiceInputStop')
-      : status === 'transcribing'
-        ? t('voiceInputCancel')
-        : t('voiceInput')
+    : t(active ? 'voiceInputKeyboard' : 'voiceInput')
 
   return (
-    <>
-      {recording ? <span className={styles.timer}>{t('voiceInputTimer', { seconds })}</span> : null}
-      <Tooltip content={label}>
-        <button
-          type="button"
-          className={clsx(
-            styles.button,
-            mobile && styles.mobileButton,
-            recording && styles.recording,
-            disabled && styles.disabled
-          )}
-          aria-label={label}
-          aria-pressed={recording}
-          aria-disabled={disabled}
-          onClick={() => {
-            if (!disabled) {
-              onClick()
+    <Tooltip content={label}>
+      <button
+        type="button"
+        className={clsx(styles.button, mobile && styles.mobileButton, disabled && styles.disabled)}
+        aria-label={label}
+        aria-disabled={disabled}
+        onClick={disabled ? undefined : onClick}
+      >
+        {active ? (
+          <IconKeyboardCircleOutline24 />
+        ) : mobile ? (
+          <IconVoiceCircleOutline24 />
+        ) : (
+          <IconMicOutline16 />
+        )}
+      </button>
+    </Tooltip>
+  )
+})
+
+export const VoiceInputSurface = ({
+  status,
+  seconds,
+  disabled,
+  getAnalyser,
+  onStart,
+  onFinish,
+  onDiscard,
+}: {
+  status: Exclude<VoiceInputStatus, 'idle'>
+  seconds: number
+  disabled: boolean
+  getAnalyser: () => AnalyserNode | null
+  onStart: () => void
+  onFinish: () => void
+  onDiscard: () => void
+}) => {
+  const t = useTranslate()
+  const holdRef = useRef<number | string | null>(null)
+  const recording = status === 'recording'
+  const transcribing = status === 'transcribing'
+  const blocked = disabled || transcribing
+  const label = t(
+    status === 'preparing'
+      ? 'voiceInputOpening'
+      : recording
+        ? 'voiceInputRelease'
+        : transcribing
+          ? 'voiceInputTranscribing'
+          : 'voiceInputHold'
+  )
+
+  const startHold = (source: number | string) => {
+    if (!blocked && holdRef.current === null) {
+      holdRef.current = source
+      onStart()
+      return true
+    }
+    return false
+  }
+
+  const endHold = (source: number | string | null, commit: boolean) => {
+    if (source === null || holdRef.current !== source) {
+      return
+    }
+    holdRef.current = null
+    if (commit) {
+      onFinish()
+    } else {
+      onDiscard()
+    }
+  }
+
+  return (
+    <div className={styles.holdArea}>
+      <button
+        type="button"
+        className={clsx(styles.holdButton, recording && styles.holdRecording)}
+        aria-label={label}
+        aria-disabled={blocked}
+        onPointerDown={(event) => {
+          if (event.isPrimary && event.button === 0 && startHold(event.pointerId)) {
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }
+        }}
+        onPointerUp={(event) => endHold(event.pointerId, true)}
+        onPointerCancel={(event) => endHold(event.pointerId, false)}
+        onLostPointerCapture={(event) => endHold(event.pointerId, false)}
+        onKeyDown={(event) => {
+          if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault()
+            if (!event.repeat) {
+              startHold(event.key)
             }
-          }}
-        >
-          {recording ? (
-            <span className={clsx(styles.active, mobile && styles.activeMobile)}>
-              <span className={styles.halo} />
-              <span className={styles.core} />
-              <span className={styles.outline}>
-                {mobile ? <IconVoiceCircleOutline24 /> : <IconMicOutline16 />}
-              </span>
-              <span className={styles.glyph}>
-                {mobile ? (
-                  <IconVoiceCircleOutline24
-                    showRing={false}
-                    waveClasses={[styles.waveDot, styles.waveInner, styles.waveOuter]}
-                  />
-                ) : (
-                  <IconMicFill16 />
-                )}
-              </span>
-            </span>
-          ) : status === 'transcribing' ? (
-            <span className={clsx(styles.loading, mobile && styles.loadingMobile)} />
-          ) : mobile ? (
-            <IconVoiceCircleOutline24 />
-          ) : (
-            <IconMicOutline16 />
-          )}
-        </button>
-      </Tooltip>
-    </>
+          }
+        }}
+        onKeyUp={(event) => {
+          if (event.key === ' ' || event.key === 'Enter') {
+            event.preventDefault()
+            endHold(event.key, true)
+          }
+        }}
+        onClick={(event) => {
+          // 辅助技术可使用无指针的点击开始或结束录音。
+          if (event.detail === 0 && !blocked) {
+            if (holdRef.current === 'click') {
+              endHold('click', true)
+            } else {
+              startHold('click')
+            }
+          }
+        }}
+        onBlur={() => endHold(holdRef.current, false)}
+        onContextMenu={(event) => event.preventDefault()}
+      >
+        {recording ? null : (
+          <span className={styles.holdLabel}>
+            {transcribing ? <span className={styles.loading} aria-hidden="true" /> : null}
+            <span>{label}</span>
+          </span>
+        )}
+      </button>
+      {recording ? (
+        <div className={styles.recordingContent} aria-hidden="true">
+          <Spectrum getAnalyser={getAnalyser} className={styles.waveform} />
+          <div className={styles.recordingLabel}>
+            <span>{label}</span>
+            <span>· {seconds}s</span>
+          </div>
+        </div>
+      ) : null}
+    </div>
   )
 }

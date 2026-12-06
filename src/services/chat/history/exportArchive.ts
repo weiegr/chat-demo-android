@@ -22,7 +22,10 @@ const decodeGeneratedPng = (dataUrl: string) => {
     ) {
       return undefined
     }
-    const bytes = Uint8Array.from(binary, (character) => character.charCodeAt(0))
+    const bytes = new Uint8Array(binary.length)
+    for (let index = 0; index < bytes.length; index++) {
+      bytes[index] = binary.charCodeAt(index)
+    }
     const header = new DataView(bytes.buffer)
     const width = header.getUint32(16)
     const height = header.getUint32(20)
@@ -36,8 +39,7 @@ const decodeGeneratedPng = (dataUrl: string) => {
 }
 
 /**
- * 构建归档条目列表：只探测并记录用户附件的字节长度；
- * 真正写出每个媒体条目时再按需读取并流式释放。
+ * 同一原件只向数据库取一次不可变 Blob 引用，字节由 ZIP 写入器分块读取。
  */
 const buildArchiveEntries = async (
   sessions: Iterable<Session> | AsyncIterable<Session>,
@@ -47,7 +49,7 @@ const buildArchiveEntries = async (
   const entries: ArchiveWriteEntry[] = [{ name: MANIFEST_PATH, blob: json(manifest) }]
   const mediaEntries: ArchiveWriteEntry[] = []
   const index: SessionIndexEntry[] = []
-  const fileSizes = new Map<string, number | null>()
+  const originals = new Map<string, Blob | undefined>()
 
   for await (const session of sessions) {
     for (const message of session.messages) {
@@ -60,22 +62,21 @@ const buildArchiveEntries = async (
             block.type === 'client_tool_result' && block.cloudImage ? [block.cloudImage.fileId] : []
           )
       for (const id of ids) {
-        if (!fileSizes.has(id)) {
-          const blob = await db.loadFile(id)
-          fileSizes.set(id, blob ? blob.size : null)
+        if (!originals.has(id)) {
+          originals.set(id, await db.loadFile(id))
         }
       }
     }
-    const media = new Map<string, { id: string; size: number }>()
+    const media = new Map<string, Blob>()
     const data = toSessionFile(
       session,
       ({ id, name }) => {
-        const size = fileSizes.get(id)
-        if (size === undefined || size === null) {
+        const blob = originals.get(id)
+        if (!blob) {
           return null
         }
         const path = imagePath(session.id, id, name)
-        media.set(path, { id, size })
+        media.set(path, blob)
         return path
       },
       (image, name, insertedAt) => {
@@ -101,8 +102,8 @@ const buildArchiveEntries = async (
       memoryStates?.get(session.id)
     )
     entries.push({ name: sessionPath(session.id), blob: json(data) })
-    for (const [name, { id, size }] of media) {
-      mediaEntries.push({ name, size, load: () => db.loadFile(id) })
+    for (const [name, blob] of media) {
+      mediaEntries.push({ name, blob })
     }
     index.push(toIndexEntry(data))
   }

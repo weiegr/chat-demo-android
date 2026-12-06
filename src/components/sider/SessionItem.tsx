@@ -9,7 +9,13 @@ import {
   type MutableRefObject,
 } from 'react'
 import { useTranslate } from '../../i18n/index.js'
-import { IconEditOutline16, IconEllipsisOutline16, IconTrashOutline16 } from '../base/icons.js'
+import {
+  IconEditOutline16,
+  IconEllipsisOutline16,
+  IconPinOutline16,
+  IconSelectListOutline16,
+  IconTrashOutline16,
+} from '../base/icons.js'
 import { renameSession, selectSession } from '../../services/chat/store.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
@@ -19,6 +25,18 @@ import styles from './SessionItem.module.css'
 
 const LONG_PRESS_MS = 420
 const LONG_PRESS_MOVE_LIMIT = 8
+
+const SelectionCheckIcon = () => (
+  <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
+    <path
+      d="M2.3 6.2L4.85 8.75L9.7 3.45"
+      stroke="currentColor"
+      strokeWidth={1.9}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </svg>
+)
 
 const RenameField = ({
   sessionId,
@@ -151,6 +169,12 @@ export const SessionItem = memo(function SessionItem({
   editing,
   anyEditing,
   commitEditingRef,
+  selected,
+  selectionPhase,
+  selectionPending,
+  onToggleSelected,
+  onTogglePin,
+  onManage,
   onDelete,
   onStartEditing,
   onEndEditing,
@@ -161,6 +185,12 @@ export const SessionItem = memo(function SessionItem({
   editing: boolean
   anyEditing: boolean
   commitEditingRef?: MutableRefObject<(() => void) | null>
+  selected?: boolean
+  selectionPhase?: 'idle' | 'entering' | 'open' | 'exiting'
+  selectionPending: boolean
+  onToggleSelected: (id: string) => void
+  onTogglePin: (session: SessionSummary) => void
+  onManage: (initialId?: string) => void
   onDelete: (session: SessionSummary) => void
   onStartEditing: (id: string) => void
   onEndEditing: (id: string) => void
@@ -169,18 +199,27 @@ export const SessionItem = memo(function SessionItem({
   const [menuSource, setMenuSource] = useState<'button' | 'longPress' | null>(null)
   const [pressing, setPressing] = useState(false)
   const itemRef = useRef<HTMLDivElement>(null)
+  const actionRef = useRef<HTMLDivElement>(null)
   const longPressTimerRef = useRef(0)
   const longPressResetTimerRef = useRef(0)
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
   const longPressTriggeredRef = useRef(false)
   const displayTitle = session.title || t('untitledChat')
+  const isSelection = selected !== undefined
 
-  const cancelLongPress = () => {
+  const cancelLongPress = useCallback(() => {
     window.clearTimeout(longPressTimerRef.current)
     longPressTimerRef.current = 0
     longPressOriginRef.current = null
     setPressing(false)
-  }
+  }, [])
+
+  useEffect(() => {
+    if (isSelection) {
+      setMenuSource(null)
+      cancelLongPress()
+    }
+  }, [isSelection, cancelLongPress])
 
   useEffect(
     () => () => {
@@ -189,6 +228,48 @@ export const SessionItem = memo(function SessionItem({
     },
     []
   )
+
+  if (isSelection) {
+    const selectionExiting = selectionPhase === 'exiting'
+    const selectionEntering = selectionPhase === 'entering'
+    return (
+      <label
+        className={clsx(
+          styles.item,
+          styles.selectionItem,
+          selectionExiting && styles.selectionItemExiting
+        )}
+      >
+        <input
+          type="checkbox"
+          className={styles.selectionInput}
+          checked={selected}
+          disabled={selectionPending || selectionExiting}
+          onChange={() => onToggleSelected(session.id)}
+        />
+        <span
+          className={clsx(
+            styles.selectionMark,
+            selectionEntering && styles.selectionMarkEntering,
+            selectionExiting && styles.selectionMarkExiting
+          )}
+          aria-hidden="true"
+        >
+          <SelectionCheckIcon />
+        </span>
+        <span
+          className={clsx(
+            styles.title,
+            styles.selectionTitle,
+            selectionEntering && styles.selectionTitleEntering,
+            selectionExiting && styles.selectionTitleExiting
+          )}
+        >
+          {displayTitle}
+        </span>
+      </label>
+    )
+  }
 
   if (editing) {
     return (
@@ -281,50 +362,64 @@ export const SessionItem = memo(function SessionItem({
       }}
     >
       <div className={styles.title}>{displayTitle}</div>
-      <div className={styles.action} onClick={(event) => event.stopPropagation()}>
-        <Menu
-          open={menuOpen}
-          anchorRef={isLongPressMenu ? itemRef : undefined}
-          align={isLongPressMenu ? 'end' : 'start'}
-          alignOffset={isLongPressMenu ? 0 : -5}
-          offset={isLongPressMenu ? 6 : 4}
-          variant={isLongPressMenu ? 'context' : 'default'}
-          withBackdrop={isLongPressMenu}
-          onOpenChange={(next) => {
-            if (!next) {
-              setMenuSource(null)
-            }
-          }}
-          options={[
-            {
-              key: 'rename',
-              label: t('sessionItemMenuRenameOption'),
-              icon: <IconEditOutline16 />,
-              onSelect: () => onStartEditing(session.id),
-            },
-            {
-              key: 'delete',
-              label: t('delete'),
-              icon: <IconTrashOutline16 />,
-              danger: true,
-              onSelect: () => onDelete(session),
-            },
-          ]}
-        >
-          {({ toggle }) => (
-            <IconButton
-              icon={<IconEllipsisOutline16 />}
-              aria-label={t('more')}
-              onClick={() => {
-                if (menuSource === 'button') {
-                  toggle()
-                } else {
-                  setMenuSource('button')
-                }
-              }}
-            />
-          )}
-        </Menu>
+      <div ref={actionRef} className={styles.action} onClick={(event) => event.stopPropagation()}>
+        {menuOpen ? (
+          <Menu
+            open
+            anchorRef={isLongPressMenu ? itemRef : actionRef}
+            align={isLongPressMenu ? 'end' : 'start'}
+            alignOffset={isLongPressMenu ? 0 : -5}
+            offset={isLongPressMenu ? 6 : 4}
+            variant={isLongPressMenu ? 'context' : 'default'}
+            withBackdrop={isLongPressMenu}
+            onOpenChange={(next) => {
+              if (!next) {
+                setMenuSource(null)
+              }
+            }}
+            options={[
+              {
+                key: 'pin',
+                label: t(session.pinned ? 'unpinChats' : 'pinChats'),
+                icon: <IconPinOutline16 off={Boolean(session.pinned)} />,
+                onSelect: () => onTogglePin(session),
+              },
+              {
+                key: 'rename',
+                label: t('sessionItemMenuRenameOption'),
+                icon: <IconEditOutline16 />,
+                onSelect: () => onStartEditing(session.id),
+              },
+              {
+                key: 'select',
+                label: t('selectChats'),
+                icon: <IconSelectListOutline16 />,
+                onSelect: () => onManage(session.id),
+              },
+              {
+                key: 'delete',
+                label: t('delete'),
+                icon: <IconTrashOutline16 />,
+                danger: true,
+                onSelect: () => onDelete(session),
+              },
+            ]}
+          >
+            {({ toggle }) => (
+              <IconButton
+                icon={<IconEllipsisOutline16 />}
+                aria-label={t('more')}
+                onClick={toggle}
+              />
+            )}
+          </Menu>
+        ) : (
+          <IconButton
+            icon={<IconEllipsisOutline16 />}
+            aria-label={t('more')}
+            onClick={() => setMenuSource('button')}
+          />
+        )}
       </div>
     </div>
   )

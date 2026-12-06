@@ -208,7 +208,8 @@ const measureMessage = (message: MessageParam, files: RpPrompt['files']): TextMe
         addText(block.thinking, 2)
         break
       case 'image': {
-        hash = mixHash(hash, measureText(block.source.file_id).hash)
+        const source = block.source
+        hash = mixHash(hash, measureText(source.type === 'file' ? source.file_id : source.data).hash)
         tokens += 1024
         break
       }

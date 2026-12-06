@@ -1,6 +1,6 @@
 import { getUploadPurpose } from '../attachments.js'
 import type { FileAttachment } from '../chat/types.js'
-import { ApiError, API_ORIGIN, request } from './client.js'
+import { ApiError, API_ORIGIN, isErrorBody, request } from './client.js'
 
 /**
  * 独立 OCR 接口：POST /v1/tools/ocr（multipart/form-data，鉴权 Authorization: Bearer）。
@@ -50,6 +50,9 @@ export const recognizeFileText = async (
     parsed = JSON.parse(raw)
   } catch {
     throw new ApiError('protocol', raw)
+  }
+  if (isErrorBody(parsed)) {
+    throw new ApiError('ocr', parsed.error.message)
   }
   if (!isRecord(parsed) || !Array.isArray(parsed.pages)) {
     throw new ApiError('protocol', raw)

@@ -2,6 +2,7 @@ import { isOcrSupportedAttachment } from '../api/ocr.js'
 import type {
   AssistantBlockParam,
   FileBlockParam,
+  InlineImageBlockParam,
   MessageParam,
   MessageStreamEvent,
   OutputBlockStart,
@@ -23,20 +24,19 @@ import type {
 import { buildWebSearchRecord, hasWebSearchRecord } from './webSearchContext.js'
 
 /**
- * 文件按 Files API 的 file_id（附件的 serverId）引用：图片用 image 块，其余用 document 块。
- * 发送前 streamReply 会先补齐 serverId；仍为 null 的是本地没有原件的附件，不进入请求。
+ * 优先复用 file_id，支持把尚未上传的图片直接带进对话。
  */
-const toFileBlocks = (files: FileAttachment[]): FileBlockParam[] =>
-  files.flatMap(({ serverId, isImage }) =>
-    serverId
-      ? [
-          {
-            type: isImage ? 'image' : 'document',
-            source: { type: 'file', file_id: serverId },
-          },
-        ]
-      : []
-  )
+const toFileBlocks = (
+  files: FileAttachment[],
+  inlineImages?: ReadonlyMap<string, InlineImageBlockParam>
+) =>
+  files.flatMap<FileBlockParam | InlineImageBlockParam>(({ id, serverId, isImage }) => {
+    if (serverId) {
+      return [{ type: isImage ? 'image' : 'document', source: { type: 'file', file_id: serverId } }]
+    }
+    const image = isImage ? inlineImages?.get(id) : undefined
+    return image ? [image] : []
+  })
 
 const isInputRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -273,6 +273,7 @@ type PreviewPendingFilesOptions = {
 type UserParamOptions = {
   texts?: Map<string, string>
   ocrTexts?: Map<string, string>
+  inlineImages?: ReadonlyMap<string, InlineImageBlockParam>
   strictInline?: boolean
   useOcrForVisual?: boolean
   includeVideo?: boolean
@@ -284,7 +285,7 @@ type UserParamOptions = {
 }
 
 /**
- * 有文件时用内容块数组：先文件后文本，文件按 Files API 的 file_id 引用。
+ * 有文件时用内容块数组：先文件后文本。
  * - 纯文本附件已在本地读出正文（texts），不再作为 document 块上传，避免走单条 32768 token 的受限通道；
  *   strictInline 用于本轮提问与 RP 模式历史：读不到正文时用占位说明代替，绝不退回 document。
  * - useOcrForVisual 用于 deepseek-v4-pro（无原生识图）：图片与 PDF/Office 不发 image/document 块，
@@ -295,6 +296,7 @@ const toUserParam = (
   {
     texts,
     ocrTexts,
+    inlineImages,
     strictInline = false,
     useOcrForVisual = false,
     includeVideo,
@@ -315,7 +317,10 @@ const toUserParam = (
   const regularRequestFiles = requestFiles.filter(
     (file) => !file.audio && !frameIds.has(file.id) && !spectrogramIds.has(file.id)
   )
-  const blocks: (FileBlockParam | TextBlockParam)[] = toFileBlocks(regularRequestFiles)
+  const blocks: (FileBlockParam | InlineImageBlockParam | TextBlockParam)[] = toFileBlocks(
+    regularRequestFiles,
+    inlineImages
+  )
   if (previewPendingFiles) {
     for (const file of regularRequestFiles) {
       if (
@@ -614,6 +619,7 @@ export const toRequestMessages = (
   options?: {
     texts?: Map<string, string>
     ocrTexts?: Map<string, string>
+    inlineImages?: ReadonlyMap<string, InlineImageBlockParam>
     omitServerTools?: boolean
     omitLatestReminder?: boolean
     useOcrForVisual?: boolean
@@ -627,6 +633,7 @@ export const toRequestMessages = (
 ): { messages: MessageParam[]; hasVideoContext: boolean } => {
   const texts = options?.texts
   const ocrTexts = options?.ocrTexts
+  const inlineImages = options?.inlineImages
   const omitServerTools = options?.omitServerTools ?? false
   const omitLatestReminder = options?.omitLatestReminder ?? false
   const useOcrForVisual = options?.useOcrForVisual ?? false
@@ -684,7 +691,7 @@ export const toRequestMessages = (
     // 历史提问没有文字、附件也不进请求时，提问为空，连同回答一起省略。
     if (
       !user.content &&
-      !remainingFiles.some((file) => file.serverId) &&
+      !remainingFiles.some((file) => file.serverId || inlineImages?.has(file.id)) &&
       !hasInlineText &&
       !hasOcr &&
       !hasPreviewFile &&
@@ -704,6 +711,7 @@ export const toRequestMessages = (
     const userParam = toUserParam(user, {
       texts,
       ocrTexts,
+      inlineImages,
       strictInline: omitServerTools,
       useOcrForVisual,
       includeVideo,
@@ -731,6 +739,7 @@ export const toRequestMessages = (
     const questionParam = toUserParam(question, {
       texts,
       ocrTexts,
+      inlineImages,
       strictInline: true,
       useOcrForVisual,
       includeVideo,

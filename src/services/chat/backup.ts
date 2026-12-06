@@ -18,21 +18,28 @@ export const enqueueBackup = <T>(run: () => Promise<T>): Promise<T> => {
 
 const backupFileName = (date: Date) => `deepseek_data-${formatDate(date)}.zip`
 
+const EXPORT_SESSION_BATCH = 32
+
 const createSessionSnapshotReader = () => {
   // 正在生成的回复还只在草稿槽里，先并入会话，导出的才是当前看到的内容。
   commitDraftReplies()
-  // 列表和已加载内容保留导出开始时的快照；未打开的会话逐条读取，不填满详情缓存。
+  // 固定导出开始时的列表和详情缓存，未打开的会话只在当前批次中保留。
   const { sessions, sessionCache } = useChatStore.getState()
   return async function* readSessions(): AsyncGenerator<Session> {
-    for (const summary of sessions) {
-      const session = Object.hasOwn(sessionCache, summary.id)
-        ? sessionCache[summary.id]
-        : await db.loadSession(summary.id)
-      if (!session) {
-        throw new Error(`History session disappeared during export: ${summary.id}`)
+    for (let start = 0; start < sessions.length; start += EXPORT_SESSION_BATCH) {
+      const batch = sessions.slice(start, start + EXPORT_SESSION_BATCH)
+      const missingIds = batch.map(({ id }) => id).filter((id) => !Object.hasOwn(sessionCache, id))
+      const stored = await db.loadSessionsById(missingIds)
+      let next = 0
+      for (const summary of batch) {
+        const session = Object.hasOwn(sessionCache, summary.id)
+          ? sessionCache[summary.id]
+          : stored[next++]
+        if (!session) {
+          throw new Error(`History session disappeared during export: ${summary.id}`)
+        }
+        yield { ...session, ...summary }
       }
-      // 详情读取期间可能重命名，归档标题与开始时的列表保持一致。
-      yield { ...session, ...summary }
     }
   }
 }
@@ -140,16 +147,14 @@ const hasChunkedAndroidExport = (
   )
 
 const bytesToBase64 = (bytes: Uint8Array): string => {
-  const step = 0x8000
+  if (typeof bytes.toBase64 === 'function') {
+    return bytes.toBase64()
+  }
+  // 旧 WebView 的函数参数数量有限，分段构造二进制字符串后统一添加 Base64 填充。
+  const step = 8192
   let binary = ''
   for (let offset = 0; offset < bytes.byteLength; offset += step) {
-    const end = Math.min(bytes.byteLength, offset + step)
-    const slice = bytes.subarray(offset, end)
-    let part = ''
-    for (let i = 0; i < slice.length; i++) {
-      part += String.fromCharCode(slice[i])
-    }
-    binary += part
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + step))
   }
   return btoa(binary)
 }
@@ -575,5 +580,5 @@ export const importHistoryFromUrl = async (
 /** 确认删除后调用：以空历史原子替换全部本地会话与附件，保留 API Key 和其他设置。 */
 export const clearHistory = (): Promise<void> =>
   enqueueBackup(async () => {
-    await replaceHistory(async () => {})
+    await replaceHistory(async () => new Map())
   })

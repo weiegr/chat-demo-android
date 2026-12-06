@@ -98,7 +98,7 @@ const useAiLocationPermission = (t: ReturnType<typeof useTranslate>) => {
 const getAiLocationDescriptionKey = (
   allowAiLocation: boolean,
   permissionLevel: LocationPermissionLevel,
-  toolsReady: boolean,
+  thinking: boolean,
   locationSupported: boolean
 ): TranslationKey => {
   if (!allowAiLocation) {
@@ -108,23 +108,22 @@ const getAiLocationDescriptionKey = (
     return 'settingsAiLocationFastOnlyDescription'
   }
   if (permissionLevel === 'none') {
-    return toolsReady
+    return thinking
       ? 'settingsAiLocationDeniedDescription'
       : 'settingsAiLocationDeniedRequiresDescription'
   }
   if (permissionLevel === 'coarse') {
-    return toolsReady
+    return thinking
       ? 'settingsAiLocationCoarseDescription'
       : 'settingsAiLocationCoarseRequiresDescription'
   }
-  return toolsReady ? 'settingsAiLocationDescription' : 'settingsAiLocationRequiresDescription'
+  return thinking ? 'settingsAiLocationDescription' : 'settingsAiLocationRequiresDescription'
 }
 
 /** 共用的 AI 主动请求真实位置开关行：标题 + 感叹号提示弹窗 + 蓝色开关 */
 export const AiLocationSetting = () => {
   const t = useTranslate()
   const thinking = useSettings((state) => state.thinking)
-  const search = useSettings((state) => state.search)
   const chatMode = useSettings((state) => state.chatMode)
   const {
     allowAiLocation,
@@ -134,12 +133,10 @@ export const AiLocationSetting = () => {
     requestOrOpenSettings,
     toggleAllowAiLocation,
   } = useAiLocationPermission(t)
-  // 与 requestTools 的声明条件保持一致（RP 模式关闭工具调用），统一整合进弹窗主说明文案
   const descriptionKey = getAiLocationDescriptionKey(
     allowAiLocation,
     permissionLevel,
-    // 定位工具只在快速模式下、且思考与搜索均开启时声明（见 requestTools）
-    thinking && search,
+    thinking,
     chatMode === 'fast'
   )
 

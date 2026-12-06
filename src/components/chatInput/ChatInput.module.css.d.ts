@@ -4,6 +4,7 @@ declare const styles: {
   readonly wrapper: string
   readonly session: string
   readonly home: string
+  readonly voiceActive: string
   readonly editing: string
   readonly editBanner: string
   readonly editBannerTitle: string
@@ -22,6 +23,7 @@ declare const styles: {
   readonly failedReason: string
   readonly textareaWrapper: string
   readonly textarea: string
+  readonly textareaHidden: string
   readonly mirror: string
   readonly functionRow: string
   readonly toggles: string
@@ -44,7 +46,6 @@ declare const styles: {
   readonly attachPanel: string
   readonly attachPanelOpen: string
   readonly attachPanelToIme: string
-  readonly attachPanelClip: string
   readonly attachPanelInner: string
   readonly permissionBanner: string
   readonly permissionText: string
@@ -57,7 +58,14 @@ declare const styles: {
   readonly recentPhotoCheck: string
   readonly recentPhotoCheckActive: string
   readonly attachGrid: string
-  readonly attachGridFourColumns: string
+  readonly attachTrailingSlot: string
+  readonly attachTrailingSlotHidden: string
+  readonly attachTrailingInner: string
+  readonly attachSwapStack: string
+  readonly attachSwapItem: string
+  readonly attachSwapActive: string
+  readonly attachSwapExitUp: string
+  readonly attachSwapExitDown: string
   readonly attachCard: string
   readonly attachCardIcon: string
   readonly attachCardLabel: string

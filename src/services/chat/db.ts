@@ -1,4 +1,5 @@
-import { openDB, type DBSchema, type IDBPDatabase } from 'idb'
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from 'idb'
+import { waitForAbortable, withAbortDeadline } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import type { StoredChatBackground } from '../chatBackground.js'
 import type { StoredLiveAvatarSet } from '../liveAvatar.js'
@@ -16,6 +17,8 @@ import { toSessionSummary, type Session, type SessionSummary } from './types.js'
 
 /** IndexedDB 存储结构版本；新增或调整存储、索引时递增。 */
 const DB_VERSION = 14
+const DB_OPEN_TIMEOUT_MS = 10_000
+const SESSION_READ_TIMEOUT_MS = 10_000
 
 /** 内存库与真实库保持同一组存储名 */
 const STORE_NAMES = [
@@ -80,8 +83,8 @@ export interface ChatDB extends DBSchema {
    * 历史导入的暂存：导入过程中会话与原件只写入这两个存储，`sessions` / `files` 保持不变；
    * 全部校验通过后在一个事务中替换正式数据并清空暂存，失败时只清空暂存。
    */
-  sessionsStaging: { key: string; value: Session }
-  filesStaging: { key: string; value: StoredFile }
+  sessionsStaging: { key: string; value: { id: string; sessions: readonly Session[] } }
+  filesStaging: { key: string; value: { id: string; files: readonly StoredFile[] } }
   globalMemory: { key: 'profile'; value: MemoryProfile }
   memorySources: {
     key: string
@@ -246,11 +249,14 @@ const isStorageDenied = (error: unknown) =>
   error instanceof DOMException &&
   (error.name === 'SecurityError' || error.name === 'InvalidStateError')
 
-const openDatabase = (): Promise<IDBPDatabase<ChatDB>> => {
+const openDatabase = async (
+  resetConnection: () => void,
+  signal: AbortSignal
+): Promise<IDBPDatabase<ChatDB>> => {
   if (isEphemeralStorage) {
-    return Promise.resolve(createMemoryDB(STORE_NAMES) as unknown as IDBPDatabase<ChatDB>)
+    return createMemoryDB(STORE_NAMES) as unknown as IDBPDatabase<ChatDB>
   }
-  return openDB<ChatDB>('chat-demo', DB_VERSION, {
+  const database = await openDB<ChatDB>('chat-demo', DB_VERSION, {
     upgrade(db, oldVersion, _newVersion, tx) {
       // 初始化当前格式需要的存储与索引，不迁移旧消息。
       for (const name of [
@@ -327,34 +333,91 @@ const openDatabase = (): Promise<IDBPDatabase<ChatDB>> => {
         })().catch(() => abortTransaction(tx))
       }
     },
-    blocking() {
-      void dbPromise?.then((database) => database.close())
-      dbPromise = null
+    blocking(_currentVersion, _blockedVersion, event) {
+      const connection = event.target as IDBDatabase
+      connection.close()
+      resetConnection()
     },
-    terminated() {
-      dbPromise = null
-    },
+    terminated: resetConnection,
   })
+  // IndexedDB 无法取消打开请求。超时后若仍打开成功，关闭这条已被放弃的连接。
+  if (signal.aborted) {
+    database.close()
+  }
+  return database
 }
 
 // 每个操作拿到连接后立即创建事务；IndexedDB 按创建顺序执行范围重叠的事务，读取总能看到之前发起的写入。
-export const getDB = () =>
-  (dbPromise ??= openDatabase().catch((error: unknown) => {
-    if (isStorageDenied(error)) {
-      // 探测通过但实际打开被拒（如无痕模式）：同样退回内存库，避免整页不可用。
-      usingMemoryStorage = true
-      return createMemoryDB(STORE_NAMES) as unknown as IDBPDatabase<ChatDB>
+export const getDB = () => {
+  if (!dbPromise) {
+    const resetConnection = () => {
+      if (dbPromise === opening) {
+        dbPromise = null
+      }
     }
-    // 打开失败后允许界面重试，避免一直复用已拒绝的 Promise。
-    dbPromise = null
-    throw error
-  }))
+    const opening = withAbortDeadline(undefined, DB_OPEN_TIMEOUT_MS, (signal) =>
+      waitForAbortable(openDatabase(resetConnection, signal), signal)
+    ).catch((error: unknown) => {
+      if (isStorageDenied(error)) {
+        // 探测通过但实际打开被拒（如无痕模式）：同样退回内存库，避免整页不可用。
+        usingMemoryStorage = true
+        return createMemoryDB(STORE_NAMES) as unknown as IDBPDatabase<ChatDB>
+      }
+      resetConnection()
+      throw error
+    })
+    dbPromise = opening
+  }
+  return dbPromise
+}
+
+const readSessionStore = async <Store extends 'sessions' | 'sessionSummaries', Value>(
+  name: Store,
+  read: (store: IDBPObjectStore<ChatDB, [Store], Store>) => Promise<Value>
+) => {
+  const database = await getDB()
+  return withAbortDeadline(undefined, SESSION_READ_TIMEOUT_MS, async (signal) => {
+    const tx = database.transaction(name)
+    void tx.done.catch(() => {})
+    try {
+      return await waitForAbortable(read(tx.store), signal)
+    } finally {
+      if (signal.aborted) {
+        abortTransaction(tx)
+      }
+    }
+  })
+}
 
 export const loadSessionSummaries = async (): Promise<SessionSummary[]> =>
-  (await (await getDB()).getAll('sessionSummaries')).map(toSessionSummary)
+  (await readSessionStore('sessionSummaries', (store) => store.getAll())).map(toSessionSummary)
 
-export const loadSession = async (id: string): Promise<Session | undefined> =>
-  (await getDB()).get('sessions', id)
+export const loadSession = async (id: string): Promise<Session | undefined> => {
+  try {
+    return await readSessionStore('sessions', (store) => store.get(id))
+  } catch (error) {
+    if (
+      !(error instanceof DOMException) ||
+      !['TimeoutError', 'AbortError', 'InvalidStateError'].includes(error.name)
+    ) {
+      throw error
+    }
+    // 首次读取中断或超时后，用新事务按同一个主键重试一次。
+    return readSessionStore('sessions', async (store) =>
+      usingMemoryStorage ? store.get(id) : (await store.openCursor(id))?.value
+    )
+  }
+}
+
+/** 保留请求顺序，使用同一个只读事务预取一批未缓存的会话。 */
+export const loadSessionsById = async (ids: readonly string[]) => {
+  if (!ids.length) {
+    return []
+  }
+  const tx = (await getDB()).transaction('sessions')
+  const [sessions] = await Promise.all([Promise.all(ids.map((id) => tx.store.get(id))), tx.done])
+  return sessions
+}
 
 export const hasPersistentStorage = async (): Promise<boolean> => {
   await getDB()
@@ -407,8 +470,13 @@ export const saveSession = async (
         for (const file of files) {
           await tx.objectStore('files').put(file)
         }
-        await tx.objectStore('sessions').put(session)
-        await tx.objectStore('sessionSummaries').put(summary)
+        const summaries = tx.objectStore('sessionSummaries')
+        // 发送和流式收尾可能持有置顶操作前的会话，使用事务内最新的置顶状态。
+        const pinned = (await summaries.get(session.id))?.pinned
+        await tx
+          .objectStore('sessions')
+          .put(pinned === session.pinned ? session : { ...session, pinned })
+        await summaries.put({ ...summary, pinned })
         if (!managesMemory) {
           return
         }
@@ -481,8 +549,45 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
   notifySessionChange(id)
 }
 
+export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolean): Promise<void> => {
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction(
+    ['sessions', 'sessionSummaries', 'snapshotMeta'],
+    'readwrite'
+  )
+  await Promise.all([
+    (async () => {
+      try {
+        await assertPortableRevision(tx, revision)
+        const sessions = tx.objectStore('sessions')
+        const summaries = tx.objectStore('sessionSummaries')
+        for (const id of ids) {
+          const summary = await summaries.get(id)
+          if (!summary) {
+            throw new Error(`Session ${id} is missing from local storage`)
+          }
+          if (Boolean(summary.pinned) === pinned) {
+            continue
+          }
+          const session = await sessions.get(id)
+          if (!session) {
+            throw new Error(`Session ${id} is missing from local storage`)
+          }
+          const pinState = pinned || undefined
+          await sessions.put({ ...session, pinned: pinState })
+          await summaries.put({ ...summary, pinned: pinState })
+        }
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+}
+
 /** 删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
-export const deleteSession = async (sessionId: string): Promise<void> => {
+export const deleteSessions = async (sessionIds: ReadonlySet<string>): Promise<void> => {
   const revision = getPortableRevision()
   const tx = (await getDB()).transaction(
     ['sessions', 'sessionSummaries', 'files', 'memorySources', 'snapshotMeta'],
@@ -493,11 +598,19 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
       try {
         await assertPortableRevision(tx, revision)
         const summaries = tx.objectStore('sessionSummaries')
-        const summary = await summaries.get(sessionId)
-        await tx.objectStore('sessions').delete(sessionId)
-        await summaries.delete(sessionId)
-        await tx.objectStore('memorySources').delete(sessionId)
-        for (const id of summary?.fileIds ?? []) {
+        const sessions = tx.objectStore('sessions')
+        const memorySources = tx.objectStore('memorySources')
+        const fileIds = new Set<string>()
+        for (const sessionId of sessionIds) {
+          const summary = await summaries.get(sessionId)
+          for (const id of summary?.fileIds ?? []) {
+            fileIds.add(id)
+          }
+          await sessions.delete(sessionId)
+          await summaries.delete(sessionId)
+          await memorySources.delete(sessionId)
+        }
+        for (const id of fileIds) {
           if ((await summaries.index('fileIds').count(id)) === 0) {
             await tx.objectStore('files').delete(id)
           }
@@ -509,17 +622,19 @@ export const deleteSession = async (sessionId: string): Promise<void> => {
     })(),
     tx.done,
   ])
-  notifySessionChange(sessionId)
+  for (const sessionId of sessionIds) {
+    notifySessionChange(sessionId)
+  }
 }
 
-const putFiles = async (store: 'files' | 'filesStaging', files: StoredFile[]) => {
+export const saveFiles = async (files: StoredFile[]): Promise<void> => {
   const revision = getPortableRevision()
-  const tx = (await getDB()).transaction([store, 'snapshotMeta'], 'readwrite')
+  const tx = (await getDB()).transaction(['files', 'snapshotMeta'], 'readwrite')
   await Promise.all([
     (async () => {
       try {
         await assertPortableRevision(tx, revision)
-        const target = tx.objectStore(store)
+        const target = tx.objectStore('files')
         await Promise.all(files.map((file) => target.put(file)))
       } catch (error) {
         abortTransaction(tx)
@@ -529,8 +644,6 @@ const putFiles = async (store: 'files' | 'filesStaging', files: StoredFile[]) =>
     tx.done,
   ])
 }
-
-export const saveFiles = (files: StoredFile[]): Promise<void> => putFiles('files', files)
 
 export const loadFile = async (id: string): Promise<Blob | undefined> =>
   (await (await getDB()).get('files', id))?.blob
@@ -556,58 +669,42 @@ export const deleteFiles = async (ids: readonly string[]): Promise<void> => {
   ])
 }
 
-/** 清空导入暂存：开始导入前清除上次中断（如关闭页面）遗留的数据，导入失败后清除本次写入。 */
-export const clearStaging = async (): Promise<void> => {
+/** 当前导入写入的批次。提交只接受这些批次，其他页面清理暂存时可检测到缺失。 */
+export type HistoryStaging = { sessions: string[]; files: string[] }
+
+/** 开始时清除中断遗留的数据；失败时只清理本次写入。 */
+export const clearStaging = async (stage?: HistoryStaging): Promise<void> => {
   const tx = (await getDB()).transaction(['sessionsStaging', 'filesStaging'], 'readwrite')
+  const sessions = tx.objectStore('sessionsStaging')
+  const files = tx.objectStore('filesStaging')
   await Promise.all([
-    tx.objectStore('sessionsStaging').clear(),
-    tx.objectStore('filesStaging').clear(),
+    stage ? Promise.all(stage.sessions.map((id) => sessions.delete(id))) : sessions.clear(),
+    stage ? Promise.all(stage.files.map((id) => files.delete(id))) : files.clear(),
     tx.done,
   ])
 }
 
-export const addStagingSessions = async (sessions: readonly Session[]): Promise<void> => {
-  const tx = (await getDB()).transaction('sessionsStaging', 'readwrite')
-  const writes: Promise<unknown>[] = [tx.done]
-  try {
-    for (const session of sessions) {
-      writes.push(tx.store.add(session))
-    }
-    await Promise.all(writes)
-  } catch (error) {
-    abortTransaction(tx)
-    await Promise.allSettled(writes)
-    throw error
-  }
+export const addStagingSessions = async (
+  stage: HistoryStaging,
+  sessions: readonly Session[]
+): Promise<void> => {
+  const id = createId()
+  stage.sessions.push(id)
+  await (await getDB()).add('sessionsStaging', { id, sessions })
 }
 
-export const saveStagingFiles = (files: StoredFile[]): Promise<void> =>
-  putFiles('filesStaging', files)
-
-/** 附件原件位于会话 JSON 之后；全部读完后回填 MIME，保留归档给出的 isImage 标识。 */
-export const updateStagingFileTypes = async (types: ReadonlyMap<string, string>): Promise<void> => {
-  const tx = (await getDB()).transaction('sessionsStaging', 'readwrite')
+export const saveStagingFiles = async (
+  stage: HistoryStaging,
+  files: readonly StoredFile[]
+): Promise<void> => {
+  const id = createId()
+  stage.files.push(id)
+  const revision = getPortableRevision()
+  const tx = (await getDB()).transaction(['filesStaging', 'snapshotMeta'], 'readwrite')
   await Promise.all([
     (async () => {
-      for (let cursor = await tx.store.openCursor(); cursor; cursor = await cursor.continue()) {
-        const session = cursor.value
-        let changed = false
-        for (const message of session.messages) {
-          if (message.role !== 'user') {
-            continue
-          }
-          for (const file of message.files) {
-            const type = types.get(file.id) ?? (file.audio ? file.mimeType : '')
-            if (file.mimeType !== type) {
-              file.mimeType = type
-              changed = true
-            }
-          }
-        }
-        if (changed) {
-          await cursor.update(session)
-        }
-      }
+      await assertPortableRevision(tx, revision)
+      await tx.objectStore('filesStaging').add({ id, files })
     })(),
     tx.done,
   ])
@@ -615,9 +712,12 @@ export const updateStagingFileTypes = async (types: ReadonlyMap<string, string>)
 
 /**
  * 导入完成后用暂存替换正式数据：同一事务中替换会话、摘要和原件，并清空暂存。
- * 逐条游标复制，同一时间只读取一条记录；事务失败时整体回滚，正式数据不变。
+ * 暂存按批读取，同批的正文与摘要一起排队写入；在这一次读取中补齐附件 MIME。
  */
-export const commitStaging = async (): Promise<SessionSummary[]> => {
+export const commitStaging = async (
+  stage: HistoryStaging,
+  fileTypes: ReadonlyMap<string, string>
+): Promise<SessionSummary[]> => {
   const revision = getPortableRevision()
   const summaries: SessionSummary[] = []
   const tx = (await getDB()).transaction(
@@ -633,65 +733,58 @@ export const commitStaging = async (): Promise<SessionSummary[]> => {
     ],
     'readwrite'
   )
-  const move = async (from: 'sessionsStaging' | 'filesStaging', to: 'sessions' | 'files') => {
-    try {
-      const target = tx.objectStore(to)
-      await target.clear()
-      if (to === 'sessions') {
-        await tx.objectStore('sessionSummaries').clear()
-        await resetMemorySources()
-      }
-      for (
-        let cursor = await tx.objectStore(from).openCursor();
-        cursor;
-        cursor = await cursor.continue()
-      ) {
-        if (to === 'sessions') {
-          const { memoryRestore, ...session } = cursor.value as Session
-          await tx.objectStore('sessions').put(session)
-          const summary = storedSummary(session)
-          await tx.objectStore('sessionSummaries').put(summary)
-          summaries.push(toSessionSummary(summary))
-          if (__BETA__ && memoryRestore && isMemorySession(session)) {
-            await tx.objectStore('memorySources').put({
-              ...defaultMemorySource(session.id),
-              ...memoryRestore,
-              publicId: memoryRestore.active && memoryRestore.enabled ? createId() : undefined,
-            })
-          }
-        } else {
-          await tx.objectStore('files').put(cursor.value as StoredFile)
+  const sessions = tx.objectStore('sessions')
+  const summaryStore = tx.objectStore('sessionSummaries')
+  const sources = tx.objectStore('memorySources')
+  const files = tx.objectStore('files')
+  const saveSession = async ({ memoryRestore, ...session }: Session) => {
+    for (const message of session.messages) {
+      if (message.role === 'user') {
+        for (const file of message.files) {
+          file.mimeType = fileTypes.get(file.id) ?? file.mimeType
         }
       }
-      await tx.objectStore(from).clear()
-    } catch (error) {
-      // 同步抛出的错误不会让事务自动回滚，需显式中止，避免只提交清空和部分移入。
-      abortTransaction(tx)
-      throw error
     }
-  }
-  const resetMemorySources = async () => {
-    try {
-      const settings = tx.objectStore('globalMemory')
-      const profile = await settings.get('profile')
-      if (profile) {
-        await settings.put({
-          ...profile,
-          epoch: profile.epoch + 1,
-          lease: undefined,
-        })
-      }
-      await tx.objectStore('memorySources').clear()
-    } catch (error) {
-      abortTransaction(tx)
-      throw error
+    const summary = storedSummary(session)
+    summaries.push(toSessionSummary(summary))
+    await sessions.put(session)
+    await summaryStore.put(summary)
+    if (__BETA__ && memoryRestore && isMemorySession(session)) {
+      await sources.put({
+        ...defaultMemorySource(session.id),
+        ...memoryRestore,
+        publicId: memoryRestore.active && memoryRestore.enabled ? createId() : undefined,
+      })
     }
   }
   await Promise.all([
     (async () => {
       try {
         await assertPortableRevision(tx, revision)
-        await Promise.all([move('sessionsStaging', 'sessions'), move('filesStaging', 'files')])
+        await Promise.all([sessions.clear(), summaryStore.clear(), files.clear(), sources.clear()])
+        const settings = tx.objectStore('globalMemory')
+        const profile = await settings.get('profile')
+        if (profile) {
+          await settings.put({ ...profile, epoch: profile.epoch + 1, lease: undefined })
+        }
+        const stagedSessions = tx.objectStore('sessionsStaging')
+        for (const id of stage.sessions) {
+          const batch = await stagedSessions.get(id)
+          if (!batch) {
+            throw new Error('Missing staged history sessions')
+          }
+          await Promise.all(batch.sessions.map(saveSession))
+          await stagedSessions.delete(id)
+        }
+        const stagedFiles = tx.objectStore('filesStaging')
+        for (const id of stage.files) {
+          const batch = await stagedFiles.get(id)
+          if (!batch) {
+            throw new Error('Missing staged history files')
+          }
+          await Promise.all(batch.files.map(async (file) => files.put(file)))
+          await stagedFiles.delete(id)
+        }
       } catch (error) {
         abortTransaction(tx)
         throw error
@@ -701,8 +794,8 @@ export const commitStaging = async (): Promise<SessionSummary[]> => {
   ])
   notifySessionChange(null)
   notifyMemoryChange('profile')
-  // 直接返回本次提交的列表，调用方无需在替换成功后再发起可能失败的读取。
-  return summaries
+  // 与 getAll 一样按主键返回，更新时间相同的会话在重新启动后仍保持原顺序。
+  return summaries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
 /** 本地存储失败不打断对话，只在控制台留痕 */

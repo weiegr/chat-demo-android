@@ -1,6 +1,8 @@
 import { create } from 'zustand'
+import { showToast } from '../../components/base/toastState.js'
 import { translate } from '../../i18n/index.js'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
+import { getAttachmentImagePreview } from '../../utils/attachmentImagePreview.js'
 import { formatDate } from '../../utils/format.js'
 import { createId } from '../../utils/id.js'
 import {
@@ -43,6 +45,8 @@ import type {
   ChatModel,
   ClientToolDefinition,
   CreateMessageRequest,
+  InlineImageBlockParam,
+  MessageParam,
   WebFetchToolResultBlock,
 } from '../api/types.js'
 import {
@@ -87,10 +91,10 @@ import {
   type DraftVideoTranscript,
 } from './drafts.js'
 import { clearInlineFileCache, isTextAttachment, loadInlineTexts } from './inlineFiles.js'
+import { loadInlineImages } from './inlineImages.js'
 import { createLatestReminder } from './latestReminder.js'
 import {
   captureMemoryRequest,
-  initGlobalMemory,
   noteMemoryActivity,
   prependGlobalMemory,
 } from './globalMemory.js'
@@ -157,7 +161,7 @@ const safetyCheck = (isRpMode: boolean): CreateMessageRequest['safety_check'] =>
 const LOCAL_TITLE_MAX_CHARS = 24
 /** 服务端判定 file_id 失效后，重新补传并重发的最多次数（不含首次请求） */
 const FILE_RETRY_LIMIT = 2
-/** 退避基数，第 n 次重试等待 2^n 倍；连续失败达到上限就放弃，把原始报错展示出来 */
+/** 退避基数，第 n 次补传重试等待 2^n 倍。 */
 const FILE_RETRY_BASE_DELAY = 1000
 /** 单次提问内客户端工具（如真实定位）连续调用次数上限 */
 const MAX_TOOL_ROUNDS = 5
@@ -216,6 +220,13 @@ const LOCATION_TOOL: ClientToolDefinition = {
       },
     },
   },
+}
+
+const CURRENT_TIME_TOOL: ClientToolDefinition = {
+  name: 'get_current_time',
+  description:
+    'Read the device clock for the current local date, time (including seconds), time zone, and UTC offset. Call when the user needs the current clock time or a calculation based on it. Use a fresh result for each request.',
+  input_schema: { type: 'object', properties: {} },
 }
 
 const BALANCE_TOOL: ClientToolDefinition = {
@@ -316,6 +327,7 @@ const buildRequestSystem = (
     now,
     search,
     hasLink,
+    currentTime,
     balance,
     guide,
     draw,
@@ -324,7 +336,8 @@ const buildRequestSystem = (
     now: Date
     search: boolean
     hasLink: boolean
-    balance: boolean
+    currentTime: boolean
+    balance: string
     guide: string
     draw: string
   }
@@ -338,7 +351,10 @@ const buildRequestSystem = (
     LANGUAGE_PROMPT,
     search ? SEARCH_TOOL_PROMPT : '',
     hasLink ? READ_LINK_TOOL_PROMPT : '',
-    balance ? BALANCE_TOOL_PROMPT : BALANCE_TOOL_UNAVAILABLE_PROMPT,
+    currentTime
+      ? '需要知道设备的当前时刻时，调用 get_current_time，并依据本轮工具结果给出包含秒和时区的时间。查询设备时间无需搜索网页。'
+      : '',
+    balance,
     guide,
     draw,
     date
@@ -353,26 +369,22 @@ const buildRequestSystem = (
     .join('\n\n')
 }
 
-/**
- * 声明本轮可用工具：
- * - RP 模式与专家模式（v4-pro）不声明任何工具；
- * - 快速模式下，read_url 仅在本轮正文含链接时声明，search 开关控制 deepseek_web_search；
- *   客户端定位工具仅在快速模式、思考 + 搜索均开启且允许 AI 定位时声明（服务端约束，且缺少推理时模型无法正确安排调用顺序）；
- *   余额沿用思考 + 搜索组合。功能文档与绘图还要求本轮有对应的提问。
- */
-const requestTools = (
-  isRpMode: boolean,
-  isV4Pro: boolean,
-  search: boolean,
-  hasLink: boolean,
-  allowAiLocation: boolean,
-  thinking: boolean,
-  drawImage: boolean,
+/** 将本轮已启用的服务端和客户端工具加入请求。 */
+const requestTools = ({
+  search,
+  hasLink,
+  location,
+  balance,
+  appGuide,
+  currentTime,
+}: {
+  search: boolean
+  hasLink: boolean
+  location: boolean
+  balance: boolean
   appGuide: boolean
-): NonNullable<CreateMessageRequest['tools']> => {
-  if (isRpMode || isV4Pro) {
-    return []
-  }
+  currentTime: boolean
+}): NonNullable<CreateMessageRequest['tools']> => {
   const tools: NonNullable<CreateMessageRequest['tools']> = []
   if (hasLink) {
     tools.push({ type: 'deepseek_read_url', name: 'deepseek_read_url' })
@@ -380,18 +392,17 @@ const requestTools = (
   if (search) {
     tools.push({ type: 'deepseek_web_search', name: 'deepseek_web_search' })
   }
-  // 普通聊天沿用思考和搜索的工具组合。显式像素画走指定客户端工具。
-  if (thinking && search) {
-    if (allowAiLocation) {
-      tools.push(LOCATION_TOOL)
-    }
+  if (location) {
+    tools.push(LOCATION_TOOL)
+  }
+  if (balance) {
     tools.push(BALANCE_TOOL)
-    if (appGuide) {
-      tools.push(APP_GUIDE_TOOL)
-    }
-    if (drawImage) {
-      tools.push(DRAW_IMAGE_TOOL)
-    }
+  }
+  if (appGuide) {
+    tools.push(APP_GUIDE_TOOL)
+  }
+  if (currentTime) {
+    tools.push(CURRENT_TIME_TOOL)
   }
   return tools
 }
@@ -610,7 +621,10 @@ const getStreamController = (id: string) => {
 }
 
 const sameSummary = (a: SessionSummary, b: SessionSummary) =>
-  a.title === b.title && a.createdAt === b.createdAt && a.updatedAt === b.updatedAt
+  a.title === b.title &&
+  a.createdAt === b.createdAt &&
+  a.updatedAt === b.updatedAt &&
+  a.pinned === b.pinned
 
 const sessionAccess = new Map<string, number>()
 const unsavedSessions = new Set<string>()
@@ -651,13 +665,20 @@ export type LiveToolActivity =
   | 'memory'
 
 export const loadSessionAttachment = async (sessionId: string, id: string) =>
-  pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob ?? (await db.loadFile(id))
+  pendingFiles.get(sessionId)?.find((file) => file.id === id)?.blob ??
+  getAttachmentImagePreview(id)?.file ??
+  (await db.loadFile(id))
 
 /** 读取指定会话尚未落盘到 IndexedDB 的内存附件原件，供上下文统计及时解析纯文本附件。 */
 export const getPendingSessionBlobs = (sessionId: string): Map<string, Blob> =>
   new Map((pendingFiles.get(sessionId) ?? []).map((file) => [file.id, file.blob]))
 const deletingSessions = new Set<string>()
-const deletionTasks = new Set<Promise<boolean>>()
+const historyMutations = new Set<Promise<boolean>>()
+const trackHistoryMutation = (task: Promise<boolean>) => {
+  const tracked = task.finally(() => historyMutations.delete(tracked))
+  historyMutations.add(tracked)
+  return tracked
+}
 const streamFlushes = new Map<string, () => void>()
 let accessSequence = 0
 let historyEpoch = 0
@@ -700,10 +721,12 @@ const updateSession = (id: string, update: (session: Session) => Session) =>
     if (!previous) {
       return state
     }
-    const session = update(previous)
-    if (session === previous) {
+    const updated = update(previous)
+    if (updated === previous) {
       return state
     }
+    const session =
+      updated.pinned === previous.pinned ? updated : { ...updated, pinned: previous.pinned }
     return {
       sessionCache: { ...state.sessionCache, [id]: session },
       sessions: sameSummary(previous, session)
@@ -826,7 +849,7 @@ export const flushSnapshotSessions = async () => {
   if (!get().ready || get().importingHistory) {
     throw new Error('Chat storage is not ready')
   }
-  await Promise.all(deletionTasks)
+  await Promise.all(historyMutations)
   const streaming = [...streamFlushes.keys()]
   for (const flush of streamFlushes.values()) {
     flush()
@@ -915,10 +938,7 @@ export const initChat = (): Promise<void> => {
   set({ initError: false })
   initTask = (async () => {
     try {
-      const [summaries] = await Promise.all([
-        db.loadSessionSummaries(),
-        __BETA__ ? initGlobalMemory() : undefined,
-      ])
+      const summaries = await db.loadSessionSummaries()
       if (epoch === historyEpoch) {
         set({ ready: true, sessions: sortSessions(summaries) })
       }
@@ -937,7 +957,7 @@ export const initChat = (): Promise<void> => {
 }
 
 /** 同一会话合并并发读取；切换只改变 activeId，旧请求不会把界面切回去。 */
-const ensureSessionLoaded = (id: string): Promise<void> => {
+export const ensureSessionLoaded = (id: string): Promise<void> => {
   if (getSession(id)) {
     return Promise.resolve()
   }
@@ -964,7 +984,9 @@ const ensureSessionLoaded = (id: string): Promise<void> => {
       }
       const settled = settleInterrupted(normalizeSession(stored))
       // 读取期间可能已在列表重命名，保留最新元数据，不能让旧读取覆盖它。
-      const session = sameSummary(settled, summary) ? settled : { ...settled, ...summary }
+      const session = sameSummary(settled, summary)
+        ? settled
+        : { ...settled, ...summary, pinned: summary.pinned }
       touchSession(id)
       set((state) => ({ sessionCache: { ...state.sessionCache, [id]: session } }))
       if (session !== stored) {
@@ -1020,8 +1042,8 @@ const installHistory = async (
     for (const controller of Object.values(get().streaming)) {
       controller.abort()
     }
-    // 已开始的单条删除先同步到内存，避免本次替换失败后列表残留已被删除的记录。
-    await Promise.all(deletionTasks)
+    // 先完成已经开始的列表操作，让替换失败后内存与数据库仍然一致。
+    await Promise.all(historyMutations)
     historyEpoch += 1
     initTask = undefined
     sessionLoads.clear()
@@ -1064,15 +1086,21 @@ const installHistory = async (
   }
 }
 
-export const replaceHistory = (write: () => Promise<void>, onCommitStart?: () => void) =>
+export const replaceHistory = (
+  write: (stage: db.HistoryStaging) => Promise<ReadonlyMap<string, string>>,
+  onCommitStart?: () => void
+) =>
   installHistory(async () => {
+    const stage: db.HistoryStaging = { sessions: [], files: [] }
     await db.clearStaging()
     try {
-      await write()
+      const fileTypes = await write(stage)
       onCommitStart?.()
-      return await db.commitStaging()
+      return await db.commitStaging(stage, fileTypes)
     } catch (error) {
-      await db.clearStaging().catch(db.reportStorageError('clear unfinished history replacement'))
+      await db
+        .clearStaging(stage)
+        .catch(db.reportStorageError('clear unfinished history replacement'))
       throw error
     }
   })
@@ -1117,68 +1145,98 @@ export const renameSession = (id: string, title: string) => {
   }
 }
 
-/**
- * 删除会话；本地原件仅在没有其他会话引用时清理。远端文件不删：导入、编辑、重新生成都会复用同一个附件，
- * 同一服务端文件可能被多个会话引用，不维护引用计数。
- */
-export const removeSession = (id: string): Promise<boolean> => {
-  const task = removeSessionData(id).finally(() => deletionTasks.delete(task))
-  deletionTasks.add(task)
-  return task
+export const setSessionsPinned = (ids: ReadonlySet<string>, pinned: boolean) =>
+  trackHistoryMutation(updatePinnedSessions(ids, pinned))
+
+const updatePinnedSessions = async (ids: ReadonlySet<string>, pinned: boolean): Promise<boolean> => {
+  if (get().importingHistory || [...ids].some((id) => deletingSessions.has(id))) {
+    return false
+  }
+  try {
+    await db.setSessionsPinned(ids, pinned)
+    const pinState = pinned || undefined
+    set((state) => ({
+      sessions: state.sessions.map((session) =>
+        ids.has(session.id) && session.pinned !== pinState
+          ? { ...session, pinned: pinState }
+          : session
+      ),
+      sessionCache: Object.fromEntries(
+        Object.entries(state.sessionCache).map(([id, session]) => [
+          id,
+          ids.has(id) && session.pinned !== pinState ? { ...session, pinned: pinState } : session,
+        ])
+      ),
+    }))
+    return true
+  } catch (error) {
+    db.reportStorageError('pin sessions')(error)
+    return false
+  }
 }
 
-const removeSessionData = async (id: string): Promise<boolean> => {
-  if (get().importingHistory || deletingSessions.has(id)) {
+/** 删除所选会话，仅清理已无会话引用的本地原件。 */
+export const removeSessions = (ids: readonly string[]) =>
+  trackHistoryMutation(removeSessionsData(new Set(ids)))
+
+const removeSessionsData = async (ids: ReadonlySet<string>): Promise<boolean> => {
+  if (ids.size === 0 || get().importingHistory || [...ids].some((id) => deletingSessions.has(id))) {
     return false
   }
   const epoch = historyEpoch
-  deletingSessions.add(id)
-  try {
+  for (const id of ids) {
+    deletingSessions.add(id)
     getStreamController(id)?.abort()
-    // 等本会话的流收尾，避免删除之后又被收尾保存写回来。
-    await waitForIdle(id)
+  }
+  try {
+    // 等所选会话的流收尾，避免删除之后又被收尾保存写回来。
+    await Promise.all([...ids].map(waitForIdle))
     if (epoch !== historyEpoch) {
       return false
     }
-    await db.deleteSession(id)
+    await db.deleteSessions(ids)
     if (epoch !== historyEpoch) {
       return true
     }
-    sessionLoads.delete(id)
-    sessionAccess.delete(id)
-    unsavedSessions.delete(id)
-    pendingFiles.delete(id)
-    pendingMemoryTurns.delete(id)
-    pendingMemoryExclusions.delete(id)
-    clearDraft(id)
+    for (const id of ids) {
+      sessionLoads.delete(id)
+      sessionAccess.delete(id)
+      unsavedSessions.delete(id)
+      pendingFiles.delete(id)
+      pendingMemoryTurns.delete(id)
+      pendingMemoryExclusions.delete(id)
+      clearDraft(id)
+    }
     set((state) => ({
-      sessions: state.sessions.filter((session) => session.id !== id),
+      sessions: state.sessions.filter((session) => !ids.has(session.id)),
       sessionCache: Object.fromEntries(
-        Object.entries(state.sessionCache).filter(([key]) => key !== id)
+        Object.entries(state.sessionCache).filter(([id]) => !ids.has(id))
       ),
       sessionLoadErrors: Object.fromEntries(
-        Object.entries(state.sessionLoadErrors).filter(([key]) => key !== id)
+        Object.entries(state.sessionLoadErrors).filter(([id]) => !ids.has(id))
       ),
       sessionSaveErrors: Object.fromEntries(
-        Object.entries(state.sessionSaveErrors).filter(([key]) => key !== id)
+        Object.entries(state.sessionSaveErrors).filter(([id]) => !ids.has(id))
       ),
       draftReplies: Object.fromEntries(
-        Object.entries(state.draftReplies).filter(([key]) => key !== id)
+        Object.entries(state.draftReplies).filter(([id]) => !ids.has(id))
       ),
-      activeId: state.activeId === id ? null : state.activeId,
+      activeId: state.activeId !== null && ids.has(state.activeId) ? null : state.activeId,
     }))
     return true
   } catch (error) {
     db.reportStorageError('delete session')(error)
     return false
   } finally {
-    deletingSessions.delete(id)
-    // 删除失败时保留会话，并保存停止生成后的最新状态。
-    if (getSession(id)) {
-      if (get().importingHistory) {
-        unsavedSessions.add(id)
-      } else {
-        persist(id)
+    for (const id of ids) {
+      deletingSessions.delete(id)
+      // 删除失败时保留会话，并保存停止生成后的最新状态。
+      if (getSession(id)) {
+        if (get().importingHistory) {
+          unsavedSessions.add(id)
+        } else {
+          persist(id)
+        }
       }
     }
   }
@@ -1369,8 +1427,7 @@ export const sendMessage = (
   ) {
     return false
   }
-  const mode: ChatMode =
-    sessionId === null ? settings.chatMode : (getSession(sessionId)?.mode ?? 'fast')
+  const mode = sessionId === null ? settings.chatMode : (getSession(sessionId)?.mode ?? 'fast')
   const model = resolveModeModel(mode, settings.rpModel)
   const prepared = prepareQuestionDraft(targetSessionId, mode, model, videoTranscript)
   if (!prepared) {
@@ -1419,8 +1476,7 @@ export const sendMessage = (
     ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
     updatedAt: now,
   }))
-  persist(sessionId)
-  clearSentDraft(targetSessionId)
+  clearSentDraft(targetSessionId, persist(sessionId))
   void streamReply(sessionId, reply, { history, question, recordMemory: !memoryExcluded })
   return true
 }
@@ -1506,8 +1562,7 @@ export const editMessage = (
     ...appendBranch(s, path[index - 1]?.id ?? null, [question, reply]),
     updatedAt: Date.now(),
   }))
-  persist(sessionId)
-  clearSentDraft(draftKey)
+  clearSentDraft(draftKey, persist(sessionId))
   void streamReply(sessionId, reply, {
     history: path.slice(0, index),
     question,
@@ -1605,6 +1660,7 @@ type Request = {
 type PreparedRequest = Request & {
   texts?: Map<string, string>
   ocrTexts?: Map<string, string>
+  inlineImages?: Map<string, InlineImageBlockParam>
 }
 
 /**
@@ -1698,7 +1754,7 @@ const refreshRequest = (sessionId: string, request: Request): Request => {
  * 发送前就绪全部附件：
  * - 纯文本附件：本地按编码读出正文并入提问，不再上传为 document 块；
  * - deepseek-v4-pro（无原生识图）：图片与 PDF/Word/PPT 自动调用 DeepSeek OCR 接口提取文字并缓存；
- * - deepseek-flash：图片与非纯文本附件按 Files API 补齐 serverId。
+ * - 快速模式：常见静态图片直接随请求发送，其余附件按 Files API 补齐 serverId。
  */
 const prepareFiles = async (
   sessionId: string,
@@ -1706,15 +1762,20 @@ const prepareFiles = async (
   model: ChatModel,
   signal: AbortSignal,
   includeAudio: boolean,
-  useRpContext: boolean
+  useRpContext: boolean,
+  allowInlineImages: boolean
 ): Promise<PreparedRequest> => {
   const epoch = historyEpoch
   // 服务端判定 file_id 失效时会清掉会话里的 serverId，先用最新消息替换请求快照，
   // 否则快照里仍是旧 id，补传会直接复用它。
   request = refreshRequest(sessionId, request)
-  const pendingBlobs = new Map(
-    (pendingFiles.get(sessionId) ?? []).map((file) => [file.id, file.blob])
-  )
+  const pendingBlobs = getPendingSessionBlobs(sessionId)
+  for (const file of request.question.files) {
+    const preview = getAttachmentImagePreview(file.id)
+    if (preview) {
+      pendingBlobs.set(file.id, preview.file)
+    }
+  }
   /** 纯文本附件的正文在本地读出后直接并入提问，不再上传为 document */
   let fileHistory = useRpContext ? getRpHistoryForFiles(request.history) : request.history
   const texts = await loadInlineTexts([...fileHistory, request.question], pendingBlobs)
@@ -1727,6 +1788,7 @@ const prepareFiles = async (
   let questionFiles = uploadableFiles(request.question)
   const serverIds = new Map<string, string>()
   const ocrTexts = new Map<string, string>()
+  let inlineImages: Map<string, InlineImageBlockParam> | undefined
   // 停止生成立即生效；上传本身不取消（输入框与其他消息可能共用同一任务），完成后照常写回 serverId
   const aborted = new Promise<never>((_, reject) => {
     signal.addEventListener('abort', () => reject(getAbortReason(signal)), { once: true })
@@ -1845,9 +1907,31 @@ const prepareFiles = async (
       questionFiles = uploadableFiles(request.question)
     }
 
+    if (allowInlineImages) {
+      // 当前提问优先，紧接的一轮追问仍能直接引用图片。更早的图片按需补齐可复用的 ID。
+      const previous = getContextRounds(fileHistory).at(-1)?.[0]
+      const candidates = imageTurnAttachments(request.question)
+      if (previous) {
+        candidates.push(...imageTurnAttachments(previous))
+      }
+      if (candidates.length > 0) {
+        const tasks = useUploads.getState().tasks
+        inlineImages = await Promise.race([
+          loadInlineImages(
+            candidates.filter((file) => !tasks[file.id]),
+            (id) => pendingBlobs.get(id) ?? loadSessionAttachment(sessionId, id),
+            signal
+          ),
+          aborted,
+        ])
+      }
+    }
+
     const uploads = Promise.allSettled(
       questionFiles
-        .filter((file) => !texts.has(file.id) && !isTextAttachment(file))
+        .filter(
+          (file) => !inlineImages?.has(file.id) && !texts.has(file.id) && !isTextAttachment(file)
+        )
         .map(async (file) => {
           const serverId = await ensureServerId(apiKey, file, pendingBlobs)
           if (serverId && serverId !== file.serverId) {
@@ -1873,6 +1957,7 @@ const prepareFiles = async (
           !file.serverId &&
           !serverIds.has(file.id) &&
           !pending.has(file.id) &&
+          !inlineImages?.has(file.id) &&
           !texts.has(file.id) &&
           !isTextAttachment(file)
         ) {
@@ -1904,68 +1989,58 @@ const prepareFiles = async (
     prefix: request.prefix,
     texts,
     ocrTexts,
+    inlineImages,
   }
 }
 
-/** 本次请求实际会用到的服务端 file_id */
-const collectServerFileIds = (request: Request): Set<string> => {
-  const ids = new Set<string>()
-  const add = (files: FileAttachment[]) => {
-    for (const file of files) {
-      if (file.serverId) {
-        ids.add(file.serverId)
+const requestBlockFileId = (
+  block: Exclude<MessageParam['content'], string>[number] | undefined
+): string | undefined =>
+  (block?.type === 'image' || block?.type === 'document') && block.source.type === 'file'
+    ? block.source.file_id
+    : undefined
+
+/** 只处理本次实际发送的附件，RP 摘要覆盖的旧轮次可能已不在请求体里。 */
+const rejectedRequestFiles = (body: CreateMessageRequest, errorMessage: string) => {
+  const named = extractFileIds(errorMessage)
+  if (named.length === 0) {
+    const ref = extractMessageContentRef(errorMessage)
+    if (ref) {
+      const content = body.messages[ref.message]?.content
+      const id =
+        typeof content !== 'string' ? requestBlockFileId(content?.[ref.content]) : undefined
+      if (id) {
+        return { ids: new Set([id]), exact: true }
       }
     }
   }
-  add(request.question.files)
-  for (const [user] of getContextRounds(request.history)) {
-    add(user.files)
+  const namedIds = new Set(named)
+  const ids = new Set<string>()
+  for (const { content } of body.messages) {
+    if (typeof content === 'string') {
+      continue
+    }
+    for (const block of content) {
+      const id = requestBlockFileId(block)
+      if (id && (namedIds.size === 0 || namedIds.has(id))) {
+        ids.add(id)
+      }
+    }
   }
-  return ids
+  return { ids, exact: namedIds.size > 0 }
 }
 
-/** 从报错点名的 messages.<i>.content.<j> 取出请求体里对应图片块的 file_id */
-const imageFileIdAt = (message: string, body?: CreateMessageRequest): string | undefined => {
-  const ref = extractMessageContentRef(message)
-  const content = ref && body ? body.messages[ref.message]?.content : undefined
-  if (!ref || !content || typeof content === 'string') {
-    return undefined
-  }
-  const block = content[ref.content]
-  return block && block.type === 'image' ? block.source.file_id : undefined
-}
-
-/**
- * 服务端判定附件不可用时，清掉对应附件的 serverId 并丢弃旧的上传任务，
- * 下一次补齐会重新读取本地原件上传。定位顺序：
- * - 报错里点名了 file_id 就只重置这些；
- * - 图片数据解不开时按 messages.<i>.content.<j> 精确取出那一张，并标记补传时重新编码；
- * - 其余没点名的（如 invalid file_id）重置本次请求用到的全部附件。
- */
-const reuploadInvalidatedFiles = (
+/** 清除失效的 ID 和对应上传任务，下一次准备请求时按本地原件补传。 */
+const invalidateServerFiles = (
   sessionId: string,
-  request: Request,
-  error: unknown,
-  body?: CreateMessageRequest
-): boolean => {
-  const code = getFileErrorCode(error)
-  if (!(error instanceof ApiError) || !code) {
-    return false
-  }
-  const mentioned = extractFileIds(error.message)
-  const invalidImageId =
-    code === 'invalidImageData' ? imageFileIdAt(error.message, body) : undefined
-  // 重试时原始快照里还是上一轮已被清掉的 serverId，先换成会话里的最新消息
-  const targets = invalidImageId
-    ? new Set([invalidImageId])
-    : mentioned.length > 0
-      ? new Set(mentioned)
-      : collectServerFileIds(refreshRequest(sessionId, request))
+  targets: ReadonlySet<string>,
+  reencodeImages: boolean
+) => {
+  const localIds = new Set<string>()
   const session = getSession(sessionId)
   if (targets.size === 0 || !session) {
-    return false
+    return localIds
   }
-  const localIds: string[] = []
   const messages = session.messages.map((message) => {
     if (message.role !== 'user') {
       return message
@@ -1975,25 +2050,129 @@ const reuploadInvalidatedFiles = (
       if (!file.serverId || !targets.has(file.serverId)) {
         return file
       }
-      localIds.push(file.id)
-      changed = true
-      // 被点名的图片字节本身解不开，原样重传必然再次失败，补传前强制重新编码。
-      if (code === 'invalidImageData') {
+      localIds.add(file.id)
+      if (reencodeImages && file.isImage) {
         requireImageReencode(file.id)
       }
+      changed = true
       return { ...file, serverId: null, imageSizeChecked: false }
     })
     return changed ? { ...message, files } : message
   })
-  if (localIds.length === 0) {
-    return false
+  if (localIds.size > 0) {
+    updateSession(sessionId, (current) => ({ ...current, messages }))
+    localIds.forEach(cancelUpload)
+    persist(sessionId)
   }
-  updateSession(sessionId, (current) => ({ ...current, messages }))
-  // 上传任务里可能还留着同一个失效的 serverId，清掉后 ensureServerId 才会重新上传
-  localIds.forEach(cancelUpload)
-  persist(sessionId)
-  return true
+  return localIds
 }
+
+type AttachmentRecovery =
+  | { type: 'reupload' | 'skipHistory'; fileIds: Set<string> }
+  | { type: 'reattach'; file: FileAttachment }
+
+const recoverRejectedAttachments = async (
+  sessionId: string,
+  body: CreateMessageRequest,
+  prepared: PreparedRequest,
+  error: unknown,
+  canReupload: boolean,
+  signal: AbortSignal
+): Promise<AttachmentRecovery | undefined> => {
+  const code = getFileErrorCode(error)
+  if (!(error instanceof ApiError) || !code) {
+    return
+  }
+  const { ids, exact } = rejectedRequestFiles(body, error.message)
+  if (ids.size === 0) {
+    return
+  }
+  const currentFiles = exact
+    ? prepared.question.files.filter((file) => file.serverId && ids.has(file.serverId))
+    : []
+  if (canReupload) {
+    // 原件缺失时保留本轮附件引用，防止再次点生成时按纯文本发送。
+    for (const file of currentFiles) {
+      const original = await loadSessionAttachment(sessionId, file.id)
+      throwIfAborted(signal)
+      if (!original) {
+        return { type: 'reattach', file }
+      }
+    }
+    const fileIds = invalidateServerFiles(sessionId, ids, code === 'invalidImageData')
+    if (fileIds.size > 0) {
+      return { type: 'reupload', fileIds }
+    }
+  }
+  if (!exact) {
+    return
+  }
+  if (currentFiles.length > 0) {
+    return code === 'invalidImageData' ? undefined : { type: 'reattach', file: currentFiles[0] }
+  }
+  const fileIds = new Set<string>()
+  const matched = new Set<string>()
+  for (const message of prepared.history) {
+    if (message.role === 'user') {
+      for (const file of message.files) {
+        if (file.serverId && ids.has(file.serverId)) {
+          fileIds.add(file.id)
+          matched.add(file.serverId)
+        }
+      }
+    }
+  }
+  return matched.size === ids.size ? { type: 'skipHistory', fileIds } : undefined
+}
+
+const hasPreparedAttachment = (file: FileAttachment, prepared: PreparedRequest) =>
+  Boolean(
+    file.serverId ||
+      prepared.inlineImages?.has(file.id) ||
+      prepared.texts?.has(file.id) ||
+      prepared.ocrTexts?.has(file.id)
+  )
+
+/** 仅替换请求中的历史副本。为纯附件消息补占位，避免连已有回答一起省略。 */
+const omitUnavailableHistoryAttachments = (
+  prepared: PreparedRequest,
+  invalidatedFiles: ReadonlySet<string>,
+  omittedHistoryFiles: Set<string>
+): PreparedRequest => ({
+  ...prepared,
+  history: prepared.history.map((message) => {
+    if (message.role !== 'user') {
+      return message
+    }
+    const files = message.files.filter((file) => {
+      if (omittedHistoryFiles.has(file.id)) {
+        return false
+      }
+      if (invalidatedFiles.has(file.id) && !hasPreparedAttachment(file, prepared)) {
+        omittedHistoryFiles.add(file.id)
+        return false
+      }
+      return true
+    })
+    return files.length === message.files.length
+      ? message
+      : {
+          ...message,
+          files,
+          content: message.content.trim()
+            ? message.content
+            : translate('missingHistoryAttachmentPrompt'),
+        }
+  }),
+})
+
+const settleAttachmentUnavailable = (reply: AssistantMessage, file: FileAttachment) =>
+  settleReply(reply, 'error', Date.now(), {
+    kind: 'upload',
+    message: '',
+    localMessage: { key: 'reattachUnavailableFile', params: { name: file.name } },
+    retryable: false,
+  })
 
 /** 重传前的退避等待；停止生成时立即返回，由调用方按已停止收尾 */
 const waitForRetry = (attempt: number, signal: AbortSignal) =>
@@ -2331,6 +2510,26 @@ const executeClientTool = async (
   if (block.name === 'get_balance') {
     return executeBalanceTool(block, signal, apiKey)
   }
+  if (block.name === CURRENT_TIME_TOOL.name) {
+    if (!useSettings.getState().toolCurrentTimeEnabled) {
+      return clientToolError(block, 'permission_denied', 'The current time tool is disabled.')
+    }
+    const now = new Date()
+    const localTime = `${formatDate(now)} ${now.toTimeString().slice(0, 8)}`
+    return {
+      type: 'client_tool_result',
+      tool_use_id: block.id,
+      name: block.name,
+      status: 'done',
+      summary: localTime,
+      content: JSON.stringify({
+        local_time: localTime,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        utc_offset_minutes: -now.getTimezoneOffset(),
+        fetched_at: now.toISOString().replace(/\.\d{3}Z$/, 'Z'),
+      }),
+    }
+  }
   if (block.name !== 'get_location') {
     return clientToolError(block, 'unsupported_tool', `Unknown tool: ${block.name}`)
   }
@@ -2420,7 +2619,7 @@ const settleGenerationError = (reply: AssistantMessage, error: unknown) =>
 /**
  * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量按动画帧刷新内存，完成、失败或停止后落盘。
  * 补传失败时回复记为 upload 错误，可重试。
- * 服务端判定 file_id 失效时重新补传后重发，退避重试且次数有上限，超过则按原始报错收尾。
+ * 文件 ID 失效时优先补传。有明确定位且无法恢复的历史附件可在本次请求中省略一次。
  * 服务端返回客户端 tool_use（如请求真实位置）时执行本地工具，并将 tool_result 回传继续流式生成。
  */
 const streamReply = async (
@@ -2432,21 +2631,26 @@ const streamReply = async (
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
   }
-  /** 最近一次实际发出的请求体：坏图报错要靠它定位 messages.<i>.content.<j> 对应的 file_id */
-  let lastRequestBody: CreateMessageRequest | undefined
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
   const settingsSnapshot = useSettings.getState()
   const sessionMode = getSession(sessionId)?.mode ?? 'fast'
   const isRpMode = sessionMode === 'rp'
   const model = initial.model ?? resolveModeModel(sessionMode, settingsSnapshot.rpModel)
   const isFastModel = sessionMode === 'fast' && model === 'deepseek-flash'
-  const pixelPrompt = !request.live && !request.prefix
-    ? parsePixelArtCommand(request.question.content)
-    : undefined
+  const pixelPrompt =
+    !request.live &&
+    !request.prefix &&
+    (!isFastModel || settingsSnapshot.toolDrawImageEnabled)
+      ? parsePixelArtCommand(request.question.content)
+      : undefined
   const pixelCommand = pixelPrompt !== undefined
   const thinking = !pixelCommand && (initial.thinking ?? false)
   const writingLength =
-    isFastModel && !pixelCommand && !request.live && !request.prefix
+    isFastModel &&
+    settingsSnapshot.toolWritingLengthEnabled &&
+    !pixelCommand &&
+    !request.live &&
+    !request.prefix
       ? resolveWritingLength(request.question.content, request.question.writingLength)
       : undefined
   const rpTurn: RpTurn | undefined = __BETA__ && isRpMode ? { summaryAttempted: false } : undefined
@@ -2456,6 +2660,7 @@ const streamReply = async (
   const session = getSession(sessionId)
   const directBalance =
     !isRpMode &&
+    (!isFastModel || settingsSnapshot.toolBalanceEnabled) &&
     !pixelCommand &&
     !request.live &&
     !request.prefix &&
@@ -2497,15 +2702,41 @@ const streamReply = async (
     ? { ...initial, prefix: false, writingLength: { ...writingLength, attempt: 1 } }
     : initial
   let prepared: PreparedRequest = request
+  const STREAM_FLUSH_INTERVAL_MS = 50
   let frame = 0
-  const flush = () => {
+  let flushTimer: ReturnType<typeof setTimeout> | null = null
+  let lastFlushAt = 0
+  const cancelScheduledFlush = () => {
     cancelAnimationFrame(frame)
     frame = 0
+    if (flushTimer !== null) {
+      clearTimeout(flushTimer)
+      flushTimer = null
+    }
+  }
+  const flush = () => {
+    cancelScheduledFlush()
+    lastFlushAt = performance.now()
     const visible =
       writingLength || (imageEnabled && hasUnfinishedDrawing(reply.blocks, pixelCommand))
         ? discardDraftText(reply)
         : reply
     updateReply(sessionId, __BETA__ ? presentMemoryTools(visible) : visible)
+  }
+  const scheduleFlush = () => {
+    if (frame !== 0 || flushTimer !== null) {
+      return
+    }
+    const elapsed = lastFlushAt === 0 ? STREAM_FLUSH_INTERVAL_MS : performance.now() - lastFlushAt
+    const wait = STREAM_FLUSH_INTERVAL_MS - elapsed
+    if (wait <= 0) {
+      frame = requestAnimationFrame(flush)
+    } else {
+      flushTimer = setTimeout(() => {
+        flushTimer = null
+        frame = requestAnimationFrame(flush)
+      }, wait)
+    }
   }
   let liveToolActive = false
   const notifyLiveTool = (activity: LiveToolActivity | null) => {
@@ -2576,7 +2807,11 @@ const streamReply = async (
         throw new ApiError('protocol', { key: 'pixelArtPromptMissing' })
       }
       reply = { ...reply, thinking: false, search: false }
-    } else if (!request.live && !request.prefix) {
+    } else if (
+      !request.live &&
+      !request.prefix &&
+      (!isFastModel || settingsSnapshot.toolImageGenerationEnabled)
+    ) {
       const hasImageAttachments = imageTurnAttachments(request.question).length > 0
       const command = parseImageCommand(request.question.content, hasImageAttachments)
       if (command || (isFastModel && requestsCloudImage(
@@ -2756,12 +2991,17 @@ const streamReply = async (
     /** 旁路搜索注入文本；附件重传重试时沿用首轮结果，不重复搜索 */
     let searchContext: string | undefined
     let searchPlanned = false
+    let allowInlineImages = isFastModel
+    const invalidatedFiles = new Set<string>()
+    const omittedHistoryFiles = new Set<string>()
+    let notifiedOmission = false
     for (let attempt = 0; ; attempt += 1) {
       /** 附件补齐或 OCR 前出错属于预处理失败，主对话请求还没有发出 */
       let preparing = toolRound === 0
       let receivedContent = false
       let offeredMemory = false
       let combination: string | undefined
+      let sentBody: CreateMessageRequest | undefined
       try {
         if (toolRound === 0) {
           if (!request.live) {
@@ -2771,7 +3011,23 @@ const streamReply = async (
               model,
               controller.signal,
               includeAudio,
-              Boolean(rpTurn)
+              Boolean(rpTurn),
+              allowInlineImages
+            )
+          }
+          if (invalidatedFiles.size > 0 || omittedHistoryFiles.size > 0) {
+            throwIfAborted(controller.signal)
+            const unavailable = prepared.question.files.find(
+              (file) => invalidatedFiles.has(file.id) && !hasPreparedAttachment(file, prepared)
+            )
+            if (unavailable) {
+              reply = settleAttachmentUnavailable(reply, unavailable)
+              break
+            }
+            prepared = omitUnavailableHistoryAttachments(
+              prepared,
+              invalidatedFiles,
+              omittedHistoryFiles
             )
           }
           if (pixelCommand) {
@@ -2938,6 +3194,7 @@ const streamReply = async (
             {
               texts: prepared.texts,
               ocrTexts: prepared.ocrTexts,
+              inlineImages: prepared.inlineImages,
               omitServerTools: isRpMode,
               omitLatestReminder: isV4Pro,
               useOcrForVisual,
@@ -2977,17 +3234,35 @@ const streamReply = async (
         const systemPrompt = [modeSystemPrompt.trim(), nicknamePrompt, videoPrompt, livePrompt]
           .filter(Boolean)
           .join('\n\n')
-        // 服务端约束：v4-pro 不支持 server-side 工具（web_search/read_url）与 title 生成，
-        // 请求携带任一项即整体报错，因此连同依赖 search 的定位/余额工具一并停用，标题走本地兜底
+        // RP 和 v4-pro 走各自的对话路径，像素画命令单独声明绘图工具。
         const serverToolsAllowed = !isRpMode && !isV4Pro && !pixelCommand
-        const hasLink = serverToolsAllowed && LINK_PATTERN.test(prepared.question.content)
+        const hasLink =
+          serverToolsAllowed &&
+          (!isFastModel || currentSettings.toolReadLinkEnabled) &&
+          LINK_PATTERN.test(prepared.question.content)
         const searchEnabled = serverToolsAllowed && (initial.search ?? false)
-        const balanceEnabled = serverToolsAllowed && thinking && searchEnabled
-        const guideContext = isRpMode || pixelCommand ? '' : buildAppGuideContext(prepared.question.content)
-        const guideEnabled = balanceEnabled && Boolean(guideContext)
+        // 让模型自主调用客户端工具时需要深度思考，智能搜索独立开关。
+        const clientToolsAllowed = serverToolsAllowed && thinking
+        const currentTimeEnabled =
+          clientToolsAllowed && isFastModel && !request.live && currentSettings.toolCurrentTimeEnabled
+        const balanceAllowed = !isFastModel || currentSettings.toolBalanceEnabled
+        const balanceEnabled = clientToolsAllowed && balanceAllowed
+        const balancePrompt = isRpMode
+          ? ''
+          : balanceEnabled
+            ? BALANCE_TOOL_PROMPT
+            : balanceAllowed
+              ? BALANCE_TOOL_UNAVAILABLE_PROMPT
+              : ''
+        const appGuideAllowed = !isFastModel || currentSettings.toolAppGuideEnabled
+        const guideContext =
+          isRpMode || pixelCommand || !appGuideAllowed
+            ? ''
+            : buildAppGuideContext(prepared.question.content)
+        const guideEnabled = clientToolsAllowed && Boolean(guideContext)
         // 普通对话无需声明本地绘图工具。
         const imagePrompt = isRpMode ? '' : imageEnabled ? DRAW_IMAGE_PROMPT : ''
-        // 未声明工具时（默认快速模式、专家模式）把命中的功能文档直接注入，避免只能回答“无法查询”
+        // 无法主动调用工具时，直接提供命中的内置文档。
         const guidePrompt = guideEnabled
           ? APP_GUIDE_TOOL_PROMPT
           : guideContext
@@ -2996,16 +3271,14 @@ const streamReply = async (
         const safety = safetyCheck(isRpMode)
         const tools = pixelCommand
           ? [DRAW_IMAGE_TOOL]
-          : requestTools(
-              isRpMode,
-              isV4Pro,
-              searchEnabled,
+          : requestTools({
+              search: searchEnabled,
               hasLink,
-              currentSettings.allowAiLocation,
-              thinking,
-              imageEnabled,
-              guideEnabled
-            )
+              location: clientToolsAllowed && currentSettings.allowAiLocation,
+              balance: balanceEnabled,
+              appGuide: guideEnabled,
+              currentTime: currentTimeEnabled,
+            })
         const drawingPending = imageEnabled && hasUnfinishedDrawing(reply.blocks, pixelCommand)
         // DeepSeek accepts a named client tool in non-thinking mode.
         const toolChoice: CreateMessageRequest['tool_choice'] =
@@ -3022,7 +3295,8 @@ const streamReply = async (
           now: turnStartedAt,
           search: searchEnabled,
           hasLink,
-          balance: balanceEnabled,
+          currentTime: currentTimeEnabled,
+          balance: balancePrompt,
           guide: guidePrompt,
           draw:
             drawingPending && retriedDrawing
@@ -3068,7 +3342,7 @@ const streamReply = async (
           (memoryToolTurn.searches < 2 || memoryToolTurn.reads < 2)
         ) {
           combination = memoryToolCombination(body)
-          if (requiresMemoryToolFallback(combination)) {
+          if (!clientToolsAllowed || requiresMemoryToolFallback(combination)) {
             if (
               !fallbackAttempted &&
               toolRound === 0 &&
@@ -3133,7 +3407,14 @@ const streamReply = async (
         const messageBody = writingLength
           ? { ...body, system: `${body.system}\n\n${buildWritingLengthPrompt(writingLength)}` }
           : body
-        lastRequestBody = messageBody
+        sentBody = messageBody
+        if (!notifiedOmission && omittedHistoryFiles.size > 0) {
+          notifiedOmission = true
+          showToast({
+            key: 'historyAttachmentsOmitted',
+            params: { count: omittedHistoryFiles.size },
+          })
+        }
         const events = streamMessage(apiKey ?? '', messageBody, controller.signal)
         const blockIndexes = new Map<number, number>()
         try {
@@ -3201,7 +3482,7 @@ const streamReply = async (
             if (document.visibilityState === 'hidden') {
               flush()
             } else {
-              frame ||= requestAnimationFrame(flush)
+              scheduleFlush()
             }
           }
         } catch (error) {
@@ -3358,27 +3639,57 @@ const streamReply = async (
           reply = settleReply(reply, 'error', Date.now(), {
             kind: 'upload',
             message: '',
-            localMessage: describeUploadError(error),
+            localMessage: describeUploadError(error, isRpMode),
             retryable: isRetryableApiError(error),
           })
           break
         }
-        // 附件失效：重新补传后重发。收到过内容块或已进入工具轮次后不自动重发。
+        // 请求体超限或网关拒绝内联媒体时，用 Files API 重试一次。
         if (
           toolRound === 0 &&
-          attempt < FILE_RETRY_LIMIT &&
-          !rpTurn?.overflow &&
           !receivedContent &&
-          reuploadInvalidatedFiles(sessionId, request, error, lastRequestBody)
+          allowInlineImages &&
+          prepared.inlineImages?.size &&
+          error instanceof ApiError &&
+          error.kind === 'http' &&
+          (error.status === 413 || error.status === 415 || getFileErrorCode(error) === 'invalidImageData')
         ) {
-          await waitForRetry(attempt, controller.signal)
-          if (controller.signal.aborted) {
-            reply = settleReply(reply, 'stopped', Date.now())
-            break
-          }
+          allowInlineImages = false
+          attempt -= 1
           continue
         }
-        // 重新编码后仍然解不开：给中文结论，不再把服务端的英文原文甩在气泡里。
+        // 只在首轮尚未收到内容时重发，避免重复生成或执行工具。
+        if (toolRound === 0 && !receivedContent && sentBody) {
+          const recovery = await recoverRejectedAttachments(
+            sessionId,
+            sentBody,
+            prepared,
+            error,
+            attempt < FILE_RETRY_LIMIT && !rpTurn?.overflow && omittedHistoryFiles.size === 0,
+            controller.signal
+          )
+          throwIfAborted(controller.signal)
+          if (recovery?.type === 'reattach') {
+            reply = settleAttachmentUnavailable(reply, recovery.file)
+            break
+          }
+          if (recovery?.type === 'reupload') {
+            if (getFileErrorCode(error) === 'invalidImageData') {
+              allowInlineImages = false
+            }
+            recovery.fileIds.forEach((id) => invalidatedFiles.add(id))
+            await waitForRetry(attempt, controller.signal)
+            if (controller.signal.aborted) {
+              reply = settleReply(reply, 'stopped', Date.now())
+              break
+            }
+            continue
+          }
+          if (recovery?.type === 'skipHistory' && omittedHistoryFiles.size === 0) {
+            recovery.fileIds.forEach((id) => omittedHistoryFiles.add(id))
+            continue
+          }
+        }
         if (getFileErrorCode(error) === 'invalidImageData') {
           reply = settleReply(reply, 'error', Date.now(), {
             kind: 'http',
@@ -3463,7 +3774,7 @@ const streamReply = async (
   } finally {
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
-    cancelAnimationFrame(frame)
+    cancelScheduledFlush()
     // 收尾时把草稿一次性并入会话：整段落盘只有这一次。
     if (
       (writingLength && reply.status !== 'done') ||

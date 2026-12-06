@@ -13,6 +13,8 @@ declare const styles: {
   readonly desktopBackButton: string
   readonly desktopSubTitle: string
   readonly desktopSubScroll: string
+  readonly desktopGroup: string
+  readonly desktopGroupTitle: string
   readonly desktopMemoryAlert: string
   readonly memoryFileDesktop: string
   readonly memoryFileDesktopBody: string
@@ -51,6 +53,7 @@ declare const styles: {
   readonly mobileActionDangerLabel: string
   readonly mobileActionLabelDisabled: string
   readonly mobileGroupTitle: string
+  readonly mobileGroup: string
   readonly mobileCard: string
   readonly mobileNavRow: string
   readonly mobileNavRight: string

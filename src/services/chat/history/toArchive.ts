@@ -396,7 +396,7 @@ export const toSessionFile = (
   return {
     id: session.id,
     title: session.title || null,
-    pinned: false,
+    pinned: session.pinned === true,
     ...(session.mode ? { mode: session.mode } : {}),
     ...(session.origin ? { origin: session.origin } : {}),
     ...(session.origin === 'live' &&
@@ -424,7 +424,7 @@ export const toSessionFile = (
 export const toIndexEntry = (file: SessionFile): SessionIndexEntry => ({
   id: file.id,
   title: file.title,
-  pinned: false,
+  pinned: file.pinned,
   message_count: file.messages.length,
   inserted_at: file.inserted_at,
   updated_at: file.updated_at,

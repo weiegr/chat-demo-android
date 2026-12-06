@@ -2,32 +2,19 @@
   margin-bottom: 10px;
 }
 
-/* 展开静止态保持纯块流，避免超大合成层与嵌套 grid 干扰旧 WebView 滚动与粘性定位 */
-.stepsCollapse {
-  display: block;
-}
-
-.stepsCollapsing {
-  display: grid;
-  grid-template-rows: 1fr;
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    grid-template-rows 0.16s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.14s ease-out,
-    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
-
-  > .steps {
-    min-height: 0;
-    overflow: hidden;
-  }
+.stepsAnimating,
+.stepsCollapsed {
+  overflow: hidden;
 }
 
 .stepsCollapsed {
-  grid-template-rows: 0fr;
+  height: 0;
   opacity: 0;
-  transform: translateY(-4px);
   pointer-events: none;
+
+  &:not(.stepsAnimating) {
+    visibility: hidden;
+  }
 }
 
 .steps {
@@ -42,11 +29,6 @@
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
   user-select: none;
-  transition: color 0.2s;
-
-  &:hover {
-    color: var(--dsw-alias-label-primary);
-  }
 
   [data-chat-bg='true'] & {
     color: rgba(15, 17, 21, 0.9);
@@ -64,20 +46,12 @@
 }
 
 .titleSticky {
-  --think-fade-mid: rgba(255, 255, 255, 0.65);
-  --think-fade-end: rgba(255, 255, 255, 0);
   position: sticky;
   top: var(--message-list-inset-top, 0px);
   z-index: 6;
   background-color: var(--dsw-alias-bg-base);
   box-shadow: 0 -2px 0 var(--dsw-alias-bg-base);
   overflow-anchor: none;
-  transform: translateZ(0);
-
-  [data-ds-dark-theme] & {
-    --think-fade-mid: rgba(0, 0, 0, 0.65);
-    --think-fade-end: rgba(0, 0, 0, 0);
-  }
 
   &::before {
     position: absolute;
@@ -101,8 +75,8 @@
     background: linear-gradient(
       to bottom,
       var(--dsw-alias-bg-base) 0%,
-      var(--think-fade-mid) 35%,
-      var(--think-fade-end) 100%
+      rgba(var(--dsw-alias-bg-base-rgb), 0.65) 35%,
+      rgba(var(--dsw-alias-bg-base-rgb), 0) 100%
     );
     opacity: 0;
     pointer-events: none;
@@ -112,6 +86,8 @@
 
 .titleSticky[data-stuck='true'],
 .titleStuck {
+  transform: translateZ(0);
+
   &::before,
   &::after {
     opacity: 1;

@@ -4,6 +4,7 @@ import {
   getDraft,
   getEditDraftKey,
   useDrafts,
+  type DraftVideo,
   type DraftVideoTranscript,
 } from '../../services/chat/drafts.js'
 import { useChatStore } from '../../services/chat/store.js'
@@ -42,6 +43,8 @@ type Work =
     }
 
 type Status = { phase: 'frames'; progress: number } | { phase: VideoAudioPhase }
+
+const transcripts = new WeakMap<DraftVideo, { apiKey: string; text: string }>()
 
 export const useVideoInput = (draftKey: string | null, sessionId: string | null) => {
   const current = useRef<Work | null>(null)
@@ -114,7 +117,10 @@ export const useVideoInput = (draftKey: string | null, sessionId: string | null)
   }, [cancel, draftKey, sessionId])
 
   const canSelect = () => {
-    if (!canUploadVideo(getModeForVideo(sessionId)) || useChatStore.getState().importingHistory) {
+    if (
+      !canUploadVideo(getModeForVideo(sessionId)) ||
+      useChatStore.getState().importingHistory
+    ) {
       return false
     }
     const edit = getEditForDraft(draftKey, useUserEdit.getState().active)
@@ -216,30 +222,36 @@ export const useVideoInput = (draftKey: string | null, sessionId: string | null)
     if (!apiKey) {
       return
     }
-    const controller = new AbortController()
-    const work: Work = { kind: 'audio', controller, draft, apiKey }
-    current.current = work
+    // 转写成功但消息未能提交时，同一草稿视频再次发送可复用对白。
     setAudioFailureId(undefined)
-    let text: string
-    try {
-      text = await transcribeVideoAudio(
-        video.audioSelectionId,
-        apiKey,
-        controller.signal,
-        (phase) => setStatus({ phase })
-      )
-    } catch {
-      if (!controller.signal.aborted) {
-        setAudioFailureId(video.id)
+    const cached = transcripts.get(video)
+    let text = cached?.apiKey === apiKey ? cached.text : undefined
+    if (text === undefined) {
+      const controller = new AbortController()
+      const work: Work = { kind: 'audio', controller, draft, apiKey }
+      current.current = work
+      try {
+        text = await transcribeVideoAudio(
+          video.audioSelectionId,
+          apiKey,
+          controller.signal,
+          (phase) => setStatus({ phase })
+        )
+      } catch {
+        if (!controller.signal.aborted) {
+          setAudioFailureId(video.id)
+        }
+        return
+      } finally {
+        finish(work)
       }
-      return
-    } finally {
-      finish(work)
+      if (controller.signal.aborted || getDraft(draftKey) !== draft) {
+        return
+      }
+      transcripts.set(video, { apiKey, text })
     }
-    if (!controller.signal.aborted && getDraft(draftKey) === draft) {
-      if (submit({ videoId: video.id, text }) && !text) {
-        showToast({ key: 'videoAudioNoSpeech' })
-      }
+    if (submit({ videoId: video.id, text }) && !text) {
+      showToast({ key: 'videoAudioNoSpeech' })
     }
   }
 

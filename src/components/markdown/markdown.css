@@ -292,6 +292,13 @@
   font-family: var(--ds-font-family-code);
 }
 
+.ds-markdown-html-block {
+  display: block;
+  max-width: 100%;
+  margin: 12px 0;
+  contain: layout style;
+}
+
 .ds-markdown-cite {
   position: relative;
   top: -5px;

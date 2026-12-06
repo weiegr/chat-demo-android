@@ -210,29 +210,24 @@ export const resolveWritingLength = (
 
 export const normalizeWritingBody = (text: string) => text.replace(/\r\n?/g, '\n').trim()
 
-/** 换行已统一的正文；字符模式按 Unicode 码点，英文连字符和撇号连接的词算一个。 */
-export const countWritingBody = (text: string, unit: WritingLengthUnit): number => {
-  switch (unit) {
-    case 'letters':
-      return text.match(/[\p{L}\p{N}]/gu)?.length ?? 0
-    case 'characters':
-      return Array.from(text).length
-    case 'words':
-      return (
-        text.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-'’][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu)
-          ?.length ?? 0
-      )
-  }
+/** 计数和定位可修改的正文共用同一套边界。字符模式包含空格和换行。 */
+const writingUnits: Record<WritingLengthUnit, RegExp> = {
+  letters: /[\p{L}\p{N}]/gu,
+  characters: /[\s\S]/gu,
+  words: /[\p{L}\p{N}][\p{L}\p{M}\p{N}]*(?:[-'’][\p{L}\p{N}][\p{L}\p{M}\p{N}]*)*/gu,
 }
 
-const countRules: Record<WritingLengthUnit, string> = {
-  letters:
-    'count each Unicode letter (including Han characters) and number as one; ignore punctuation, symbols and whitespace',
-  characters:
-    'count Unicode code points, including punctuation, internal spaces and line breaks; each line break counts as one',
-  words:
-    'count runs of letters or numbers as words; an internal apostrophe or hyphen joins adjacent parts into one word',
+export const matchWritingUnits = (text: string, unit: WritingLengthUnit) =>
+  text.matchAll(writingUnits[unit])
+
+export const countWritingBody = (text: string, unit: WritingLengthUnit): number =>
+  text.match(writingUnits[unit])?.length ?? 0
+
+export const writingUnitDescription: Record<WritingLengthUnit, string> = {
+  letters: 'letters and digits (including Han characters, excluding punctuation and spaces)',
+  characters: 'Unicode code points (including punctuation, internal spaces and line breaks)',
+  words: 'words (hyphenated words and words with internal apostrophes each count as one)',
 }
 
 export const buildWritingLengthPrompt = ({ target, unit }: WritingLengthTarget) =>
-  `Strict writing-length requirement for this turn: the complete body must measure exactly ${target} under this rule: ${countRules[unit]}. Leading and trailing whitespace is removed before validation. Return only the plain-text body in the requested language, without a title, preamble, Markdown wrappers, count statement or explanation. Plan and check the count before answering. Keep the prose complete and avoid filler.`
+  `Write a complete body targeting exactly ${target} ${writingUnitDescription[unit]}. The app measures the final text. Write naturally and leave all counting to the app. Return only the plain-text body in the requested language, without a title, preamble, Markdown wrapper or count report.`

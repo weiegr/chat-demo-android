@@ -37,6 +37,7 @@ export const useMobileSider = create(() => ({ open: false }))
  * 这里保存 App 注册进来的 <main> 与抽屉动效层，手势拖动时直接写内联样式，避免每帧触发 React 渲染。
  */
 let mainElement: HTMLElement | null = null
+let siderShadowElement: HTMLElement | null = null
 let drawerMotionElement: HTMLElement | null = null
 let mainInlineTimer: number | undefined
 
@@ -50,6 +51,12 @@ export const bindSiderMain = (element: HTMLElement | null) => {
 }
 
 export const getSiderMain = () => mainElement
+
+export const bindSiderShadow = (element: HTMLElement | null) => {
+  siderShadowElement = element
+}
+
+export const getSiderShadow = () => siderShadowElement
 
 export const bindSiderDrawerMotion = (element: HTMLElement | null) => {
   drawerMotionElement = element
@@ -81,8 +88,11 @@ export const clearSiderMainInline = () => {
   if (mainElement) {
     mainElement.style.removeProperty('transition')
     mainElement.style.removeProperty('transform')
-    mainElement.style.removeProperty('--sider-shadow-opacity')
     delete mainElement.dataset.siderDragging
+  }
+  if (siderShadowElement) {
+    siderShadowElement.style.removeProperty('transition')
+    siderShadowElement.style.removeProperty('opacity')
   }
   if (drawerMotionElement) {
     drawerMotionElement.style.removeProperty('transition')

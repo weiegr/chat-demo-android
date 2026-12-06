@@ -14,13 +14,9 @@ const subscribe = (onChange: () => void) => {
 
 export const useIsMobile = () => useSyncExternalStore(subscribe, () => query.matches)
 
-const preventPageScroll = (event: TouchEvent) => {
-  if (event.touches.length > 1) {
-    event.preventDefault()
-    return
-  }
+const hasScrollableAncestor = (target: EventTarget | null): boolean => {
   for (
-    let element = event.target instanceof Element ? event.target : null;
+    let element = target instanceof Element ? target : null;
     element && element !== document.body;
     element = element.parentElement
   ) {
@@ -30,10 +26,10 @@ const preventPageScroll = (event: TouchEvent) => {
     const scrollsX =
       /auto|scroll/.test(style.overflowX) && element.scrollWidth > element.clientWidth
     if (scrollsY || scrollsX) {
-      return
+      return true
     }
   }
-  event.preventDefault()
+  return false
 }
 
 /** 阻止移动端整页滚动，关闭双指缩放，保留内部区域的单指滚动。 */
@@ -42,8 +38,33 @@ export const usePreventPageScroll = (enabled: boolean) => {
     if (!enabled) {
       return
     }
-    document.addEventListener('touchmove', preventPageScroll, { passive: false })
-    return () => document.removeEventListener('touchmove', preventPageScroll)
+    // Android 原生 WebView 宿主已通过 setSupportZoom(false)、viewport meta 与根容器 overflow: hidden/clip
+    // 锁死整页滚动；跳过全局 non-passive touchmove 监听器，避免每次滑屏阻塞合成线程等待 JS。
+    if ((window as Window & { AndroidHost?: unknown }).AndroidHost) {
+      return
+    }
+    let gestureCanScroll = false
+    const onTouchStart = (event: TouchEvent) => {
+      gestureCanScroll = event.touches.length === 1 && hasScrollableAncestor(event.target)
+    }
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length > 1 || !gestureCanScroll) {
+        event.preventDefault()
+      }
+    }
+    const onTouchReset = () => {
+      gestureCanScroll = false
+    }
+    document.addEventListener('touchstart', onTouchStart, { passive: true })
+    document.addEventListener('touchmove', onTouchMove, { passive: false })
+    document.addEventListener('touchend', onTouchReset, { passive: true })
+    document.addEventListener('touchcancel', onTouchReset, { passive: true })
+    return () => {
+      document.removeEventListener('touchstart', onTouchStart)
+      document.removeEventListener('touchmove', onTouchMove)
+      document.removeEventListener('touchend', onTouchReset)
+      document.removeEventListener('touchcancel', onTouchReset)
+    }
   }, [enabled])
 }
 

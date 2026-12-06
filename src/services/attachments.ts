@@ -72,15 +72,16 @@ export const validateFiles = (
  * 上传失败在附件上显示的文案：与设计稿状态对应的用具体原因，其余统一「上传失败」。
  * 服务端原文多为英文且较长，不直接展示。
  */
-export const describeUploadError = (error: unknown): TranslationMessage => {
+export const describeUploadError = (error: unknown, detailed = false): TranslationMessage => {
   if (error instanceof UnreadableImageError) {
     return { key: 'uploadImageUnreadable' }
   }
   if (classifyApiError(error) === 'serverBusy') {
     return { key: 'uploadServerBusy' }
   }
-  if (getUploadErrorInfo(error)?.code === 'parseFailed') {
-    return { key: 'uploadParseFailed' }
+  const info = getUploadErrorInfo(error, detailed)
+  if (info?.code === 'parseFailed') {
+    return { key: detailed ? info.reasonKey : 'uploadParseFailed' }
   }
   return { key: 'uploadFileStatusFailed' }
 }
@@ -157,9 +158,17 @@ const enqueueUpload = (
         return
       }
       try {
-        const body = file instanceof File ? file : new File([file], name, { type: file.type })
-        const purpose = getUploadPurpose(name, isImage)
-        const uploaded = await uploadFile(apiKey, body, purpose, signal, { forceReencode })
+        const type = isImage ? resolveMimeType({ name, type: file.type }) : file.type
+        const body =
+          file instanceof File && file.type === type
+            ? file
+            : new File([file], name, {
+                type,
+                ...(file instanceof File && { lastModified: file.lastModified }),
+              })
+        const uploaded = await uploadFile(apiKey, body, getUploadPurpose(name, isImage), signal, {
+          forceReencode,
+        })
         resolve(uploaded.id)
       } catch (error) {
         reject(error)
@@ -176,7 +185,12 @@ const enqueueUpload = (
 export type UploadTask =
   | { status: 'uploading' }
   | { status: 'done'; serverId: string }
-  | { status: 'error'; error: TranslationMessage; retryable: boolean }
+  | {
+      status: 'error'
+      error: TranslationMessage
+      parseErrorDetail?: TranslationMessage
+      retryable: boolean
+    }
 
 type UploadState = { tasks: Record<string, UploadTask> }
 
@@ -220,10 +234,12 @@ export const uploadAttachment = (
       if (controller.signal.aborted) {
         setTask(id, null)
       } else {
+        const message = describeUploadError(error)
         setTask(id, {
           status: 'error',
-          error: describeUploadError(error),
-          // 本地解不开的图片换一次也不会成功，不给重试入口。
+          error: message,
+          parseErrorDetail:
+            message.key === 'uploadParseFailed' ? describeUploadError(error, true) : undefined,
           retryable: !(error instanceof UnreadableImageError) && isRetryableApiError(error),
         })
         const notice = describeUploadQuota(error)
@@ -295,7 +311,8 @@ const MIME_BY_EXT: Record<string, string> = {
 }
 
 /** 取文件的 MIME：优先用浏览器给出的类型，缺失时按扩展名推断 */
-export const resolveMimeType = (file: File) => file.type || MIME_BY_EXT[getFileExt(file.name)] || ''
+export const resolveMimeType = (file: Pick<File, 'name' | 'type'>) =>
+  file.type || MIME_BY_EXT[getFileExt(file.name)] || ''
 
 export const isImage = (mimeType: string) => mimeType.startsWith('image/')
 

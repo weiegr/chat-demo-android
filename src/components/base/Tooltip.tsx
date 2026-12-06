@@ -8,20 +8,15 @@ export type TooltipPlacement = 'top' | 'bottom'
 
 const ENTER_DELAY = 100
 
-/**
- * 悬停 100ms 后出现，离开立即消失，移动端不显示。
- * 触发元素外包一层 display: contents，不影响布局。
- */
-export const Tooltip = ({
+const DesktopTooltip = ({
   content,
-  placement = 'top',
+  placement,
   children,
 }: {
   content: ReactNode
-  placement?: TooltipPlacement
+  placement: TooltipPlacement
   children: ReactNode
 }) => {
-  const isMobile = useIsMobile()
   const { open, setOpen, schedule, cancel } = useDelayedOpen()
   const { anchorRef, floatingRef, position } = useAnchoredPosition<HTMLSpanElement, HTMLDivElement>(
     open,
@@ -40,8 +35,6 @@ export const Tooltip = ({
     return () => window.removeEventListener('scroll', onScroll, true)
   }, [open, setOpen])
 
-  const visible = open && !isMobile && Boolean(content)
-
   return (
     <>
       <span
@@ -52,7 +45,7 @@ export const Tooltip = ({
       >
         {children}
       </span>
-      {visible
+      {open
         ? createPortal(
             <div
               ref={floatingRef}
@@ -66,5 +59,29 @@ export const Tooltip = ({
           )
         : null}
     </>
+  )
+}
+
+/**
+ * 悬停 100ms 后出现，离开立即消失，移动端不显示且直接透传子节点。
+ * 桌面端触发元素外包一层 display: contents，不影响布局。
+ */
+export const Tooltip = ({
+  content,
+  placement = 'top',
+  children,
+}: {
+  content: ReactNode
+  placement?: TooltipPlacement
+  children: ReactNode
+}) => {
+  const isMobile = useIsMobile()
+  if (isMobile || !content) {
+    return <>{children}</>
+  }
+  return (
+    <DesktopTooltip content={content} placement={placement}>
+      {children}
+    </DesktopTooltip>
   )
 }

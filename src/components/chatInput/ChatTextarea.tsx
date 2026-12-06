@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import type { ClipboardEventHandler, FocusEventHandler, ReactNode, RefObject } from 'react'
+import { memo, type ClipboardEventHandler, type FocusEventHandler, type ReactNode, type RefObject } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import styles from './ChatInput.module.css'
@@ -18,7 +18,7 @@ type Props = {
   children?: ReactNode
 }
 
-export const ChatTextarea = ({
+export const ChatTextarea = memo(function ChatTextarea({
   inputRef,
   value,
   onTextChange,
@@ -30,7 +30,7 @@ export const ChatTextarea = ({
   autoFocus,
   disabled,
   children,
-}: Props) => {
+}: Props) {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const mirror = isMobile ? (value.endsWith('\n') ? value + ' ' : value || ' ') : value + '\n'
@@ -76,10 +76,10 @@ export const ChatTextarea = ({
           }
         }}
       />
-      {children}
       <div className={styles.mirror} aria-hidden>
         {mirror}
       </div>
+      {children}
     </div>
   )
-}
+})

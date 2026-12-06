@@ -97,9 +97,9 @@
   height: calc(var(--message-list-inset-top, 0px) + 56px);
   background-image: linear-gradient(
     to bottom,
-    rgba(255, 255, 255, 0.42) 0%,
-    rgba(255, 255, 255, 0.32) 72%,
-    rgba(255, 255, 255, 0) 100%
+    rgba(var(--dsw-alias-bg-base-rgb), 0.42) 0%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0.32) 72%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0) 100%
   );
   -webkit-backdrop-filter: blur(20px) saturate(1.45);
   backdrop-filter: blur(20px) saturate(1.45);
@@ -116,9 +116,9 @@
 [data-ds-dark-theme] [data-chat-bg='true'] .topFrost::before {
   background-image: linear-gradient(
     to bottom,
-    rgba(16, 18, 26, 0.54) 0%,
-    rgba(16, 18, 26, 0.42) 72%,
-    rgba(16, 18, 26, 0) 100%
+    rgba(var(--dsw-alias-bg-base-rgb), 0.54) 0%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0.42) 72%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0) 100%
   );
   -webkit-backdrop-filter: blur(20px) saturate(1.4);
   backdrop-filter: blur(20px) saturate(1.4);
@@ -155,6 +155,7 @@
     display: block;
     flex-shrink: 0;
     width: 100%;
+    contain: style;
   }
 
   .scrollArea {
@@ -163,6 +164,18 @@
     flex: 1;
     flex-direction: column;
     min-height: 0;
+    overflow: hidden;
+
+    &:not([data-editing='true']) {
+      contain: layout style;
+    }
+  }
+
+  [data-chat-bg='true'] .topFrost {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
   }
 
   .scroll {
@@ -255,15 +268,43 @@
   }
 }
 
-/*
- * 长会话：屏幕外的消息跳过布局与绘制，流式追帧时只需重排视口附近的内容。
- * 记录已渲染过的高度（auto），来回滚动不会因为估算值而跳动；条数少的会话不启用，
- * 保持 Ctrl+F 能检索到全部正文。编辑态所在条目及遮罩豁免，避免 containment 锁住层叠上下文。
- */
-@supports (contain-intrinsic-size: auto 160px) {
-  .column[data-long='true'] > :not([data-editing='true']):not(.editMask) {
-    content-visibility: auto;
-    contain-intrinsic-size: 160px;
-    contain-intrinsic-size: auto 160px;
-  }
+[data-perf-tier='low'] [data-chat-bg='true'] .scrollBottomButton {
+  background-color: rgba(255, 255, 255, 0.9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }
+
+[data-perf-tier='low'] [data-ds-dark-theme] [data-chat-bg='true'] .scrollBottomButton {
+  background-color: rgba(28, 30, 38, 0.9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-perf-tier='low'] [data-chat-bg='true'] .topFrost::before {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(var(--dsw-alias-bg-base-rgb), 0.86) 0%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0.56) 72%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0) 100%
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+[data-perf-tier='low'] [data-ds-dark-theme] [data-chat-bg='true'] .topFrost::before {
+  background-image: linear-gradient(
+    to bottom,
+    rgba(var(--dsw-alias-bg-base-rgb), 0.88) 0%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0.62) 72%,
+    rgba(var(--dsw-alias-bg-base-rgb), 0) 100%
+  );
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+/*
+ * 不在动态高度的聊天消息列表中启用 content-visibility: auto：
+ * 禁用 overflow-anchor 时，屏外占位高度与实际渲染高度若存在像素差，会在视口上沿触发每帧重排震荡（抽搐）。
+ */

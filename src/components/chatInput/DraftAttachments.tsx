@@ -1,6 +1,7 @@
 import clsx from 'clsx'
 import { memo, useEffect, useState, type ReactNode } from 'react'
 import { useTranslate } from '../../i18n/index.js'
+import { rememberUploadImageSize } from '../../utils/resizeUploadImage.js'
 import { useUploads, type UploadTask } from '../../services/attachments.js'
 import { getAudioSpectrogramIds } from '../../services/audio/metadata.js'
 import {
@@ -36,6 +37,7 @@ export const DraftAttachments = memo(function DraftAttachments({
   existingVideo,
   video,
   useOcrModel = false,
+  showParseErrorDetail = false,
   videoAllowed,
   onRetry,
   onRemove,
@@ -47,6 +49,7 @@ export const DraftAttachments = memo(function DraftAttachments({
   existingVideo?: VideoAttachment
   video?: DraftVideo
   useOcrModel?: boolean
+  showParseErrorDetail?: boolean
   videoAllowed: boolean
   onRetry: (id: string) => void
   onRemove: (id: string) => void
@@ -108,6 +111,7 @@ export const DraftAttachments = memo(function DraftAttachments({
               key={item.id}
               item={item}
               useOcrModel={useOcrModel}
+              showParseErrorDetail={showParseErrorDetail}
               onRetry={() => onRetry(item.id)}
               onRemove={() => onRemove(item.id)}
             />
@@ -171,6 +175,7 @@ const ImageTileShell = ({
   name,
   title,
   imageUrl,
+  sourceFile,
   failed,
   invalidRemove,
   onRemove,
@@ -179,6 +184,7 @@ const ImageTileShell = ({
   name: string
   title: string
   imageUrl: string | undefined
+  sourceFile?: File
   failed?: boolean
   invalidRemove?: boolean
   onRemove?: () => void
@@ -202,7 +208,20 @@ const ImageTileShell = ({
               <IconPhotoErrorFill20 />
             </span>
           ) : (
-            <img src={imageUrl} alt={name} onError={() => setBrokenUrl(imageUrl)} />
+            <img
+              src={imageUrl}
+              alt={name}
+              onLoad={({ currentTarget }) => {
+                if (sourceFile) {
+                  rememberUploadImageSize(
+                    sourceFile,
+                    currentTarget.naturalWidth,
+                    currentTarget.naturalHeight
+                  )
+                }
+              }}
+              onError={() => setBrokenUrl(imageUrl)}
+            />
           )
         ) : null}
       </button>
@@ -248,11 +267,13 @@ const ExistingAttachmentItem = ({
 const AttachmentItem = ({
   item,
   useOcrModel,
+  showParseErrorDetail,
   onRetry,
   onRemove,
 }: {
   item: DraftAttachment
   useOcrModel: boolean
+  showParseErrorDetail: boolean
   onRetry?: () => void
   onRemove?: () => void
 }) => {
@@ -269,19 +290,24 @@ const AttachmentItem = ({
     (state) => state.tasks[item.id] ?? (skipUpload ? INLINE_READY : UPLOADING)
   )
   const status = task.status
-  const error = task.status === 'error' ? t(task.error.key, task.error.params) : undefined
+  const errorMessage =
+    task.status === 'error'
+      ? (showParseErrorDetail ? task.parseErrorDetail : undefined) ?? task.error
+      : undefined
+  const error = errorMessage && t(errorMessage.key, errorMessage.params)
   // 过大、格式不支持等重试无效的失败只提示原因，需删除后再发送
   const retry = task.status === 'error' && task.retryable ? onRetry : undefined
   const failed = status === 'error'
   const retryLabel = t('uploadRetry', { message: error ?? t('uploadFileStatusFailed') })
   // 「上传失败」只显示重试图标，其余原因写在图片上：可重试时在图标下方，不可重试时贴底
   const showReason = failed && error !== undefined && error !== t('uploadFileStatusFailed')
-  const previewUrl = item.previewUrl
+  const previewUrl = item.preview?.url
   return previewUrl ? (
     <ImageTileShell
       name={item.file.name}
       title={error ?? item.file.name}
       imageUrl={previewUrl}
+      sourceFile={item.file}
       failed={failed}
       invalidRemove={failed && !retry}
       onRemove={onRemove}

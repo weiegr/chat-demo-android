@@ -1,4 +1,3 @@
-import clsx from 'clsx'
 import type { MutableRefObject } from 'react'
 import { IconCameraOutline20, IconMenuOutline20, IconNewChatOutline20 } from '../base/icons.js'
 import { useTranslate } from '../../i18n/index.js'
@@ -11,23 +10,22 @@ import { openMobileSider, closeMobileSider, useMobileSider } from '../sider/mobi
 import { getChatModeMeta } from './chatModeMeta.js'
 import { SessionMemoryButton } from './SessionMemoryButton.js'
 import { RpContextRing } from './RpContextRing.js'
+import { RpModelCapsule } from './RpModelCapsule.js'
 import styles from './MobileHeader.module.css'
 
 /** 移动端顶栏：侧边栏、会话标题与模式、拍照快捷入口和新对话 */
 export const MobileHeader = ({
   title,
   mode,
-  transparent = false,
-  lightTone = false,
   onTakePhoto,
+  onTitleClick,
   memorySession,
   parallaxRef,
 }: {
   title?: string
   mode?: ChatMode
-  transparent?: boolean
-  lightTone?: boolean
   onTakePhoto?: () => void
+  onTitleClick?: () => void
   memorySession?: Session | null
   parallaxRef?: MutableRefObject<HTMLDivElement | null>
 }) => {
@@ -44,24 +42,28 @@ export const MobileHeader = ({
   })
   const modeMeta = mode ? getChatModeMeta(mode) : null
   return (
-    <div
-      className={clsx(
-        styles.header,
-        transparent && styles.transparent,
-        lightTone && styles.lightTone
-      )}
-    >
+    <div className={styles.header}>
       <div ref={parallaxRef} className={styles.headerInner}>
         <IconButton
           size="xl"
           tone="primary"
-          className={lightTone ? styles.lightAction : undefined}
           icon={<IconMenuOutline20 />}
           aria-label={siderOpen ? t('collapseSiderbarButton') : t('expandSiderbarButton')}
           onClick={() => (siderOpen ? closeMobileSider() : openMobileSider())}
         />
         <div className={styles.titleGroup}>
-          <div className={styles.title}>{title ?? ''}</div>
+          {onTitleClick ? (
+            <button
+              type="button"
+              className={styles.title}
+              onClick={onTitleClick}
+              title={t('scrollChatToTop')}
+            >
+              {title}
+            </button>
+          ) : (
+            <div className={styles.title}>{title ?? ''}</div>
+          )}
           {modeMeta ? (
             <button
               type="button"
@@ -82,18 +84,17 @@ export const MobileHeader = ({
           <IconButton
             size="xl"
             tone="primary"
-            className={lightTone ? styles.lightAction : undefined}
             icon={<IconCameraOutline20 />}
             aria-label={t('attachCamera')}
             disabled={importingHistory}
             onClick={onTakePhoto}
           />
         ) : null}
-        <RpContextRing mobile lightTone={lightTone} />
+        <RpContextRing mobile />
+        <RpModelCapsule mobile />
         <IconButton
           size="xl"
           tone="primary"
-          className={lightTone ? styles.lightAction : undefined}
           icon={<IconNewChatOutline20 />}
           aria-label={t('newChat')}
           onClick={newChat}

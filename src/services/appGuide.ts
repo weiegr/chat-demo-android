@@ -64,6 +64,11 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
         summary: '在对话里画 64×64 像素画，可直接保存',
         entryId: 'draw-image',
       },
+      {
+        title: '工具开关',
+        summary: '集中控制快速模式下的内置工具与自动能力',
+        entryId: 'chat-tools',
+      },
       { title: '搜索聊天', summary: '按关键词找回历史会话', entryId: 'chat-search' },
     ],
   },
@@ -228,6 +233,14 @@ const ENTRIES: AppGuideEntry[] = [
     ],
   },
   {
+    id: 'current-time',
+    title: '当前时间工具',
+    summary: '快速模式可按需读取设备的当前时间和时区，精确到秒。',
+    steps: '在「工具」页开启「当前时间」，然后在快速模式开启「深度思考」并询问当前时间。',
+    page: 'tools',
+    keywords: ['时间工具', '当前时间设置', 'current time tool', 'device time'],
+  },
+  {
     id: 'search',
     title: '智能搜索',
     summary:
@@ -249,6 +262,32 @@ const ENTRIES: AppGuideEntry[] = [
       '快速模式下在设备上绘制 64×64 像素画。成品显示在对话里，支持放大和保存到下载目录。',
     steps: '发送「/像素画 一只橘猫」。英文示例「/pixel-art an orange cat」',
     keywords: ['像素画', '本地画图', '本地绘图', 'pixel art', 'pixel-art', 'pixelart'],
+  },
+  {
+    id: 'chat-tools',
+    title: '工具设置',
+    summary:
+      '快速模式可在「对话设置 → 工具」中独立开关阅读链接、当前时间、账户余额查询、应用功能文档、像素画、云端生图和写作精准长度；全局模式栏可开关「渲染界面美化（HTML）」（所有模式生效，用于直接渲染未被 Markdown 代码块包裹的原始 HTML）。',
+    steps: '设置 → 对话设置 → 工具（桌面端为通用设置 → 工具）',
+    page: 'tools',
+    keywords: [
+      '工具',
+      '工具设置',
+      '工具开关',
+      '快速模式工具',
+      '全局模式',
+      '渲染界面美化',
+      'HTML',
+      '关闭工具',
+      '开启工具',
+      '阅读链接',
+      '余额查询',
+      '功能文档',
+      '像素画',
+      '云端生图',
+      '精准长度',
+      'tools',
+    ],
   },
   {
     id: 'voice-input',
@@ -304,9 +343,8 @@ const ENTRIES: AppGuideEntry[] = [
   {
     id: 'location',
     title: '位置',
-    summary:
-      '手动设置所在地区，或允许 AI 在需要天气、附近地点时获取真实位置；需要快速模式，并同时开启深度思考和智能搜索。',
-    steps: '设置 → 应用设置 → 位置（打开「允许 AI 定位」）；系统需授予定位权限',
+    summary: '可以手动设置所在地区。在快速模式开启深度思考后，AI 可在需要时请求设备的真实位置。',
+    steps: '设置 → 应用设置 → 位置 → 允许 AI 主动请求真实位置，并授予系统定位权限。',
     page: 'location',
     keywords: ['位置', '定位', '地区', '天气', '附近', '设置位置', 'location'],
   },
@@ -363,6 +401,14 @@ const ENTRIES: AppGuideEntry[] = [
     keywords: ['聊天背景', '背景', '壁纸', '换背景', '视差', 'background'],
   },
   {
+    id: 'font-scale',
+    title: '字体缩放',
+    summary: '在预览区实时查看效果，并通过滑块调节或开启跟随系统字体大小，界面布局也会按比例联动缩放。',
+    steps: '设置 → 个性化 → 字体缩放',
+    page: 'fontScale',
+    keywords: ['字体缩放', '字体大小', '字号', '缩放', '跟随系统', '界面缩放', 'font size', 'font scale'],
+  },
+  {
     id: 'live-avatar',
     title: 'Live形象',
     summary:
@@ -370,6 +416,15 @@ const ENTRIES: AppGuideEntry[] = [
     steps: '设置 → 个性化 → Live形象',
     page: 'liveAvatar',
     keywords: ['live形象', '通话形象', '形象', '立绘', '头像', '实时通话', 'live avatar', 'avatar'],
+  },
+  {
+    id: 'thinking-chain',
+    title: '思考链',
+    summary:
+      '可开启「自动收起思考链」，在快速、专家和 RP 模式下开始输出正文或打开历史会话时自动折叠思考过程。',
+    steps: '设置 → 个性化 → 思考链',
+    page: 'thinkingChain',
+    keywords: ['思考链', '自动收起思考链', '自动收起', '折叠思考', 'thinking chain', 'auto collapse'],
   },
   {
     id: 'personal-center',

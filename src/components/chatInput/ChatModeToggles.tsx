@@ -1,12 +1,12 @@
 import clsx from 'clsx'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
 import { setSearch, setThinking, useSettings, type ChatMode } from '../../services/settings.js'
 import { IconGlobeLanguageOutline14, IconThinkOutline14 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import styles from './ChatInput.module.css'
 
-export const ChatModeToggles = ({ mode }: { mode: ChatMode }) => {
+export const ChatModeToggles = memo(function ChatModeToggles({ mode }: { mode: ChatMode }) {
   const t = useTranslate()
   const thinking = useSettings((state) => state.thinking)
   const search = useSettings((state) => state.search)
@@ -110,4 +110,4 @@ export const ChatModeToggles = ({ mode }: { mode: ChatMode }) => {
       </div>
     </div>
   )
-}
+})

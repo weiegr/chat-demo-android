@@ -54,14 +54,14 @@ export const isRetryableApiError = (error: unknown): boolean => {
   )
 }
 
-/** 服务端判定附件不可用的情况：file_id 失效时重传即可，图片数据解不开时重传前必须重新编码。 */
+/** 服务端判定附件失效的情况：本地有原件时重新上传即可自愈 */
 export type FileErrorCode =
   | 'fileIdMissing'
   | 'fileDataMissing'
   | 'invalidFileId'
   | 'invalidImageData'
 
-/** 400 只带 message 文本，按文案前缀区分；顺序无关，互不重叠 */
+/** 请求校验错误和 SSE 错误帧可能返回相同的附件错误文案。 */
 const FILE_ERROR_PATTERNS: ReadonlyArray<readonly [FileErrorCode, RegExp]> = [
   ['fileIdMissing', /file_ids do not exist or are not created under your account/i],
   ['fileDataMissing', /file data not found for file_id/i],
@@ -70,11 +70,13 @@ const FILE_ERROR_PATTERNS: ReadonlyArray<readonly [FileErrorCode, RegExp]> = [
 ]
 
 /**
- * 只识别「附件不可用」这一类 400：服务端查不到文件、文件数据丢失、file_id 格式非法，
- * 以及 file_id 有效但图片字节解不开。其余错误（限流、余额、purpose 不合规等）不在这里处理。
+ * HTTP 400 和 SSE 错误帧都用明确的附件失效文案识别，避免把其他生成错误当成无效文件。
  */
 export const getFileErrorCode = (error: unknown): FileErrorCode | null => {
-  if (!(error instanceof ApiError) || error.status !== 400) {
+  if (!(error instanceof ApiError)) {
+    return null
+  }
+  if (error.status !== 400 && !(error.kind === 'stream' && error.status === undefined)) {
     return null
   }
   return FILE_ERROR_PATTERNS.find(([, pattern]) => pattern.test(error.message))?.[0] ?? null
@@ -85,10 +87,8 @@ export const extractFileIds = (message: string): string[] => [
   ...new Set(message.match(/file-api-[\w-]+/g) ?? []),
 ]
 
-/** 报错里点名的消息块位置：messages.<消息下标>.content.<块下标> */
-export const extractMessageContentRef = (
-  message: string
-): { message: number; content: number } | null => {
+/** 部分错误只返回 messages 下标和内容块下标。 */
+export const extractMessageContentRef = (message: string) => {
   const match = /messages\.(\d+)\.content\.(\d+)/.exec(message)
   return match ? { message: Number(match[1]), content: Number(match[2]) } : null
 }
@@ -108,24 +108,33 @@ export const getInputTooLongInfo = (message: string): InputTooLongInfo | null =>
   return { used: Number(match[1]), max: Number(match[2]) }
 }
 
-/** 上传失败里能识别出具体原因的情况；其余统一按「上传失败」处理 */
-export type UploadErrorCode = 'fileCountLimit' | 'storageLimit' | 'parseFailed'
+/** 优先匹配明确原因，再匹配无法识别文件的通用报错。 */
+const PARSE_FAILURES = [
+  [/password-protected/i, 'uploadParsePasswordProtected'],
+  [/more than 1[ ,]?000 pages/i, 'uploadParseTooManyPages'],
+  [/The image is too large to process/i, 'uploadParseImageTooLarge'],
+  [/file is too large/i, 'uploadParseFileTooLarge'],
+  [/OCR did not finish (?:in time|within \d+ seconds)/i, 'uploadParseTimeout'],
+  [/You have uploaded an unsupported (file|image)|the file format is not supported/i, 'uploadParseUnsupported'],
+  [/You have uploaded an invalid (file|image)/i, 'uploadParseInvalid'],
+  [/Failed to recognize the file/i, 'uploadParseUnreadable'],
+] as const
 
-export type UploadErrorInfo = { code: UploadErrorCode; limit?: string }
-
-/** 服务端无法解析文件内容：图片损坏或尺寸过大、格式不受支持、加密、文档解析失败 */
-const PARSE_FAILED_PATTERNS = [
-  /You have uploaded an (unsupported|invalid) (file|image)/i,
-  /The image is too large to process/i,
-  /password-protected/i,
-  /Failed to recognize the file/i,
-]
+export type UploadErrorInfo =
+  | { code: 'fileCountLimit' | 'storageLimit'; limit: string }
+  | { code: 'parseFailed'; reasonKey: (typeof PARSE_FAILURES)[number][1] }
 
 /**
- * 识别 Files API 上传的 400。配额类文案带上限数值，单个 Key 与账号合计（across all sub keys）共用同一提示。
+ * 识别文件上传的 400，或 OCR 成功建立响应后返回的错误。配额类文案带上限数值。
  */
-export const getUploadErrorInfo = (error: unknown): UploadErrorInfo | null => {
-  if (!(error instanceof ApiError) || error.status !== 400) {
+export const getUploadErrorInfo = (
+  error: unknown,
+  includeOcrError = false
+): UploadErrorInfo | null => {
+  if (
+    !(error instanceof ApiError) ||
+    (error.status !== 400 && !(includeOcrError && error.kind === 'ocr'))
+  ) {
     return null
   }
   const { message } = error
@@ -137,8 +146,6 @@ export const getUploadErrorInfo = (error: unknown): UploadErrorInfo | null => {
   if (storage) {
     return { code: 'storageLimit', limit: storage[1] }
   }
-  if (PARSE_FAILED_PATTERNS.some((pattern) => pattern.test(message))) {
-    return { code: 'parseFailed' }
-  }
-  return null
+  const failure = PARSE_FAILURES.find(([pattern]) => pattern.test(message))
+  return failure ? { code: 'parseFailed', reasonKey: failure[1] } : null
 }

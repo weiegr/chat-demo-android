@@ -44,13 +44,27 @@ const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
     }
     try {
       return render(input)
-    } catch {
+    } catch (firstError) {
+      let lastError: unknown = firstError
       const normalized = normalizeKatexCompat(input)
       if (normalized !== input) {
         try {
           return render(normalized)
-        } catch {
-          // 仍无法解析（如流式输出尚未闭合）时保持原有回退逻辑
+        } catch (secondError) {
+          lastError = secondError
+        }
+      }
+      if (
+        lastError instanceof Error &&
+        lastError.message.includes('Font metrics not found')
+      ) {
+        const normalizedNoBold = normalizeKatexCompat(input, { avoidBoldMath: true })
+        if (normalizedNoBold !== input && normalizedNoBold !== normalized) {
+          try {
+            return render(normalizedNoBold)
+          } catch {
+            // 仍无法解析（如流式输出尚未闭合）时保持原有回退逻辑
+          }
         }
       }
       return previousResultRef.current ?? { html: input, renderMode: 'fallback' }

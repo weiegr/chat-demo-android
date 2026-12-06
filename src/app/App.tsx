@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { useTranslate } from '../i18n/index.js'
 import { initApiKey, useSettings } from '../services/settings.js'
-import { initChatBackgrounds, useActiveChatBackgroundUrl } from '../services/chatBackground.js'
-import { initLiveAvatars } from '../services/liveAvatar.js'
+import { useActiveChatBackgroundUrl } from '../services/chatBackground.js'
+import { initGlobalMemory } from '../services/chat/globalMemory.js'
 import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
 import {
   bindChatPersistence,
@@ -43,6 +43,7 @@ import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
 import {
   bindSiderMain,
+  bindSiderShadow,
   clearSiderMainInline,
   closeMobileSider,
   useMobileSider,
@@ -182,12 +183,15 @@ export const App = () => {
   }, [isMobile])
 
   useEffect(() => {
-    void initChat()
-    void initChatBackgrounds()
-    void initLiveAvatars()
     // 等待读取或迁移完成，只有需要输入 API Key 时才打开设置。
     void initApiKey().then(ensureApiKey)
   }, [])
+
+  useEffect(() => {
+    if (__BETA__ && ready) {
+      void initGlobalMemory()
+    }
+  }, [ready])
 
   // 不透明来源（content:// 等）下存储不可用，只在此次会话内有效，打开时说明一次
   const ephemeralNoticeShown = useRef(false)
@@ -265,6 +269,9 @@ export const App = () => {
               onFocusCapture={(event) => handleMainInputEngage(event.target)}
               onClickCapture={(event) => handleMainInputEngage(event.target)}
             >
+              {isMobile ? (
+                <div ref={bindSiderShadow} className={styles.mainEdgeShadow} aria-hidden="true" />
+              ) : null}
               {saveError ? (
                 <div className={styles.saveError} role="alert">
                   <span>{t('sessionSaveFailed')}</span>

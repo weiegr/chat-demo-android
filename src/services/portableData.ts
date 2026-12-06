@@ -24,6 +24,7 @@ export const PORTABLE_SETTING_KEYS = {
   videoAudioEnabled: 'chat-demo:transcribe-video-audio',
   quickCameraShortcut: 'chat-demo:quick-camera-shortcut',
   themePreference: 'chat-demo:theme-preference',
+  darkBackgroundIntensity: 'chat-demo:dark-background-intensity',
   ttsVoice: 'chat-demo:tts-voice',
   autoReadAloud: 'chat-demo:auto-read-aloud',
   fastSystemPrompt: 'chat-demo:fast-system-prompt',
@@ -36,7 +37,19 @@ export const PORTABLE_SETTING_KEYS = {
   search: 'chat-demo:search',
   siderCollapsed: 'chat-demo:sider-collapsed',
   chatParallaxEnabled: 'chat-demo:chat-parallax',
+  fontScaleFollowSystem: 'chat-demo:font-scale-follow-system',
+  fontScale: 'chat-demo:font-scale',
   personalCenterEnabled: 'chat-demo:personal-center-enabled',
+  modeHintsEnabled: 'chat-demo:mode-hints-enabled',
+  autoCollapseThinking: 'chat-demo:auto-collapse-thinking',
+  toolReadLinkEnabled: 'chat-demo:tool-read-link-enabled',
+  toolCurrentTimeEnabled: 'chat-demo:tool-current-time-enabled',
+  toolBalanceEnabled: 'chat-demo:tool-balance-enabled',
+  toolAppGuideEnabled: 'chat-demo:tool-app-guide-enabled',
+  toolDrawImageEnabled: 'chat-demo:tool-draw-image-enabled',
+  toolImageGenerationEnabled: 'chat-demo:tool-image-generation-enabled',
+  toolWritingLengthEnabled: 'chat-demo:tool-writing-length-enabled',
+  toolRenderHtmlEnabled: 'chat-demo:tool-render-html-enabled',
 } as const
 
 export const PORTABLE_ACCOUNT_KEY = 'chat-demo:mock-account-profile'
@@ -90,6 +103,7 @@ const validators: Record<PortableKey, (value: string) => boolean> = {
   [keys.videoAudioEnabled]: booleanValue,
   [keys.quickCameraShortcut]: oneOf('on', 'when-occupied', 'off'),
   [keys.themePreference]: oneOf('light', 'dark', 'system'),
+  [keys.darkBackgroundIntensity]: oneOf('soft', 'balanced', 'deep', 'oled'),
   [keys.ttsVoice]: oneOf('stella', 'tide'),
   [keys.autoReadAloud]: booleanValue,
   [keys.fastSystemPrompt]: anyString,
@@ -102,7 +116,22 @@ const validators: Record<PortableKey, (value: string) => boolean> = {
   [keys.search]: booleanValue,
   [keys.siderCollapsed]: booleanValue,
   [keys.chatParallaxEnabled]: booleanValue,
+  [keys.fontScaleFollowSystem]: booleanValue,
+  [keys.fontScale]: (value) => {
+    const n = Number(value)
+    return /^\d+(?:\.\d{1,2})?$/.test(value) && Number.isFinite(n) && n >= 0.7 && n <= 1.3
+  },
   [keys.personalCenterEnabled]: booleanValue,
+  [keys.modeHintsEnabled]: booleanValue,
+  [keys.autoCollapseThinking]: booleanValue,
+  [keys.toolReadLinkEnabled]: booleanValue,
+  [keys.toolCurrentTimeEnabled]: booleanValue,
+  [keys.toolBalanceEnabled]: booleanValue,
+  [keys.toolAppGuideEnabled]: booleanValue,
+  [keys.toolDrawImageEnabled]: booleanValue,
+  [keys.toolImageGenerationEnabled]: booleanValue,
+  [keys.toolWritingLengthEnabled]: booleanValue,
+  [keys.toolRenderHtmlEnabled]: booleanValue,
   [PORTABLE_ACCOUNT_KEY]: (value) => {
     const profile: unknown = JSON.parse(value)
     return (
@@ -412,8 +441,10 @@ const migratePortableData = async (): Promise<void> => {
   ])
 }
 
-/** Replace the current page's portable caches without loading or saving credentials. */
-export const refreshPortableData = async (): Promise<void> => {
+/** 启动只取当前背景；恢复快照时，从同一事务重建设置及全部媒体缓存。 */
+export const refreshPortableData = async (
+  scope: 'startup' | 'restore' = 'restore'
+): Promise<void> => {
   const [settings, account, backgrounds, avatars] = await Promise.all([
     import('./settings.js'),
     import('./account.js'),
@@ -426,10 +457,18 @@ export const refreshPortableData = async (): Promise<void> => {
     'customAvatarSets',
     'snapshotMeta',
   ])
+  const storedPreferences = tx.objectStore('portablePreferences').get('preferences')
+  const backgroundStore = tx.objectStore('customBackgrounds')
+  const loadCatalogs = scope === 'restore'
   const [stored, backgroundRecords, avatarRecords, revision] = await Promise.all([
-    tx.objectStore('portablePreferences').get('preferences'),
-    tx.objectStore('customBackgrounds').getAll(),
-    tx.objectStore('customAvatarSets').getAll(),
+    storedPreferences,
+    loadCatalogs
+      ? backgroundStore.getAll()
+      : storedPreferences.then((record) => {
+          const selectedId = record?.values[PORTABLE_BACKGROUND_KEY]?.trim()
+          return selectedId ? backgroundStore.getAll(selectedId) : []
+        }),
+    loadCatalogs ? tx.objectStore('customAvatarSets').getAll() : undefined,
     readPortableRevision(tx),
     tx.done,
   ])
@@ -437,13 +476,13 @@ export const refreshPortableData = async (): Promise<void> => {
   setPortableRevision(revision)
   settings.refreshPortableSettings()
   account.refreshPortableAccount()
-  backgrounds.refreshChatBackgrounds(backgroundRecords)
+  backgrounds.refreshChatBackgrounds(backgroundRecords, { catalogLoaded: loadCatalogs })
   avatars.refreshLiveAvatars(avatarRecords)
 }
 
 export const initPortableData = async (): Promise<void> => {
   if (await hasPersistentStorage()) {
     await migratePortableData()
-    await refreshPortableData()
+    await refreshPortableData('startup')
   }
 }

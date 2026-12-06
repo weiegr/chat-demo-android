@@ -264,6 +264,7 @@ export type Session = {
   mode?: ChatMode
   /** 会话来源。旧归档可能缺失。 */
   origin?: 'chat' | 'live'
+  pinned?: boolean
   /** 通话发起时的记忆选择，以及需要核对授权和去重的来源会话。 */
   liveMemory?: { enabled: boolean; sourceId?: string }
   /** 导入暂存附带的状态，提交时转入独立的记忆存储。 */
@@ -277,15 +278,21 @@ export type Session = {
 /** 会话列表元数据；消息只在打开会话时加载。 */
 export type SessionSummary = Pick<
   Session,
-  'id' | 'title' | 'createdAt' | 'updatedAt' | 'mode' | 'origin'
+  'id' | 'title' | 'createdAt' | 'updatedAt' | 'mode' | 'origin' | 'pinned'
 >
 
 /** 显式提取字段，避免将完整会话的消息带进列表。 */
-export const toSessionSummary = (session: SessionSummary): SessionSummary => ({
-  id: session.id,
-  title: session.title,
-  createdAt: session.createdAt,
-  updatedAt: session.updatedAt,
-  ...(__BETA__ && session.mode !== undefined ? { mode: session.mode } : {}),
-  ...(__BETA__ && session.origin !== undefined ? { origin: session.origin } : {}),
-})
+export const toSessionSummary = (session: SessionSummary): SessionSummary => {
+  const { id, title, createdAt, updatedAt, mode, origin, pinned } = session
+  const summary: SessionSummary = { id, title, createdAt, updatedAt }
+  if (pinned !== undefined) {
+    summary.pinned = pinned
+  }
+  if (__BETA__ && mode !== undefined) {
+    summary.mode = mode
+  }
+  if (__BETA__ && origin !== undefined) {
+    summary.origin = origin
+  }
+  return summary
+}

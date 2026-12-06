@@ -11,6 +11,7 @@ declare const styles: {
   readonly "content": string;
   readonly "caption": string;
   readonly "subCaption": string;
+  readonly "errorDescription": string;
   readonly "invalidRemove": string;
 };
 export = styles;

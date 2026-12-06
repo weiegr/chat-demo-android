@@ -14,12 +14,58 @@ import { IconCheckOutline16, IconChevronRightOutline14, IconTrashOutline16 } fro
 import { Menu } from '../base/Menu.js'
 import { Switch } from '../base/Switch.js'
 import { showToast } from '../base/toastState.js'
-import { setChatParallaxEnabled, useSettings } from '../../services/settings.js'
+import {
+  setChatParallaxEnabled,
+  setDarkBackgroundIntensity,
+  useSettings,
+  type DarkBackgroundIntensity,
+} from '../../services/settings.js'
 import settingsStyles from './Settings.module.css'
 import styles from './ChatBackgroundSettings.module.css'
 
 const LONG_PRESS_MS = 420
 const LONG_PRESS_MOVE_LIMIT = 8
+
+const DARK_BACKGROUND_OPTIONS: {
+  value: DarkBackgroundIntensity
+  labelKey:
+    | 'settingsDarkBackgroundSoft'
+    | 'settingsDarkBackgroundBalanced'
+    | 'settingsDarkBackgroundDeep'
+    | 'settingsDarkBackgroundOled'
+  bg: string
+  surface: string
+  text: string
+}[] = [
+  {
+    value: 'soft',
+    labelKey: 'settingsDarkBackgroundSoft',
+    bg: '#212124',
+    surface: '#2c2c30',
+    text: '#dcdce0',
+  },
+  {
+    value: 'balanced',
+    labelKey: 'settingsDarkBackgroundBalanced',
+    bg: '#18181a',
+    surface: '#222225',
+    text: '#e4e4e7',
+  },
+  {
+    value: 'deep',
+    labelKey: 'settingsDarkBackgroundDeep',
+    bg: '#0e0e10',
+    surface: '#18181b',
+    text: '#e8e8ec',
+  },
+  {
+    value: 'oled',
+    labelKey: 'settingsDarkBackgroundOled',
+    bg: '#000000',
+    surface: '#161618',
+    text: '#ececef',
+  },
+]
 
 interface AndroidPickerBridge {
   setNextPickerMode?: (mode: 'camera' | 'gallery' | 'file' | 'video') => void
@@ -35,7 +81,7 @@ const triggerGalleryInput = (input: HTMLInputElement | null) => {
   input.click()
 }
 
-/** 「应用背景」子页面：包含「聊天背景」入口 */
+/** 「应用背景」子页面：包含「聊天背景」入口与「深色背景强度」四档调节 */
 export const AppBackgroundPage = ({
   onOpenChatBackground,
 }: {
@@ -43,6 +89,61 @@ export const AppBackgroundPage = ({
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
+  const darkIntensity = useSettings((state) => state.darkBackgroundIntensity)
+  const activeLabelKey =
+    DARK_BACKGROUND_OPTIONS.find((item) => item.value === darkIntensity)?.labelKey ??
+    'settingsDarkBackgroundBalanced'
+
+  const intensityControl = (
+    <>
+      <div className={styles.intensityHeader}>
+        <span className={settingsStyles.label}>{t('settingsDarkBackgroundIntensity')}</span>
+        <span className={settingsStyles.mobileNavValue}>{t(activeLabelKey)}</span>
+      </div>
+      <div
+        role="radiogroup"
+        aria-label={t('settingsDarkBackgroundIntensity')}
+        className={styles.intensityGrid}
+      >
+        {DARK_BACKGROUND_OPTIONS.map((option) => {
+          const selected = darkIntensity === option.value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              className={clsx(
+                styles.intensityOption,
+                selected && styles.intensityOptionSelected
+              )}
+              onClick={() => setDarkBackgroundIntensity(option.value)}
+            >
+              <span
+                className={styles.intensitySwatch}
+                style={{ backgroundColor: option.bg }}
+                aria-hidden="true"
+              >
+                <span
+                  className={styles.intensitySwatchBubble}
+                  style={{ backgroundColor: option.surface }}
+                />
+                <span
+                  className={styles.intensitySwatchLine}
+                  style={{ backgroundColor: option.text }}
+                />
+                <span
+                  className={styles.intensitySwatchLineShort}
+                  style={{ backgroundColor: option.text }}
+                />
+              </span>
+              <span className={styles.intensityLabel}>{t(option.labelKey)}</span>
+            </button>
+          )
+        })}
+      </div>
+    </>
+  )
 
   if (isMobile) {
     return (
@@ -59,6 +160,10 @@ export const AppBackgroundPage = ({
             </span>
           </button>
         </div>
+
+        <div data-setting-id="darkBackgroundIntensity" className={settingsStyles.mobileCard}>
+          {intensityControl}
+        </div>
       </div>
     )
   }
@@ -71,6 +176,10 @@ export const AppBackgroundPage = ({
           <IconChevronRightOutline14 />
         </span>
       </button>
+
+      <div data-setting-id="darkBackgroundIntensity" className={styles.desktopIntensityCard}>
+        {intensityControl}
+      </div>
     </div>
   )
 }

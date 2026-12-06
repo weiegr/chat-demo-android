@@ -63,7 +63,9 @@ export const FileCard = ({
       <div className={clsx(styles.icon, status === 'error' && onRetry && styles.retry)}>{icon}</div>
       <div className={styles.content}>
         <div className={styles.caption}>{name}</div>
-        <div className={styles.subCaption}>{description}</div>
+        <div className={clsx(styles.subCaption, status === 'error' && styles.errorDescription)}>
+          {description}
+        </div>
       </div>
       {onRemove ? (
         <button

@@ -8,7 +8,12 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
+import {
+  bindImeSettledVar,
+  getImeMotionState,
+  hasNativeImeMotion,
+  subscribeImeMotion,
+} from '../../app/imeMotion.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import { IconCloseOutline16 } from './icons.js'
@@ -17,6 +22,7 @@ import styles from './Modal.module.css'
 
 /** 当前打开的弹窗，后打开的在末尾；叠放时 Esc 只关闭最上层 */
 const openModals: object[] = []
+export const hasOpenModal = () => openModals.length > 0
 /** 已挂载弹窗的 z-index 分配表：确保嵌套打开的二级抽屉层级严格高于下层全屏设置页，且不超过下拉菜单（1050） */
 const BASE_MODAL_Z_INDEX = 1000
 const MAX_MODAL_Z_INDEX = 1040
@@ -110,6 +116,13 @@ export const Modal = ({
       void contentRef.current.getBoundingClientRect()
     }
   }, [controlled, visible])
+
+  useLayoutEffect(() => {
+    if (!isMobile || !active) {
+      return
+    }
+    return bindImeSettledVar(contentRef.current)
+  }, [isMobile, active])
 
   // Android 原生键盘动效：优先使用独立 CSS translate 属性托起底部抽屉/居中弹窗，
   // 与入退场 transform 互不冲突；Chrome < 104 不支持独立 translate 时降级用 margin-bottom 托起。

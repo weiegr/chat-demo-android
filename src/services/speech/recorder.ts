@@ -1,14 +1,26 @@
 /** WAV 输入固定为 16 kHz、单声道、16-bit PCM。 */
 export const SAMPLE_RATE = 16000
 export const MAX_SECONDS = 120
+const HOLD_BUFFER_SIZE = 512
+const HOLD_FLUSH_TIMEOUT_MS = 96
 
 export const startMicrophone = async (
   onSamples: (samples: Float32Array) => void,
-  { bufferSize = 4096, signal }: { bufferSize?: number; signal?: AbortSignal } = {}
+  {
+    bufferSize = 4096,
+    autoGainControl,
+    signal,
+    shouldCapture,
+  }: {
+    bufferSize?: number
+    autoGainControl?: boolean
+    signal?: AbortSignal
+    shouldCapture?: () => boolean
+  } = {}
 ) => {
   signal?.throwIfAborted()
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl },
   })
   let context: AudioContext | undefined
   let source: MediaStreamAudioSourceNode | undefined
@@ -47,7 +59,12 @@ export const startMicrophone = async (
     analyser = context.createAnalyser()
     analyser.fftSize = 512
     analyser.smoothingTimeConstant = 0.2
-    processor.onaudioprocess = (event) => onSamples(event.inputBuffer.getChannelData(0))
+    processor.onaudioprocess = (event) => {
+      if (shouldCapture && !shouldCapture()) {
+        return
+      }
+      onSamples(event.inputBuffer.getChannelData(0))
+    }
     source.connect(analyser)
     analyser.connect(processor)
     // 保持处理节点运行，输出缓冲始终静音。
@@ -63,30 +80,81 @@ export const startMicrophone = async (
 }
 
 export type Recording = {
+  start: () => void
+  discard: () => void
   stop: () => Promise<Blob | null>
-  cancel: () => void
   analyser: AnalyserNode
 }
 
-/** 开始一次录音；到达时长上限后由调用方决定何时提交。 */
-export const startRecording = async (onLimit: () => void): Promise<Recording> => {
-  const chunks: Float32Array[] = []
+/** 提前打开麦克风，开始按住时才保存样本。 */
+export const prepareRecording = async ({
+  onReady,
+  onLimit,
+  signal,
+}: {
+  onReady: () => void
+  onLimit: () => void
+  signal: AbortSignal
+}): Promise<Recording> => {
+  const maxSamples = MAX_SECONDS * SAMPLE_RATE
+  let chunks: Float32Array[] = []
   let length = 0
-  const microphone = await startMicrophone((samples) => {
-    if (length < MAX_SECONDS * SAMPLE_RATE) {
+  let capturing = false
+  let ready = false
+  let flush: (() => void) | null = null
+  const microphone = await startMicrophone(
+    (samples) => {
+      if (!ready) {
+        ready = true
+        onReady()
+      }
+      if (!capturing) {
+        return
+      }
       chunks.push(new Float32Array(samples))
       length += samples.length
-      if (length >= MAX_SECONDS * SAMPLE_RATE) {
+      if (flush) {
+        flush()
+      } else if (length >= maxSamples) {
         onLimit()
       }
-    }
-  })
-  return {
-    stop: async () => {
-      microphone.release()
-      return length === 0 ? null : encodeWav(chunks, length)
     },
-    cancel: microphone.release,
+    {
+      bufferSize: HOLD_BUFFER_SIZE,
+      autoGainControl: true,
+      signal,
+      shouldCapture: () => !ready || capturing,
+    }
+  )
+  return {
+    start: () => {
+      capturing = true
+    },
+    discard: () => {
+      capturing = false
+      chunks = []
+      length = 0
+    },
+    stop: async () => {
+      if (!signal.aborted && length < maxSamples) {
+        // 等正在采集的短缓冲交付，避免松手时截掉尾音。
+        await new Promise<void>((resolve) => {
+          const finish = () => {
+            clearTimeout(timeout)
+            signal.removeEventListener('abort', finish)
+            flush = null
+            capturing = false
+            resolve()
+          }
+          const timeout = setTimeout(finish, HOLD_FLUSH_TIMEOUT_MS)
+          flush = finish
+          signal.addEventListener('abort', finish, { once: true })
+        })
+      }
+      capturing = false
+      microphone.release()
+      return signal.aborted || length === 0 ? null : encodeWav(chunks, length)
+    },
     analyser: microphone.analyser,
   }
 }

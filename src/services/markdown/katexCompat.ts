@@ -21,8 +21,44 @@ const TEXT_MODE_COMMANDS: Record<string, number> = {
   textmd: 0,
   hbox: 0,
   mbox: 0,
+  raisebox: 1,
   colorbox: 1,
   fcolorbox: 2,
+}
+
+/** 文本模式下允许自动切入内联数学模式渲染的排版命令 -> 必填花括号参数数量 */
+const MATH_MODE_COMMANDS: Record<string, number> = {
+  substack: 1,
+  overrightarrow: 1,
+  overleftarrow: 1,
+  overline: 1,
+  underline: 1,
+  widehat: 1,
+  widetilde: 1,
+  overbrace: 1,
+  underbrace: 1,
+  sqrt: 1,
+  mathbb: 1,
+  mathcal: 1,
+  mathfrak: 1,
+  mathscr: 1,
+  mathsf: 1,
+  mathit: 1,
+  mathbf: 1,
+  mathrm: 1,
+  xrightarrow: 1,
+  xleftarrow: 1,
+  xRightarrow: 1,
+  xLeftarrow: 1,
+  xleftrightarrow: 1,
+  xLeftrightarrow: 1,
+  overset: 2,
+  underset: 2,
+  stackrel: 2,
+  frac: 2,
+  dfrac: 2,
+  tfrac: 2,
+  binom: 2,
 }
 
 /** 文本模式下允许自动切入内联数学模式渲染的装饰/运算符控制序列 */
@@ -52,6 +88,121 @@ const MATH_ONLY_SYMBOLS = new Set([
   'triangledown',
   'checkmark',
   'perp',
+  // 几何与装饰
+  'blacktriangle',
+  'blacktriangledown',
+  'blacktriangleleft',
+  'blacktriangleright',
+  'triangleleft',
+  'triangleright',
+  'bigtriangleup',
+  'bigtriangledown',
+  'blacksquare',
+  'square',
+  'Box',
+  'lozenge',
+  'blacklozenge',
+  'bigcirc',
+  'bigstar',
+  'ast',
+  'dagger',
+  'ddagger',
+  'flat',
+  'natural',
+  'sharp',
+  'maltese',
+  // 箭头
+  'rightsquigarrow',
+  'leftrightsquigarrow',
+  'leadsto',
+  'mapsto',
+  'longmapsto',
+  'longrightarrow',
+  'longleftarrow',
+  'longleftrightarrow',
+  'Longrightarrow',
+  'Longleftarrow',
+  'Longleftrightarrow',
+  'hookrightarrow',
+  'hookleftarrow',
+  'uparrow',
+  'downarrow',
+  'updownarrow',
+  'Uparrow',
+  'Downarrow',
+  'Updownarrow',
+  'nearrow',
+  'searrow',
+  'swarrow',
+  'nwarrow',
+  'curvearrowleft',
+  'curvearrowright',
+  'circlearrowleft',
+  'circlearrowright',
+  'twoheadrightarrow',
+  'twoheadleftarrow',
+  'rightharpoonup',
+  'rightharpoondown',
+  'leftharpoonup',
+  'leftharpoondown',
+  // 常用数学运算符与关系符
+  'infty',
+  'partial',
+  'nabla',
+  'forall',
+  'exists',
+  'nexists',
+  'emptyset',
+  'varnothing',
+  'angle',
+  'measuredangle',
+  'sphericalangle',
+  'parallel',
+  'approx',
+  'equiv',
+  'sim',
+  'simeq',
+  'cong',
+  'neq',
+  'ne',
+  'le',
+  'leq',
+  'ge',
+  'geq',
+  'll',
+  'gg',
+  'subset',
+  'supset',
+  'subseteq',
+  'supseteq',
+  'in',
+  'notin',
+  'ni',
+  'cup',
+  'cap',
+  'oplus',
+  'otimes',
+  'odot',
+  'ominus',
+  'oslash',
+  'vee',
+  'wedge',
+  'neg',
+  'lnot',
+  'land',
+  'lor',
+  'vdash',
+  'models',
+  'therefore',
+  'because',
+  'propto',
+  'mid',
+  'nmid',
+  'vdots',
+  'cdots',
+  'ddots',
+  'ldots',
+  'dots',
 ])
 
 /** 在 KaTeX 文本模式中直接出现会抛 parse error、但切入数学模式即可正常显示的 Unicode 符号 */
@@ -141,24 +292,126 @@ const readBracedGroup = (
   return null
 }
 
+export type KatexCompatOptions = {
+  /** 为 true 时，在粗体文本上下文（如 \textbf{...}）切入数学模式时外包 \textmd{$...$}，避开 KaTeX 缺失 AMS-Bold 字体度量报错 */
+  avoidBoldMath?: boolean
+}
+
+type CompatContext = {
+  inTextMode: boolean
+  inBold: boolean
+  restoreBold: boolean
+  avoidBoldMath: boolean
+}
+
+/** 从指定索引跳过空白并读取一组可选的 `[...]` 参数（跳过转义字符与嵌套 `{...}`），未遇到或未闭合返回 null */
+const readOptionalBracketGroup = (
+  input: string,
+  from: number
+): { start: number; end: number } | null => {
+  let i = from
+  while (
+    i < input.length &&
+    (input[i] === ' ' || input[i] === '\t' || input[i] === '\r' || input[i] === '\n')
+  ) {
+    i++
+  }
+  if (input[i] !== '[') {
+    return null
+  }
+  const start = i
+  let braceDepth = 0
+  i++
+  while (i < input.length) {
+    const ch = input[i]
+    if (ch === '\\') {
+      i += 2
+      continue
+    }
+    if (ch === '{') {
+      braceDepth++
+    } else if (ch === '}' && braceDepth > 0) {
+      braceDepth--
+    } else if (ch === ']' && braceDepth === 0) {
+      return { start, end: i + 1 }
+    }
+    i++
+  }
+  return null
+}
+
+/** 从 `$` 之后查找配对的单个结束 `$` 索引，未配对返回 -1 */
+const findClosingDollar = (input: string, from: number): number => {
+  let i = from
+  while (i < input.length) {
+    const ch = input[i]
+    if (ch === '\\') {
+      i += 2
+      continue
+    }
+    if (ch === '$') {
+      if (input[i + 1] === '$') {
+        return -1
+      }
+      return i
+    }
+    i++
+  }
+  return -1
+}
+
+/** 从 `\(` 之后查找配对的 `\)` 中 `\` 的索引，未配对返回 -1 */
+const findClosingParenMath = (input: string, from: number): number => {
+  let i = from
+  while (i < input.length) {
+    if (input[i] === '\\') {
+      if (input[i + 1] === ')') {
+        return i
+      }
+      i += 2
+      continue
+    }
+    i++
+  }
+  return -1
+}
+
+const wrapInlineMath = (mathBody: string, wrapNoBold: boolean): string =>
+  wrapNoBold ? `\\textmd{$${mathBody}$}` : `$${mathBody}$`
+
 /** 递归改写公式片段；仅在 inTextMode 为 true 时做文本模式兼容转换 */
-const transformSegment = (input: string, inTextMode: boolean): string => {
+const transformSegment = (input: string, ctx: CompatContext): string => {
   let out = ''
   let i = 0
   let inlineMath = false
+  let boldActive = ctx.inBold
 
   while (i < input.length) {
     const ch = input[i]
 
     // 文本模式内的内联数学切换 $...$
-    if (inTextMode && ch === '$') {
+    if (ctx.inTextMode && ch === '$') {
+      if (!inlineMath && ctx.avoidBoldMath && boldActive && input[i + 1] !== '$') {
+        const closeIdx = findClosingDollar(input, i + 1)
+        if (closeIdx !== -1) {
+          const inner = transformSegment(input.slice(i + 1, closeIdx), {
+            inTextMode: false,
+            inBold: false,
+            restoreBold: true,
+            avoidBoldMath: ctx.avoidBoldMath,
+          })
+          out += `\\textmd{$${inner}$}`
+          i = closeIdx + 1
+          continue
+        }
+      }
       inlineMath = !inlineMath
       out += ch
       i++
       continue
     }
 
-    const activeText = inTextMode && !inlineMath
+    const activeText = ctx.inTextMode && !inlineMath
 
     if (ch === '\\') {
       const next = input[i + 1]
@@ -169,9 +422,23 @@ const transformSegment = (input: string, inTextMode: boolean): string => {
       }
       // 控制符号（非字母，如 \\、\{、\}、\$、\ ）原样透传；文本模式内的 \( / \) 同步切换数学态
       if (!isAsciiLetter(next)) {
-        if (inTextMode && next === '(') {
+        if (activeText && next === '(' && ctx.avoidBoldMath && boldActive) {
+          const closeIdx = findClosingParenMath(input, i + 2)
+          if (closeIdx !== -1) {
+            const inner = transformSegment(input.slice(i + 2, closeIdx), {
+              inTextMode: false,
+              inBold: false,
+              restoreBold: true,
+              avoidBoldMath: ctx.avoidBoldMath,
+            })
+            out += `\\textmd{$${inner}$}`
+            i = closeIdx + 2
+            continue
+          }
+        }
+        if (ctx.inTextMode && next === '(') {
           inlineMath = true
-        } else if (inTextMode && next === ')') {
+        } else if (ctx.inTextMode && next === ')') {
           inlineMath = false
         }
         out += ch + next
@@ -184,7 +451,7 @@ const transformSegment = (input: string, inTextMode: boolean): string => {
       }
       const cmd = input.slice(i + 1, end)
 
-      // 进入文本模式的命令：递归处理其文本参数
+      // 进入文本模式的命令：递归处理其文本参数，并追踪粗体字重以便按需解除 AMS-Bold 继承
       if (Object.hasOwn(TEXT_MODE_COMMANDS, cmd)) {
         const prefixArgCount = TEXT_MODE_COMMANDS[cmd]
         let cursor = end
@@ -202,27 +469,86 @@ const transformSegment = (input: string, inTextMode: boolean): string => {
         const body = ok ? readBracedGroup(input, cursor) : null
         if (ok && body) {
           const gap = input.slice(cursor, body.start)
-          out += `\\${cmd}${prefixText}${gap}{${transformSegment(body.inner, true)}}`
+          const isExplicitWeight = cmd === 'textbf' || cmd === 'textmd' || cmd === 'textnormal'
+          const shouldRestoreBold = ctx.restoreBold && !isExplicitWeight
+          const childInBold =
+            cmd === 'textbf'
+              ? true
+              : cmd === 'textmd' || cmd === 'textnormal'
+                ? false
+                : shouldRestoreBold
+                  ? true
+                  : boldActive
+          const transformedBody = transformSegment(body.inner, {
+            inTextMode: true,
+            inBold: childInBold,
+            restoreBold: false,
+            avoidBoldMath: ctx.avoidBoldMath,
+          })
+          const wrappedBody = shouldRestoreBold ? `\\textbf{${transformedBody}}` : transformedBody
+          out += `\\${cmd}${prefixText}${gap}{${wrappedBody}}`
           i = body.end
           continue
         }
       }
 
-      // 文本模式下嵌套的 \substack{...}：切入内联数学模式渲染
-      if (activeText && cmd === 'substack') {
-        const body = readBracedGroup(input, end)
-        if (body) {
-          out += `$\\substack{${transformSegment(body.inner, false)}}$`
-          i = body.end
+      if (activeText) {
+        if (cmd === 'bfseries' || cmd === 'bf') {
+          boldActive = true
+          out += `\\${cmd}`
+          i = end
           continue
         }
-      }
+        if (cmd === 'mdseries') {
+          boldActive = false
+          out += `\\${cmd}`
+          i = end
+          continue
+        }
 
-      // 文本模式下裸写的数学符号控制序列：包入 $...$
-      if (activeText && MATH_ONLY_SYMBOLS.has(cmd)) {
-        out += `$\\${cmd}$`
-        i = end
-        continue
+        // 文本模式下嵌套的纯数学排版命令（如 \overset、\underset、\substack、\frac 等）：切入内联数学模式渲染
+        if (Object.hasOwn(MATH_MODE_COMMANDS, cmd)) {
+          const argCount = MATH_MODE_COMMANDS[cmd]
+          let cursor = end
+          const opt = readOptionalBracketGroup(input, cursor)
+          const optSegment = opt ? input.slice(cursor, opt.end) : ''
+          if (opt) {
+            cursor = opt.end
+          }
+          const args: Array<{ gap: string; inner: string }> = []
+          let ok = true
+          for (let a = 0; a < argCount; a++) {
+            const body = readBracedGroup(input, cursor)
+            if (!body) {
+              ok = false
+              break
+            }
+            args.push({ gap: input.slice(cursor, body.start), inner: body.inner })
+            cursor = body.end
+          }
+          if (ok) {
+            const wrapNoBold = ctx.avoidBoldMath && boldActive
+            const childCtx: CompatContext = {
+              inTextMode: false,
+              inBold: wrapNoBold ? false : boldActive,
+              restoreBold: wrapNoBold,
+              avoidBoldMath: ctx.avoidBoldMath,
+            }
+            const rebuiltArgs = args
+              .map(({ gap, inner }) => `${gap}{${transformSegment(inner, childCtx)}}`)
+              .join('')
+            out += wrapInlineMath(`\\${cmd}${optSegment}${rebuiltArgs}`, wrapNoBold)
+            i = cursor
+            continue
+          }
+        }
+
+        // 文本模式下裸写的数学符号控制序列：包入 $...$（必要时包入 \textmd{$...$}）
+        if (MATH_ONLY_SYMBOLS.has(cmd)) {
+          out += wrapInlineMath(`\\${cmd}`, ctx.avoidBoldMath && boldActive)
+          i = end
+          continue
+        }
       }
 
       out += `\\${cmd}`
@@ -243,7 +569,7 @@ const transformSegment = (input: string, inTextMode: boolean): string => {
         continue
       }
       if (MATH_ONLY_UNICODE.has(ch)) {
-        out += `$${ch}$`
+        out += wrapInlineMath(ch, ctx.avoidBoldMath && boldActive)
         i++
         continue
       }
@@ -257,4 +583,10 @@ const transformSegment = (input: string, inTextMode: boolean): string => {
 }
 
 /** 对 KaTeX 原样渲染失败的表达式尝试做文本模式兼容归一化 */
-export const normalizeKatexCompat = (input: string): string => transformSegment(input, false)
+export const normalizeKatexCompat = (input: string, options: KatexCompatOptions = {}): string =>
+  transformSegment(input, {
+    inTextMode: false,
+    inBold: false,
+    restoreBold: false,
+    avoidBoldMath: Boolean(options.avoidBoldMath),
+  })

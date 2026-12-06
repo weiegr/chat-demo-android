@@ -8,6 +8,8 @@ declare const styles: {
   readonly searchEntryIcon: string
   readonly searchEntryLabel: string
   readonly searchEntryHint: string
+  readonly selectionTitle: string
+  readonly selectionClose: string
   readonly newChatRow: string
   readonly newChat: string
   readonly newChatIcon: string
@@ -17,9 +19,19 @@ declare const styles: {
   readonly listTrack: string
   readonly listBottomSpacer: string
   readonly section: string
+  readonly pinnedRowsClip: string
+  readonly pinnedRowsCurtain: string
+  readonly pinnedRows: string
+  readonly pinnedDivider: string
   readonly sessionRow: string
   readonly sectionHeader: string
+  readonly sectionAction: string
+  readonly pinnedSectionToggle: string
   readonly bottom: string
+  readonly selectionActions: string
+  readonly selectionAction: string
+  readonly selectionDelete: string
+  readonly bottomSelecting: string
   readonly bottomFloating: string
   readonly settings: string
   readonly settingsIcon: string

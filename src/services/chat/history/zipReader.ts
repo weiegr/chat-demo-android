@@ -1,20 +1,15 @@
 import { Inflate } from 'fflate'
+import { crcUpdate, invalid, type DeflatedEntry } from './zipInflate.js'
+import { ArchiveInflaters } from './zipInflatePool.js'
 
-const READ_CHUNK_BYTES = 256 * 1024
+export { ArchiveError } from './zipInflate.js'
+
+// 相邻文件头和原件共用预读块，减少 Android 文件提供程序的往返。
+const READ_CHUNK_BYTES = 4 * 1024 * 1024
+const SMALL_ENTRY_BYTES = 1024 * 1024
+const INFLATE_BATCH_BYTES = 4 * 1024 * 1024
 // 控制每轮同步解压的工作量；输出交给调用方保存后才继续读取。
 const INFLATE_CHUNK_BYTES = 8 * 1024
-
-/** ZIP 结构损坏或使用了不支持的特性 */
-export class ArchiveError extends Error {
-  constructor() {
-    super('Invalid or unsupported history archive')
-    this.name = 'ArchiveError'
-  }
-}
-
-const invalid = (): never => {
-  throw new ArchiveError()
-}
 
 /** 本地文件头签名 PK\x03\x04，用于在解析前区分 ZIP 与其他文件。 */
 export const isZipFile = async (file: File) => {
@@ -23,14 +18,6 @@ export const isZipFile = async (file: File) => {
 }
 
 const viewOf = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-
-const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
-  let crc = value
-  for (let bit = 0; bit < 8; bit++) {
-    crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0)
-  }
-  return crc >>> 0
-})
 
 const readBytes = async (file: File, start: number, length: number) => {
   if (start < 0 || length < 0 || start + length > file.size) {
@@ -259,15 +246,40 @@ export type ArchiveEntry = {
 }
 
 /**
- * 按条目在文件中的物理顺序逐条、逐块解压，跳过目录条目。
+ * 按归档中的物理顺序交付文件，跳过目录。小 DEFLATE 条目可并行解压，大条目流式读取。
  * 调用方必须消费完当前条目的数据，再请求下一个条目。
  * 进度先计入中央目录，再按本地文件头和压缩数据在归档中的位置推进。
  */
 export async function* readArchive(
   file: File,
-  onRead?: (bytesRead: number) => void
+  onRead?: (bytesRead: number) => void,
+  options?: { batchDeflate: boolean }
 ): AsyncGenerator<ArchiveEntry> {
   const directory = await readDirectory(file)
+  // 全量快照需要先按每个条目的声明大小检查解压预算，只有历史导入开启预解压。
+  const inflaters = options?.batchDeflate ? new ArchiveInflaters() : undefined
+  try {
+    yield* readMembers(file, directory, inflaters, onRead)
+  } finally {
+    inflaters?.close()
+  }
+}
+
+const isSmallDeflate = (entry: Entry | undefined) =>
+  entry?.method === 8 &&
+  entry.size <= SMALL_ENTRY_BYTES &&
+  entry.compressedSize <= 64 * 1024 &&
+  !entry.path.endsWith('/')
+
+async function* readMembers(
+  file: File,
+  directory: Awaited<ReturnType<typeof readDirectory>>,
+  inflaters: ArchiveInflaters | undefined,
+  onRead?: (bytesRead: number) => void
+): AsyncGenerator<ArchiveEntry> {
+  let batch: (DeflatedEntry & { path: string; boundary: number })[] = []
+  let batchBytes = 0
+  let firstFile = true
   const read = createBufferedReader(file, directory.offset)
   onRead?.(directory.size)
   for (const [index, entry] of directory.entries.entries()) {
@@ -276,6 +288,40 @@ export async function* readArchive(
     const end = start + entry.compressedSize
     if (entry.path.endsWith('/')) {
       await checkDescriptor(read, entry, end, boundary)
+      continue
+    }
+    const isFirstFile = firstFile
+    firstFile = false
+    if (inflaters && isSmallDeflate(entry)) {
+      // 小条目只持有自己的压缩字节，稀疏的 ZIP 不会为每个条目保留整块预读数据。
+      const bytes = (await read(start, entry.compressedSize)).slice()
+      await checkDescriptor(read, entry, end, boundary)
+      batch.push({ bytes, size: entry.size, crc: entry.crc, path: entry.path, boundary })
+      batchBytes += Math.max(entry.size, entry.compressedSize)
+      // 第一份文件单独交给调用方检查清单版本，后续校验可能失败。
+      if (
+        !isFirstFile &&
+        batch.length < 96 &&
+        batchBytes < INFLATE_BATCH_BYTES &&
+        isSmallDeflate(directory.entries[index + 1])
+      ) {
+        continue
+      }
+      const decoded = await inflaters.decode(batch)
+      for (const [i, member] of batch.entries()) {
+        let consumed = false
+        const stream = async function* () {
+          yield decoded[i]
+          consumed = true
+        }
+        yield { path: member.path, size: member.size, stream: stream() }
+        if (!consumed) {
+          invalid()
+        }
+        onRead?.(directory.size + member.boundary)
+      }
+      batch = []
+      batchBytes = 0
       continue
     }
     let completed = false
@@ -288,9 +334,7 @@ export async function* readArchive(
         if (written > entry.size) {
           invalid()
         }
-        for (let index = 0; index < chunk.length; index++) {
-          crc = (crc >>> 8) ^ crcTable[(crc ^ chunk[index]) & 0xff]
-        }
+        crc = crcUpdate(crc, chunk)
         if (chunk.length) {
           pending.push(chunk)
         }
@@ -298,7 +342,7 @@ export async function* readArchive(
       const inflate = entry.method === 8 ? new Inflate(append) : null
       for (let position = start; position < end; ) {
         // 缓冲末尾可能不足一整块，先消费剩余内容，下次再预读。
-        const chunk = await read(position, 1, end - position)
+        const chunk = await read(position, 1, Math.min(SMALL_ENTRY_BYTES, end - position))
         if (inflate) {
           for (let cursor = 0; cursor < chunk.length; cursor += INFLATE_CHUNK_BYTES) {
             const chunkEnd = Math.min(cursor + INFLATE_CHUNK_BYTES, chunk.length)
@@ -331,11 +375,18 @@ export async function* readArchive(
   }
 }
 
-/** 读出整个条目：会话 JSON 需要完整解析，图片需要识别类型后整张保存。 */
-export const readEntry = async (entry: ArchiveEntry): Promise<Blob> => {
-  const parts: Blob[] = []
+/** 保存媒体原件，可同时取出文件头用于识别 MIME。 */
+export const readEntry = async (entry: ArchiveEntry, prefix?: Uint8Array): Promise<Blob> => {
+  const parts: BlobPart[] = []
+  let copied = 0
   for await (const chunk of entry.stream) {
-    parts.push(new Blob([chunk as Uint8Array<ArrayBuffer>]))
+    if (prefix && copied < prefix.length) {
+      const bytes = chunk.subarray(0, prefix.length - copied)
+      prefix.set(bytes, copied)
+      copied += bytes.length
+    }
+    const bytes = chunk as Uint8Array<ArrayBuffer>
+    parts.push(entry.size <= SMALL_ENTRY_BYTES ? bytes : new Blob([bytes]))
   }
   return new Blob(parts)
 }

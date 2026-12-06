@@ -1,14 +1,17 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useActiveChatBackgroundUrl } from '../../services/chatBackground.js'
+import { useSettings } from '../../services/settings.js'
 import {
   IconBrowseOutline16,
   IconBrowseWarningOutline16,
   IconChevronDownOutline14,
   IconChevronRightOutline14,
   IconCheckedOutline14,
+  IconClockOutline16,
   IconCloseFill14,
   IconDocumentOutline16,
   IconFileOutline16,
@@ -40,6 +43,7 @@ import {
   type SearchStep,
   type Source,
   type Step,
+  type TimeStep,
 } from '../../services/chat/view.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { GeneratedImageCard } from './GeneratedImageCard.js'
@@ -79,14 +83,108 @@ const findScrollContainer = (element: HTMLElement | null): HTMLElement | null =>
   return null
 }
 
-type CollapsePhase = 'expanded' | 'collapsing' | 'collapsed' | 'expanding'
-
-const COLLAPSE_FALLBACK_MS = 200
-
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+/** 随实际收起高度向上回滚，让吸顶标题自然回到原文位置。 */
+const followCollapseScroll = (
+  scroller: HTMLElement,
+  container: HTMLElement,
+  initialHeight: number,
+  offset: number
+) => {
+  const initialTop = scroller.scrollTop
+  const distance = Math.min(initialTop, offset)
+  let active = true
+  const sync = (height: number) => {
+    const remaining = Math.min(1, height / initialHeight)
+    const top = initialTop - distance * (1 - remaining)
+    // 滚动范围缩小时浏览器可能已经回收到更靠上的位置。
+    if (scroller.scrollTop > top + 0.5) {
+      scroller.scrollTop = top
+    }
+  }
+  const observer = new ResizeObserver(([entry]) => sync(entry.contentRect.height))
+  const cancel = () => {
+    active = false
+    observer.disconnect()
+    scroller.removeEventListener('wheel', cancel)
+    scroller.removeEventListener('touchmove', cancel)
+  }
+  scroller.addEventListener('wheel', cancel, { passive: true })
+  scroller.addEventListener('touchmove', cancel, { passive: true })
+  observer.observe(container)
+  return {
+    cancel,
+    finish: () => {
+      if (active) {
+        sync(0)
+        cancel()
+      }
+    },
+  }
+}
+
+interface StickyObserverBucket {
+  observer: IntersectionObserver
+  callbacks: Map<Element, (stuck: boolean) => void>
+}
+
+const stickyObserverPools = new WeakMap<HTMLElement, Map<number, StickyObserverBucket>>()
+
+/** 按滚动容器与吸顶偏移池化复用 IntersectionObserver，避免长对话创建几十个独立观察器 */
+const observeStickySentinel = (
+  scroller: HTMLElement,
+  inset: number,
+  sentinel: Element,
+  onChange: (stuck: boolean) => void
+) => {
+  const key = Math.round(inset)
+  let byInset = stickyObserverPools.get(scroller)
+  if (!byInset) {
+    byInset = new Map()
+    stickyObserverPools.set(scroller, byInset)
+  }
+  let bucket = byInset.get(key)
+  if (!bucket) {
+    const callbacks = new Map<Element, (stuck: boolean) => void>()
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const callback = callbacks.get(entry.target)
+          if (!callback) {
+            continue
+          }
+          const rootTop = entry.rootBounds?.top ?? 0
+          callback(!entry.isIntersecting && entry.boundingClientRect.top <= rootTop)
+        }
+      },
+      { root: scroller, rootMargin: `${-key}px 0px 0px`, threshold: [0, 1] }
+    )
+    bucket = { observer, callbacks }
+    byInset.set(key, bucket)
+  }
+  bucket.callbacks.set(sentinel, onChange)
+  bucket.observer.observe(sentinel)
+  return () => {
+    const currentByInset = stickyObserverPools.get(scroller)
+    const currentBucket = currentByInset?.get(key)
+    if (!currentBucket) {
+      return
+    }
+    currentBucket.observer.unobserve(sentinel)
+    currentBucket.callbacks.delete(sentinel)
+    if (currentBucket.callbacks.size === 0) {
+      currentBucket.observer.disconnect()
+      currentByInset?.delete(key)
+      if (currentByInset && currentByInset.size === 0) {
+        stickyObserverPools.delete(scroller)
+      }
+    }
+  }
+}
 
 /**
  * 思考与工具步骤的时间线：
@@ -107,46 +205,180 @@ export const ReplyArea = memo(function ReplyArea({
   useTranslate()
   const isMobile = useIsMobile()
   const hasChatBg = useActiveChatBackgroundUrl() !== null
+  const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
   const reportThinkStuck = useReportThinkStuck()
-  const [collapsePhase, setCollapsePhase] = useState<CollapsePhase>('expanded')
-  const open = collapsePhase === 'expanded' || collapsePhase === 'expanding'
-  const areaRef = useRef<HTMLDivElement>(null)
-  const sentinelRef = useRef<HTMLDivElement>(null)
-  const titleRef = useRef<HTMLDivElement>(null)
-  const stuckRef = useRef(false)
-  const collapseTimerRef = useRef<number | null>(null)
-  const collapseRaf1Ref = useRef<number | null>(null)
-  const collapseRaf2Ref = useRef<number | null>(null)
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
-  const touchMovedRef = useRef(false)
-  const titleActive = streaming && !hasResponse
-  useTicker(titleActive, 1000)
 
   const hasContent = view.steps.length > 0 || Boolean(message.thinking && streaming)
   // 未记录请求开关时，按是否有思考内容显示标题。
   const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
   const title =
     hasContent && thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
-  const activeSticky = hasContent && Boolean(title) && open
+  const shouldAutoCollapse = Boolean(title) && (hasResponse || !streaming)
 
-  const clearCollapseSchedule = useCallback(() => {
-    if (collapseRaf1Ref.current !== null) {
-      cancelAnimationFrame(collapseRaf1Ref.current)
-      collapseRaf1Ref.current = null
-    }
-    if (collapseRaf2Ref.current !== null) {
-      cancelAnimationFrame(collapseRaf2Ref.current)
-      collapseRaf2Ref.current = null
-    }
-    if (collapseTimerRef.current !== null) {
-      window.clearTimeout(collapseTimerRef.current)
-      collapseTimerRef.current = null
-    }
-  }, [])
+  const [open, setOpen] = useState(() => !(autoCollapseThinking && shouldAutoCollapse))
+  const [animating, setAnimating] = useState(false)
+  const areaRef = useRef<HTMLDivElement>(null)
+  const sentinelRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLDivElement>(null)
+  const stepsContainerRef = useRef<HTMLDivElement>(null)
+  const stepsRef = useRef<HTMLDivElement>(null)
+  const stuckRef = useRef(false)
+  const openRef = useRef(open)
+  openRef.current = open
+  const userInteractedRef = useRef(false)
+  const prevAutoCollapseRef = useRef(autoCollapseThinking)
+  const prevShouldAutoCollapseRef = useRef(shouldAutoCollapse)
+  const cancelCollapseRef = useRef<(() => void) | null>(null)
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const touchMovedRef = useRef(false)
+  const titleActive = streaming && !hasResponse
+  useTicker(titleActive, 1000)
 
-  useEffect(() => clearCollapseSchedule, [clearCollapseSchedule])
+  const activeSticky = hasContent && Boolean(title) && (open || animating)
+
+  const applyOpen = (nextOpen: boolean, animate: boolean) => {
+    const steps = stepsRef.current
+    const area = areaRef.current
+    const titleElement = titleRef.current
+    const scroller = animate && !nextOpen ? findScrollContainer(area) : null
+    let scrollOffset = 0
+    if (area && titleElement && scroller) {
+      // 贴底时由列表随内容高度回收滚动距离。
+      const atBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1
+      if (!atBottom) {
+        const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
+        scrollOffset =
+          scroller.getBoundingClientRect().top + inset - area.getBoundingClientRect().top
+      }
+    }
+    const container = stepsContainerRef.current
+    const collapseHeight =
+      nextOpen && steps
+        ? steps.offsetHeight
+        : container
+          ? container.getBoundingClientRect().height
+          : 0
+    const skipLowPerfLongCollapse = isLowPerfTier() && collapseHeight > 480
+    if (
+      animate &&
+      !skipLowPerfLongCollapse &&
+      container &&
+      steps &&
+      !prefersReducedMotion() &&
+      typeof container.animate === 'function'
+    ) {
+      // 从当前渲染高度开始，连续点击时可沿当前进度反向播放。
+      const height = container.getBoundingClientRect().height
+      const opacity = getComputedStyle(container).opacity
+      const targetHeight = nextOpen ? steps.offsetHeight : 0
+      cancelCollapseRef.current?.()
+      const scrollMotion =
+        scroller && scrollOffset > 0.5 && height > 0
+          ? followCollapseScroll(scroller, container, height, scrollOffset)
+          : null
+      const animation = container.animate(
+        [
+          { height: `${height}px`, opacity },
+          { height: `${targetHeight}px`, opacity: nextOpen ? 1 : 0 },
+        ],
+        {
+          duration: nextOpen ? 220 : 260,
+          easing: nextOpen ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'cubic-bezier(0.4, 0, 0.2, 1)',
+          fill: 'backwards',
+        }
+      )
+      const cancel = () => {
+        scrollMotion?.cancel()
+        animation.cancel()
+      }
+      cancelCollapseRef.current = cancel
+      animation.onfinish = () => {
+        if (cancelCollapseRef.current === cancel) {
+          scrollMotion?.finish()
+          cancelCollapseRef.current = null
+          setAnimating(false)
+        }
+      }
+      setAnimating(true)
+    } else {
+      cancelCollapseRef.current?.()
+      cancelCollapseRef.current = null
+      if (scroller && scrollOffset > 0.5) {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - scrollOffset)
+      }
+      setAnimating(false)
+    }
+    setOpen(nextOpen)
+  }
+
+  const applyOpenRef = useRef(applyOpen)
+  applyOpenRef.current = applyOpen
+
+  useLayoutEffect(() => {
+    const justEnabled = !prevAutoCollapseRef.current && autoCollapseThinking
+    const becameCollapsible = !prevShouldAutoCollapseRef.current && shouldAutoCollapse
+    prevAutoCollapseRef.current = autoCollapseThinking
+    prevShouldAutoCollapseRef.current = shouldAutoCollapse
+
+    if (justEnabled) {
+      userInteractedRef.current = false
+      if (shouldAutoCollapse && openRef.current) {
+        applyOpenRef.current(false, false)
+      }
+      return
+    }
+    if (autoCollapseThinking && becameCollapsible && !userInteractedRef.current && openRef.current) {
+      applyOpenRef.current(false, true)
+    }
+  }, [autoCollapseThinking, shouldAutoCollapse])
+
+  useEffect(() => () => cancelCollapseRef.current?.(), [])
 
   useEffect(() => {
+    let fadeListening = false
+    let fadeRaf: number | null = null
+    let activeScroller: HTMLElement | null = null
+    let activeInset = 0
+    let activeFadeTitle: HTMLElement | null = null
+
+    const syncExitFade = () => {
+      fadeRaf = null
+      if (!activeScroller || !activeFadeTitle) {
+        return
+      }
+      const topLimit = activeScroller.getBoundingClientRect().top + activeInset
+      const rect = activeFadeTitle.getBoundingClientRect()
+      if (rect.top >= topLimit - 0.5) {
+        if (activeFadeTitle.style.opacity) {
+          activeFadeTitle.style.removeProperty('opacity')
+        }
+        return
+      }
+      const height = Math.max(rect.height, 1)
+      const visible = Math.max(0, Math.min(1, (rect.bottom - topLimit) / height))
+      activeFadeTitle.style.opacity = visible.toFixed(3)
+    }
+
+    const scheduleSyncExitFade = () => {
+      if (fadeRaf === null) {
+        fadeRaf = requestAnimationFrame(syncExitFade)
+      }
+    }
+
+    const detachExitFade = () => {
+      if (fadeListening && activeScroller) {
+        activeScroller.removeEventListener('scroll', scheduleSyncExitFade)
+        fadeListening = false
+      }
+      if (fadeRaf !== null) {
+        cancelAnimationFrame(fadeRaf)
+        fadeRaf = null
+      }
+      if (activeFadeTitle) {
+        activeFadeTitle.style.removeProperty('opacity')
+      }
+    }
+
     const applyStuck = (next: boolean) => {
       const titleElement = titleRef.current
       if (titleElement) {
@@ -154,6 +386,18 @@ export const ReplyArea = memo(function ReplyArea({
           titleElement.dataset.stuck = 'true'
         } else {
           delete titleElement.dataset.stuck
+        }
+      }
+      // 自定义背景时滚动层延伸至顶栏背后：仅在当前标题真正处于吸顶态时监听滚出淡出，避免历史思考链常驻绑定 scroll。
+      if (hasChatBg && activeInset > 0 && activeScroller && titleElement) {
+        if (next) {
+          if (!fadeListening) {
+            activeScroller.addEventListener('scroll', scheduleSyncExitFade, { passive: true })
+            fadeListening = true
+          }
+          syncExitFade()
+        } else {
+          detachExitFade()
         }
       }
       if (stuckRef.current === next) {
@@ -175,54 +419,16 @@ export const ReplyArea = memo(function ReplyArea({
       return
     }
     const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        if (!entry) {
-          return
-        }
-        const rootTop = entry.rootBounds?.top ?? 0
-        applyStuck(!entry.isIntersecting && entry.boundingClientRect.top <= rootTop)
-      },
-      { root: scroller, rootMargin: `${-inset}px 0px 0px`, threshold: [0, 1] }
-    )
-    observer.observe(sentinel)
-
-    // 自定义背景时滚动层延伸至顶栏背后：思考区滚完推走标题时平滑淡出，避免与悬浮顶栏叠字
+    activeScroller = scroller
+    activeInset = inset
+    activeFadeTitle = titleElement
     if (!hasChatBg || inset <= 0) {
       titleElement.style.removeProperty('opacity')
-      return () => {
-        observer.disconnect()
-        applyStuck(false)
-      }
     }
-    let fadeRaf: number | null = null
-    const syncExitFade = () => {
-      fadeRaf = null
-      const topLimit = scroller.getBoundingClientRect().top + inset
-      const rect = titleElement.getBoundingClientRect()
-      if (rect.top >= topLimit - 0.5) {
-        if (titleElement.style.opacity) {
-          titleElement.style.removeProperty('opacity')
-        }
-        return
-      }
-      const height = Math.max(rect.height, 1)
-      const visible = Math.max(0, Math.min(1, (rect.bottom - topLimit) / height))
-      titleElement.style.opacity = visible.toFixed(3)
-    }
-    const scheduleSyncExitFade = () => {
-      if (fadeRaf === null) {
-        fadeRaf = requestAnimationFrame(syncExitFade)
-      }
-    }
-    syncExitFade()
-    scroller.addEventListener('scroll', scheduleSyncExitFade, { passive: true })
+    const unobserve = observeStickySentinel(scroller, inset, sentinel, applyStuck)
     return () => {
-      observer.disconnect()
-      scroller.removeEventListener('scroll', scheduleSyncExitFade)
-      if (fadeRaf !== null) {
-        cancelAnimationFrame(fadeRaf)
-      }
+      unobserve()
+      detachExitFade()
       titleElement.style.removeProperty('opacity')
       applyStuck(false)
     }
@@ -238,49 +444,11 @@ export const ReplyArea = memo(function ReplyArea({
       touchMovedRef.current = false
       return
     }
-    clearCollapseSchedule()
-    if (open) {
-      if (areaRef.current) {
-        const scroller = findScrollContainer(areaRef.current)
-        if (scroller) {
-          const inset = titleRef.current
-            ? Number.parseFloat(getComputedStyle(titleRef.current).top) || 0
-            : 0
-          const areaTop = areaRef.current.getBoundingClientRect().top
-          const scrollerTop = scroller.getBoundingClientRect().top
-          if (areaTop < scrollerTop + inset + 8) {
-            scroller.scrollTop += areaTop - scrollerTop - inset - 8
-          }
-        }
-      }
-      if (prefersReducedMotion()) {
-        setCollapsePhase('collapsed')
-        return
-      }
-      // 先切入 1fr 网格容器再在下一帧过渡到 0fr，兼顾收起动画与展开态纯块流。
-      setCollapsePhase('collapsing')
-      collapseRaf1Ref.current = requestAnimationFrame(() => {
-        collapseRaf1Ref.current = null
-        collapseRaf2Ref.current = requestAnimationFrame(() => {
-          collapseRaf2Ref.current = null
-          setCollapsePhase('collapsed')
-        })
-      })
-      return
-    }
-    if (prefersReducedMotion()) {
-      setCollapsePhase('expanded')
-      return
-    }
-    setCollapsePhase('expanding')
-    collapseTimerRef.current = window.setTimeout(() => {
-      collapseTimerRef.current = null
-      setCollapsePhase((phase) => (phase === 'expanding' ? 'expanded' : phase))
-    }, COLLAPSE_FALLBACK_MS)
+    userInteractedRef.current = true
+    applyOpen(!open, true)
   }
 
   const collapseVisible = open || !title
-  const useCollapseGrid = Boolean(title) && collapsePhase !== 'expanded'
 
   return (
     <div ref={areaRef} className={styles.area}>
@@ -290,7 +458,7 @@ export const ReplyArea = memo(function ReplyArea({
       {title ? (
         <div
           ref={titleRef}
-          className={clsx(styles.title, open && styles.titleSticky)}
+          className={clsx(styles.title, activeSticky && styles.titleSticky)}
           onTouchStart={(event) => {
             const touch = event.touches[0]
             touchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
@@ -320,23 +488,14 @@ export const ReplyArea = memo(function ReplyArea({
         </div>
       ) : null}
       <div
+        ref={stepsContainerRef}
         className={clsx(
-          styles.stepsCollapse,
-          useCollapseGrid && styles.stepsCollapsing,
-          useCollapseGrid && !collapseVisible && styles.stepsCollapsed
+          animating && styles.stepsAnimating,
+          !collapseVisible && styles.stepsCollapsed
         )}
         aria-hidden={!collapseVisible}
-        onTransitionEnd={(event) => {
-          if (event.target !== event.currentTarget || event.propertyName !== 'grid-template-rows') {
-            return
-          }
-          if (collapsePhase === 'expanding') {
-            clearCollapseSchedule()
-            setCollapsePhase('expanded')
-          }
-        }}
       >
-        <div className={styles.steps}>
+        <div ref={stepsRef} className={styles.steps}>
           {view.steps.map((step, index) => (
             <StepItem
               key={stepKey(step, index)}
@@ -356,8 +515,8 @@ export const ReplyArea = memo(function ReplyArea({
 const stepKey = (step: Step, index: number) =>
   step.type === 'thinking' || step.type === 'text' || step.type === 'search'
     ? step.key
-    : step.type === 'location'
-      ? `location-${step.id}`
+    : step.type === 'location' || step.type === 'time'
+      ? `${step.type}-${step.id}`
       : step.type === 'balance'
         ? `balance-${step.id}`
         : step.type === 'guide'
@@ -381,6 +540,7 @@ const StepItem = ({
   streaming: boolean
   isLast: boolean
 }) => {
+  const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   switch (step.type) {
     case 'thinking': {
       const lastBlock = step.blocks.at(-1)
@@ -406,6 +566,7 @@ const StepItem = ({
             cacheKey={`${message.id}-${step.key}`}
             disableLink={false}
             sources={sources}
+            renderHtml={toolRenderHtmlEnabled}
           />
         </ContentItem>
       )
@@ -419,6 +580,8 @@ const StepItem = ({
       return <ReadLinkRow step={step} isLast={isLast} />
     case 'location':
       return <LocationRow step={step} message={message} streaming={streaming} isLast={isLast} />
+    case 'time':
+      return <TimeRow step={step} stopped={message.status === 'stopped'} isLast={isLast} />
     case 'balance':
       return <BalanceRow step={step} message={message} streaming={streaming} isLast={isLast} />
     case 'guide':
@@ -782,6 +945,38 @@ const LocationRow = ({
     <ToolRow icon={<IconLocationOutline16 />} isLast={isLast}>
       <span className={styles.intro}>{t('toolLocationDone')}</span>
       {step.summary ? (
+        <span className={styles.chip}>
+          <span className={styles.chipText}>{step.summary}</span>
+        </span>
+      ) : null}
+    </ToolRow>
+  )
+}
+
+const TimeRow = ({
+  step,
+  stopped,
+  isLast,
+}: {
+  step: TimeStep
+  stopped: boolean
+  isLast: boolean
+}) => {
+  const t = useTranslate()
+  const pending = step.status === 'wip'
+  const done = step.status === 'done'
+  const title = pending
+    ? 'toolCurrentTimePending'
+    : done
+      ? 'toolCurrentTimeDone'
+      : stopped
+        ? 'toolCurrentTimeStopped'
+        : 'toolCurrentTimeFailed'
+
+  return (
+    <ToolRow icon={<IconClockOutline16 />} isLast={isLast}>
+      <span className={clsx(styles.intro, pending && styles.shimmer)}>{t(title)}</span>
+      {done && step.summary ? (
         <span className={styles.chip}>
           <span className={styles.chipText}>{step.summary}</span>
         </span>

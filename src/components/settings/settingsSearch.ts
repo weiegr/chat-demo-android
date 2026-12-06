@@ -1,6 +1,11 @@
 import type { TranslationKey, TranslationParams } from '../../i18n/index.js'
 import type { TtsVoice } from '../../services/api/speech.js'
-import type { Locale, QuickCameraShortcut, ThemePreference } from '../../services/settings.js'
+import type {
+  DarkBackgroundIntensity,
+  Locale,
+  QuickCameraShortcut,
+  ThemePreference,
+} from '../../services/settings.js'
 
 type Translate = (key: TranslationKey, params?: TranslationParams) => string
 
@@ -21,9 +26,15 @@ export type SettingsSearchItemId =
   | 'nickname'
   | 'nicknameForReply'
   | 'appBackground'
+  | 'darkBackgroundIntensity'
   | 'chatBackground'
   | 'chatParallax'
+  | 'fontScale'
+  | 'fontScaleFollowSystem'
   | 'liveAvatar'
+  | 'modeHints'
+  | 'thinkingChain'
+  | 'autoCollapseThinking'
   | 'systemPrompt'
   | 'fastSystemPrompt'
   | 'expertSystemPrompt'
@@ -34,6 +45,15 @@ export type SettingsSearchItemId =
   | 'videoUpload'
   | 'videoAudio'
   | 'quickCameraShortcut'
+  | 'chatTools'
+  | 'toolReadLink'
+  | 'toolCurrentTime'
+  | 'toolBalance'
+  | 'toolAppGuide'
+  | 'toolDrawImage'
+  | 'toolImageGeneration'
+  | 'toolWritingLength'
+  | 'toolRenderHtml'
   | 'locale'
   | 'theme'
   | 'location'
@@ -48,6 +68,7 @@ export interface SettingsSearchContext {
   apiKeyStatus: string
   locale: Locale
   themePreference: ThemePreference
+  darkBackgroundIntensity: DarkBackgroundIntensity
   ttsVoice: TtsVoice
   autoReadAloud: boolean
   allowVideoUpload: boolean
@@ -59,7 +80,20 @@ export interface SettingsSearchContext {
   nickname: string
   useNicknameInReply: boolean
   chatParallaxEnabled: boolean
+  fontScaleFollowSystem: boolean
+  fontScale: number
+  effectiveFontScale: number
+  modeHintsEnabled: boolean
+  autoCollapseThinking: boolean
   memoryEnabled: boolean
+  toolReadLinkEnabled: boolean
+  toolCurrentTimeEnabled: boolean
+  toolBalanceEnabled: boolean
+  toolAppGuideEnabled: boolean
+  toolDrawImageEnabled: boolean
+  toolImageGenerationEnabled: boolean
+  toolWritingLengthEnabled: boolean
+  toolRenderHtmlEnabled: boolean
 }
 
 export interface SettingsSearchItem {
@@ -88,6 +122,13 @@ const THEME_LABEL_KEY: Record<ThemePreference, Parameters<Translate>[0]> = {
   system: 'avatarMenuSettingsDialogThemeSelectSystemOption',
 }
 
+const DARK_BG_INTENSITY_LABEL_KEY: Record<DarkBackgroundIntensity, Parameters<Translate>[0]> = {
+  soft: 'settingsDarkBackgroundSoft',
+  balanced: 'settingsDarkBackgroundBalanced',
+  deep: 'settingsDarkBackgroundDeep',
+  oled: 'settingsDarkBackgroundOled',
+}
+
 const QUICK_CAMERA_LABEL_KEY: Record<QuickCameraShortcut, Parameters<Translate>[0]> = {
   on: 'settingsQuickCameraOn',
   'when-occupied': 'settingsQuickCameraWhenOccupied',
@@ -114,6 +155,16 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
     isMobile && beta ? joinSettingsPath(dataLabel, t('importChatsEntry')) : dataLabel
   const exportPath =
     isMobile && beta ? joinSettingsPath(dataLabel, t('exportInfoTitle')) : dataLabel
+  const fastToolsPath = joinSettingsPath(
+    chatGroupLabel,
+    t('settingsTools'),
+    t('settingsToolGroupFast')
+  )
+  const globalToolsPath = joinSettingsPath(
+    chatGroupLabel,
+    t('settingsTools'),
+    t('settingsToolGroupGlobal')
+  )
 
   const items: SettingsSearchItem[] = [
     {
@@ -138,7 +189,19 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
       id: 'imageModels',
       title: t('imageGenerationSettings'),
       path: t('apiKeyLabel'),
-      keywords: ['生成图片', '文生图', '图生图', '火山方舟', '千问', 'OpenAI', 'Agnes', 'image generation', 'image api key', '生图网关', 'Base URL'],
+      keywords: [
+        '生成图片',
+        '文生图',
+        '图生图',
+        '火山方舟',
+        '千问',
+        'OpenAI',
+        'Agnes',
+        'image generation',
+        'image api key',
+        '生图网关',
+        'Base URL',
+      ],
     },
   ]
 
@@ -355,6 +418,28 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         keywords: ['应用背景', '背景', 'app background', 'background'],
       },
       {
+        id: 'darkBackgroundIntensity',
+        title: t('settingsDarkBackgroundIntensity'),
+        path: joinSettingsPath(personalizationLabel, t('settingsAppBackground')),
+        valueText: t(DARK_BG_INTENSITY_LABEL_KEY[ctx.darkBackgroundIntensity]),
+        keywords: [
+          '深色背景',
+          '深色强度',
+          '背景强度',
+          '深浅',
+          '纯黑',
+          '柔和',
+          '均衡',
+          '深邃',
+          '暗色',
+          '护眼',
+          'oled',
+          'dark background',
+          'dark intensity',
+          'pure black',
+        ],
+      },
+      {
         id: 'chatBackground',
         title: t('settingsChatBackground'),
         path: joinSettingsPath(personalizationLabel, t('settingsAppBackground')),
@@ -389,6 +474,46 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         ],
       },
       {
+        id: 'fontScale',
+        title: t('settingsFontScale'),
+        path: personalizationLabel,
+        valueText: ctx.fontScaleFollowSystem
+          ? t('settingsFontScaleSystemBadge', {
+              percent: Math.round(ctx.effectiveFontScale * 100),
+            })
+          : `${Math.round(ctx.fontScale * 100)}%`,
+        keywords: [
+          '字体缩放',
+          '字体大小',
+          '字号',
+          '缩放',
+          '放大',
+          '缩小',
+          '界面缩放',
+          '布局缩放',
+          'font scale',
+          'font size',
+          'text size',
+          'ui scale',
+          'zoom',
+        ],
+      },
+      {
+        id: 'fontScaleFollowSystem',
+        title: t('settingsFontScaleFollowSystem'),
+        path: joinSettingsPath(personalizationLabel, t('settingsFontScale')),
+        valueText: onOff(ctx.fontScaleFollowSystem),
+        keywords: [
+          '跟随系统字体大小',
+          '跟随系统字体',
+          '系统字体',
+          '自动字号',
+          'follow system font size',
+          'system font',
+          'dynamic type',
+        ],
+      },
+      {
         id: 'liveAvatar',
         title: t('settingsLiveAvatar'),
         path: personalizationLabel,
@@ -401,6 +526,55 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
           '虚拟形象',
           'live avatar',
           'avatar',
+        ],
+      },
+      {
+        id: 'modeHints',
+        title: t('settingsModeHints'),
+        path: personalizationLabel,
+        valueText: onOff(ctx.modeHintsEnabled),
+        keywords: [
+          '模式提示语',
+          '提示语',
+          '模式说明',
+          '快速模式',
+          '专家模式',
+          'rp模式',
+          'mode hints',
+          'hints',
+        ],
+      },
+      {
+        id: 'thinkingChain',
+        title: t('settingsThinkingChain'),
+        path: personalizationLabel,
+        valueText: onOff(ctx.autoCollapseThinking),
+        keywords: [
+          '思考链',
+          '思考过程',
+          '深度思考',
+          '自动收起',
+          '折叠思考',
+          'thinking chain',
+          'reasoning',
+          'auto collapse',
+        ],
+      },
+      {
+        id: 'autoCollapseThinking',
+        title: t('settingsAutoCollapseThinking'),
+        path: joinSettingsPath(personalizationLabel, t('settingsThinkingChain')),
+        valueText: onOff(ctx.autoCollapseThinking),
+        keywords: [
+          '自动收起思考链',
+          '自动收起',
+          '自动折叠',
+          '思考链',
+          '思考过程',
+          '收起思考',
+          'auto collapse',
+          'collapse thinking',
+          'thinking chain',
         ],
       }
     )
@@ -563,6 +737,93 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
   }
 
   items.push(
+    {
+      id: 'chatTools',
+      title: t('settingsTools'),
+      path: chatGroupLabel,
+      keywords: [
+        '工具',
+        '快速模式工具',
+        '内置工具',
+        '阅读链接',
+        '余额查询',
+        '功能文档',
+        '像素画',
+        '云端生图',
+        '精准长度',
+        '全局模式',
+        '渲染界面美化',
+        'HTML',
+        'tools',
+        'fast tools',
+      ],
+    },
+    {
+      id: 'toolReadLink',
+      title: t('settingsToolReadLink'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolReadLinkEnabled),
+      keywords: ['阅读链接', '网页链接', '读取网页', 'read link', 'read url', 'url', 'link'],
+    },
+    {
+      id: 'toolCurrentTime',
+      title: t('settingsToolCurrentTime'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolCurrentTimeEnabled),
+      keywords: ['时间工具', '当前时间', '设备时间', '时区', 'current time', 'local time', 'time zone'],
+    },
+    {
+      id: 'toolBalance',
+      title: t('settingsToolBalance'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolBalanceEnabled),
+      keywords: ['账户余额查询', '余额查询', 'api 余额', '余额', 'balance', 'credit'],
+    },
+    {
+      id: 'toolAppGuide',
+      title: t('settingsToolAppGuide'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolAppGuideEnabled),
+      keywords: ['应用功能文档', '功能文档', '使用说明', 'app guide', 'feature guide', 'help'],
+    },
+    {
+      id: 'toolDrawImage',
+      title: t('settingsToolDrawImage'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolDrawImageEnabled),
+      keywords: ['像素画', '本地绘图', '本地画图', 'pixel art', 'draw image', 'pixel-art'],
+    },
+    {
+      id: 'toolImageGeneration',
+      title: t('settingsToolImageGeneration'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolImageGenerationEnabled),
+      keywords: ['云端生图', '生成图片', '文生图', '图生图', '画图', 'cloud image', 'image generation'],
+    },
+    {
+      id: 'toolWritingLength',
+      title: t('settingsToolWritingLength'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.toolWritingLengthEnabled),
+      keywords: ['写作精准长度', '精准长度', '精确字数', '字数校验', 'writing length', 'exact length'],
+    },
+    {
+      id: 'toolRenderHtml',
+      title: t('settingsToolRenderHtml'),
+      path: globalToolsPath,
+      valueText: onOff(ctx.toolRenderHtmlEnabled),
+      keywords: [
+        '渲染界面美化',
+        '渲染html',
+        'html美化',
+        '界面美化',
+        '状态栏',
+        '全局模式',
+        'html',
+        'render html',
+        'ui styling',
+      ],
+    },
     {
       id: 'locale',
       title: t('settingsLocalePreference'),

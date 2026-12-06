@@ -15,7 +15,7 @@ import {
   setSessionMode,
   useChatStore,
 } from '../../services/chat/store.js'
-import { setChatMode } from '../../services/settings.js'
+import { setChatMode, useSettings } from '../../services/settings.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import {
   IMAGE_GENERATION_TOOL,
@@ -43,12 +43,70 @@ import styles from './AssistantMessage.module.css'
 
 const TOP_UP_URL = 'https://platform.deepseek.com/top_up'
 
+const AssistantMessageBottom = memo(function AssistantMessageBottom({
+  sessionId,
+  message,
+  isLast,
+  copyText,
+  responseText,
+  refused,
+  versions,
+  onSelectVersion,
+}: {
+  sessionId: string
+  message: AssistantMessageType
+  isLast: boolean
+  copyText?: string
+  responseText: string
+  refused: boolean
+  versions: MessageVersions
+  onSelectVersion: SelectMessageVersion
+}) {
+  const t = useTranslate()
+  const busy = useChatStore((state) => Object.hasOwn(state.streaming, sessionId))
+  return (
+    <div className={styles.bottom}>
+      <BranchSwitcher versions={versions} disabled={busy} onSelect={onSelectVersion} />
+      <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
+        {copyText ? <CopyButton text={copyText} /> : null}
+        {responseText && !refused ? (
+          <ReadAloudButton messageId={message.id} text={responseText} />
+        ) : null}
+        <IconButton
+          className={styles.regenerateButton}
+          icon={<IconRefreshOutline16 />}
+          tooltip={t('regenerate')}
+          tooltipPlacement="bottom"
+          disabled={busy || refused}
+          onClick={() => {
+            stopReadAloud()
+            regenerateReply(sessionId, message.id)
+          }}
+        />
+      </div>
+      {isLast && canContinueReply(message) ? (
+        <Button
+          variant="outlined"
+          size="s"
+          className={styles.continueButton}
+          disabled={busy}
+          onClick={() => {
+            stopReadAloud()
+            continueReply(sessionId, message.id)
+          }}
+        >
+          {t('continueGenerating')}
+        </Button>
+      ) : null}
+    </div>
+  )
+})
+
 export const AssistantMessage = memo(function AssistantMessage({
   sessionId,
   message,
   isLast,
   streaming,
-  busy,
   readOnly,
   versions,
   onSelectVersion,
@@ -57,12 +115,12 @@ export const AssistantMessage = memo(function AssistantMessage({
   message: AssistantMessageType
   isLast: boolean
   streaming: boolean
-  busy: boolean
   readOnly: boolean
   versions: MessageVersions
   onSelectVersion: SelectMessageVersion
 }) {
   const t = useTranslate()
+  const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   const sessionMode = useChatStore((state) => state.sessionCache[sessionId]?.mode ?? 'fast')
   const compacting = useChatStore(
     (state) => __BETA__ && streaming && state.rpCompacting[sessionId] === message.id
@@ -160,6 +218,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           cacheKey={message.id}
           disableLink={false}
           sources={view.sources}
+          renderHtml={toolRenderHtmlEnabled}
         />
       ) : null}
       {!refused && view.finalImages.length > 0
@@ -235,8 +294,10 @@ export const AssistantMessage = memo(function AssistantMessage({
                 <button
                   type="button"
                   className={styles.noticeAction}
-                  disabled={busy}
                   onClick={() => {
+                    if (useChatStore.getState().streaming[sessionId]) {
+                      return
+                    }
                     setSessionMode(sessionId, 'rp')
                     setChatMode('rp')
                     stopReadAloud()
@@ -265,40 +326,16 @@ export const AssistantMessage = memo(function AssistantMessage({
         </div>
       ) : null}
       {streaming || readOnly ? null : (
-        <div className={styles.bottom}>
-          <BranchSwitcher versions={versions} disabled={busy} onSelect={onSelectVersion} />
-          <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
-            {copyText ? <CopyButton text={copyText} /> : null}
-            {responseText && !refused ? (
-              <ReadAloudButton messageId={message.id} text={responseText} />
-            ) : null}
-            <IconButton
-              className={styles.regenerateButton}
-              icon={<IconRefreshOutline16 />}
-              tooltip={t('regenerate')}
-              tooltipPlacement="bottom"
-              disabled={busy || refused}
-              onClick={() => {
-                stopReadAloud()
-                regenerateReply(sessionId, message.id)
-              }}
-            />
-          </div>
-          {isLast && canContinueReply(message) ? (
-            <Button
-              variant="outlined"
-              size="s"
-              className={styles.continueButton}
-              disabled={busy}
-              onClick={() => {
-                stopReadAloud()
-                continueReply(sessionId, message.id)
-              }}
-            >
-              {t('continueGenerating')}
-            </Button>
-          ) : null}
-        </div>
+        <AssistantMessageBottom
+          sessionId={sessionId}
+          message={message}
+          isLast={isLast}
+          copyText={copyText}
+          responseText={responseText}
+          refused={refused}
+          versions={versions}
+          onSelectVersion={onSelectVersion}
+        />
       )}
     </div>
   )

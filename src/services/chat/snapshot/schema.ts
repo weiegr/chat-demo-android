@@ -394,6 +394,7 @@ const session = shape(
     rootMessageId: nullable(id),
     mode: oneOf('fast', 'expert', 'rp'),
     origin: oneOf('chat', 'live'),
+    pinned: boolean,
     liveMemory: shape({ enabled: boolean }, { sourceId: id }),
     memoryRestore: shape(memoryState, { processed: array(id) }),
   }

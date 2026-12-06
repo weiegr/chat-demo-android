@@ -95,6 +95,23 @@ const checkRevision = (actual: number, expected: number) => {
   }
 }
 
+/** 在原只读事务中按主键翻页，所有存储仍属于同一个快照。 */
+const collectStore = async <T extends { id: string }>(
+  store: { getAll(range?: IDBKeyRange, count?: number): Promise<T[]> },
+  add: (record: T) => void
+) => {
+  const batchSize = 32
+  let range: IDBKeyRange | undefined
+  while (true) {
+    const batch = await store.getAll(range, batchSize)
+    batch.forEach(add)
+    if (batch.length < batchSize) {
+      return
+    }
+    range = IDBKeyRange.lowerBound(batch[batch.length - 1].id, true)
+  }
+}
+
 const collectEntries = async (date: Date) => {
   await Promise.all([flushSnapshotSessions(), waitForPortableWrites()])
   const tx = (await db.getDB()).transaction(
@@ -119,21 +136,17 @@ const collectEntries = async (date: Date) => {
       if (profile) {
         add({ kind: 'profile', profile })
       }
-      for await (const { value } of tx.objectStore('sessions')) {
-        add({ kind: 'session', session: value })
-      }
-      for await (const { value } of tx.objectStore('memorySources')) {
-        add({ kind: 'source', source: value })
-      }
-      for await (const { value } of tx.objectStore('files')) {
-        add({ kind: 'file', file: value })
-      }
-      for await (const { value } of tx.objectStore('customBackgrounds')) {
-        add({ kind: 'background', background: value })
-      }
-      for await (const { value } of tx.objectStore('customAvatarSets')) {
-        add({ kind: 'avatar', avatar: value })
-      }
+      await collectStore(tx.objectStore('sessions'), (session) => add({ kind: 'session', session }))
+      await collectStore(tx.objectStore('memorySources'), (source) =>
+        add({ kind: 'source', source })
+      )
+      await collectStore(tx.objectStore('files'), (file) => add({ kind: 'file', file }))
+      await collectStore(tx.objectStore('customBackgrounds'), (background) =>
+        add({ kind: 'background', background })
+      )
+      await collectStore(tx.objectStore('customAvatarSets'), (avatar) =>
+        add({ kind: 'avatar', avatar })
+      )
     })(),
     tx.done,
   ])

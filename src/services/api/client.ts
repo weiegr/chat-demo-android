@@ -26,6 +26,8 @@ export type ApiErrorKind =
   | 'network'
   /** 流在 message_stop 之前结束 */
   | 'interrupted'
+  /** OCR 已开始，错误通过 HTTP 200 的 JSON 响应体返回 */
+  | 'ocr'
   /** 响应不符合协议（如非 SSE 响应） */
   | 'protocol'
 
@@ -44,7 +46,7 @@ export class ApiError extends Error {
   }
 }
 
-const isErrorBody = (value: unknown): value is ApiErrorBody =>
+export const isErrorBody = (value: unknown): value is ApiErrorBody =>
   typeof value === 'object' &&
   value !== null &&
   'error' in value &&
@@ -96,7 +98,7 @@ export const request = async (url: string, init: RequestInit): Promise<Response>
 const anthropicHeaders = (apiKey: string, beta: boolean): Record<string, string> => ({
   // DeepSeek 兼容接口的鉴权方式，也可使用 Authorization: Bearer。
   'x-api-key': apiKey,
-  // Files API 和通过 file_id 引用图片时必传；纯文本聊天无需携带。
+  // Files API 和通过 file_id 引用附件时必传。
   ...(beta ? { 'anthropic-beta': FILES_BETA } : {}),
 })
 
@@ -113,7 +115,6 @@ export const verifyApiKey = async (apiKey: string, signal?: AbortSignal): Promis
 /**
  * POST /anthropic/v1/files 上传附件（不设过期时间，会话里的历史附件一直可用）。
  * purpose 为 null 时不传该字段（图片）；purpose 必须排在 file 之前。
- * 图片会先归一化成服务端能解码的格式；forceReencode 用于服务端判定数据损坏后的补传。
  */
 export const uploadFile = async (
   apiKey: string,
@@ -151,7 +152,10 @@ const hasFile = (body: CreateMessageRequest) =>
   body.messages.some(
     (message) =>
       typeof message.content !== 'string' &&
-      message.content.some((block) => block.type === 'image' || block.type === 'document')
+      message.content.some(
+        (block) =>
+          (block.type === 'image' || block.type === 'document') && block.source.type === 'file'
+      )
   )
 
 /**

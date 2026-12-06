@@ -337,7 +337,7 @@ const trackFallbackTool = async <T>(
   }
 }
 
-/** The extra routing request is limited to providers that rejected the combined tools. */
+/** Plan history recall separately when the main request cannot offer client memory tools. */
 export const recallWithFallback = async (
   turn: MemoryToolTurn,
   question: string,

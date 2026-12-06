@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { useAnchoredPosition, useDismiss, type Align } from './anchored.js'
 import styles from './Menu.module.css'
@@ -11,6 +11,9 @@ export type MenuOption = {
   danger?: boolean
   onSelect: () => void
 }
+
+let openMenuCount = 0
+export const hasOpenMenu = () => openMenuCount > 0
 
 /** 点击或长按触发的悬浮菜单；支持受控显隐、外部锚点及防穿透透明遮罩 */
 export const Menu = ({
@@ -45,6 +48,15 @@ export const Menu = ({
 }) => {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen
+  useEffect(() => {
+    if (!open) {
+      return
+    }
+    openMenuCount += 1
+    return () => {
+      openMenuCount -= 1
+    }
+  }, [open])
   const backdropArmedRef = useRef(false)
   const changeOpen = (next: boolean) => {
     if (!next) {

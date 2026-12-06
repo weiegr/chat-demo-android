@@ -48,55 +48,6 @@
     -webkit-backdrop-filter: blur(16px) saturate(1.45);
     backdrop-filter: blur(16px) saturate(1.45);
   }
-
-  /* RP 整界面模型选择：文本框呈现通透磨砂玻璃质感，并随下半区留白/品牌蓝平滑调整高光与投影 */
-  [data-rp-stage-open='true'] & {
-    border-color: transparent;
-    background: rgba(255, 255, 255, 0.58);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.88),
-      inset 0 0 0 1px rgba(57, 100, 254, 0.14),
-      0 8px 24px rgba(15, 23, 42, 0.08),
-      0 1px 3px rgba(15, 23, 42, 0.04);
-    -webkit-backdrop-filter: blur(20px) saturate(1.6);
-    backdrop-filter: blur(20px) saturate(1.6);
-    transition:
-      background-color 0.28s ease,
-      box-shadow 0.28s ease;
-  }
-
-  [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-    background: rgba(255, 255, 255, 0.52);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.84),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.56),
-      0 10px 30px rgba(16, 38, 126, 0.24),
-      0 2px 6px rgba(16, 38, 126, 0.12);
-    -webkit-backdrop-filter: blur(22px) saturate(1.7);
-    backdrop-filter: blur(22px) saturate(1.7);
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'] & {
-    border-color: transparent;
-    background: rgba(24, 28, 40, 0.56);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.18),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-      0 8px 26px rgba(0, 0, 0, 0.36);
-    -webkit-backdrop-filter: blur(20px) saturate(1.5);
-    backdrop-filter: blur(20px) saturate(1.5);
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-    background: rgba(16, 20, 32, 0.54);
-    box-shadow:
-      inset 0 1px 0 rgba(255, 255, 255, 0.26),
-      inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-      0 10px 30px rgba(0, 0, 0, 0.42),
-      0 2px 6px rgba(0, 0, 0, 0.24);
-    -webkit-backdrop-filter: blur(22px) saturate(1.55);
-    backdrop-filter: blur(22px) saturate(1.55);
-  }
 }
 
 .session {
@@ -117,6 +68,10 @@
   [data-ds-dark-theme] & {
     box-shadow: none;
   }
+}
+
+.voiceActive {
+  cursor: default;
 }
 
 .editing {
@@ -459,19 +414,9 @@
     color: rgba(249, 250, 251, 0.68);
     opacity: 1;
   }
-
-  [data-rp-stage-open='true'] &::placeholder {
-    color: rgba(15, 23, 42, 0.56);
-    opacity: 1;
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'] &::placeholder {
-    color: rgba(241, 245, 249, 0.66);
-    opacity: 1;
-  }
 }
 
-/* 录音中由频谱接管第一行，隐藏正文但保留高度 */
+/* 保留光标位置与原输入区尺寸，按住说话层覆盖文本框。 */
 .textareaHidden {
   visibility: hidden;
 }
@@ -530,6 +475,25 @@
   gap: 8px;
   margin-top: 4px;
   padding: 12px;
+}
+
+.voiceActive {
+  .textareaWrapper {
+    min-height: 64px;
+  }
+
+  .functionRow {
+    margin-top: 0;
+    padding: 12px;
+  }
+}
+
+@media not all and (min-width: 768px) {
+  .voiceActive {
+    .textareaWrapper {
+      min-height: 45px;
+    }
+  }
 }
 
 .toggles {
@@ -656,16 +620,6 @@
     --toggle-border: rgba(255, 255, 255, 0.18);
   }
 
-  [data-rp-stage-open='true'] & {
-    --toggle-border: rgba(15, 23, 42, 0.14);
-    background-color: rgba(255, 255, 255, 0.26);
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'] & {
-    --toggle-border: rgba(255, 255, 255, 0.18);
-    background-color: rgba(255, 255, 255, 0.06);
-  }
-
   svg {
     display: block;
     flex-shrink: 0;
@@ -714,16 +668,6 @@
     [data-ds-dark-theme] [data-chat-bg='true'] & {
       --toggle-border: rgba(103, 158, 254, 0.56);
       background-color: rgba(86, 134, 254, 0.18);
-    }
-
-    [data-rp-stage-open='true'] & {
-      --toggle-border: rgba(57, 100, 254, 0.45);
-      background-color: rgba(57, 100, 254, 0.14);
-    }
-
-    [data-ds-dark-theme] [data-rp-stage-open='true'] & {
-      --toggle-border: rgba(103, 158, 254, 0.56);
-      background-color: rgba(86, 134, 254, 0.22);
     }
 
     @media (hover: hover) {
@@ -815,29 +759,26 @@
 }
 
 .attachPanel {
-  display: grid;
-  grid-template-rows: 0fr;
+  height: 0;
+  overflow: hidden;
   margin-inline: -12px;
   pointer-events: none;
   visibility: hidden;
   transition:
-    grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
     visibility 0s linear 0.24s;
 
   &.attachPanelOpen {
-    grid-template-rows: 1fr;
+    height: var(--attach-content-height, 0px);
     pointer-events: auto;
     visibility: visible;
     transition:
-      grid-template-rows 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
       visibility 0s linear 0s;
   }
 
   &.attachPanelToIme {
-    display: grid;
-    grid-template-rows: minmax(0, 1fr);
     height: var(--attach-start-h, 0px);
-    overflow: hidden;
     pointer-events: none;
     visibility: visible;
     transition: none;
@@ -868,21 +809,11 @@
   }
 }
 
-.attachPanelClip {
-  min-height: 0;
-  overflow: hidden;
-}
-
-.attachPanelToIme .attachPanelClip {
-  height: 100%;
-}
-
 /* 外层不加 transform/opacity，避免创建 Backdrop Root 阻断内部磨砂卡片采样底层舞台而发灰 */
 .attachPanelInner {
   padding: 10px 12px 0;
 
-  [data-chat-bg='true'] &,
-  [data-rp-stage-open='true'] & {
+  [data-chat-bg='true'] & {
     padding-bottom: 12px;
   }
 }
@@ -934,14 +865,6 @@
   font-size: 12px;
   line-height: 17px;
   color: var(--dsw-alias-label-secondary);
-
-  [data-rp-stage-open='true'] & {
-    color: rgba(15, 23, 42, 0.78);
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'] & {
-    color: rgba(241, 245, 249, 0.84);
-  }
 }
 
 .permissionButton {
@@ -975,19 +898,16 @@
   color: var(--dsw-alias-label-secondary);
   transition: color 0.28s ease;
 
-  [data-chat-bg='true'] &,
-  [data-rp-stage-open='true'] & {
+  [data-chat-bg='true'] & {
     color: var(--dsw-alias-label-primary);
-  }
-
-  [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-    color: var(--dsw-static-neutral-bluish-00);
   }
 }
 
 .recentPhotosBar {
   display: flex;
   gap: 8px;
+  box-sizing: border-box;
+  min-height: 70px;
   overflow-x: auto;
   padding-bottom: 2px;
   -webkit-overflow-scrolling: touch;
@@ -1001,6 +921,7 @@
 .recentPhoto {
   position: relative;
   flex-shrink: 0;
+  box-sizing: border-box;
   width: 68px;
   height: 68px;
   padding: 0;
@@ -1013,26 +934,6 @@
     transform 0.14s ease,
     border-color 0.28s ease,
     box-shadow 0.28s ease;
-
-  [data-rp-stage-open='true'] & {
-    border-color: rgba(57, 100, 254, 0.16);
-    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.08);
-  }
-
-  [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-    border-color: rgba(255, 255, 255, 0.36);
-    box-shadow: 0 4px 12px rgba(16, 38, 126, 0.22);
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'] & {
-    border-color: rgba(255, 255, 255, 0.16);
-    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.32);
-  }
-
-  [data-ds-dark-theme] [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-    border-color: rgba(255, 255, 255, 0.26);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.38);
-  }
 
   img {
     display: block;
@@ -1051,10 +952,6 @@
 
   &.recentPhotoSelected {
     border: 2px solid var(--dsw-alias-brand-primary);
-
-    [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-      border-color: var(--dsw-static-neutral-bluish-00);
-    }
   }
 }
 
@@ -1090,13 +987,68 @@
 }
 
 .attachGrid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  display: flex;
+  align-items: stretch;
+  width: 100%;
 }
 
-.attachGridFourColumns {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.attachGrid > .attachCard {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.attachGrid > .attachCard + .attachCard {
+  margin-left: 10px;
+}
+
+/* 切换模式增减第 4 张附件卡时的弹性伸缩槽：仅过渡 flex-grow 与间距，静止态零 Backdrop Root 隔离 */
+.attachTrailingSlot {
+  display: flex;
+  flex: 1 1 0%;
+  box-sizing: border-box;
+  min-width: 0;
+  margin-left: 10px;
+  transition:
+    flex-grow 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.attachTrailingSlotHidden {
+  flex-grow: 0;
+  margin-left: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.attachTrailingInner {
+  display: flex;
+  flex: 1 1 auto;
+  box-sizing: border-box;
+  min-width: 0;
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  transition:
+    opacity 0.2s ease-out 0.06s,
+    transform 0.26s cubic-bezier(0.22, 1, 0.36, 1) 0.04s,
+    visibility 0s linear 0s;
+
+  & > .attachCard {
+    flex: 1 1 0%;
+    width: 100%;
+    min-width: 0;
+  }
+}
+
+.attachTrailingSlotHidden .attachTrailingInner {
+  opacity: 0;
+  transform: translate3d(8px, 0, 0) scale(0.9);
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity 0.12s ease-out,
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 0s linear 0.2s;
 }
 
 .attachCard {
@@ -1104,6 +1056,7 @@
   flex-direction: column;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   gap: 6px;
   min-height: 76px;
   padding: 12px 8px;
@@ -1150,22 +1103,6 @@
     [data-ds-dark-theme] [data-chat-bg='true'] & {
       background-color: rgba(38, 42, 54, 0.54);
     }
-
-    [data-rp-stage-open='true'] & {
-      background-color: rgba(255, 255, 255, 0.82);
-    }
-
-    [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-      background-color: rgba(255, 255, 255, 0.66);
-    }
-
-    [data-ds-dark-theme] [data-rp-stage-open='true'] & {
-      background-color: rgba(38, 44, 60, 0.68);
-    }
-
-    [data-ds-dark-theme] [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] & {
-      background-color: rgba(28, 34, 50, 0.68);
-    }
   }
 
   &:disabled {
@@ -1180,55 +1117,6 @@
 .attachPanel:not(.attachPanelOpen):not(.attachPanelToIme) .attachCard {
   opacity: 0;
   transform: translateY(14px);
-}
-
-/* RP 整界面模型选择：授权提示条与附件卡片共享通透磨砂玻璃质感，并将外阴影控制在裁切留白内避免形成灰块 */
-[data-rp-stage-open='true'] .permissionBanner,
-[data-rp-stage-open='true'] .attachCard {
-  border-color: transparent;
-  background-color: rgba(255, 255, 255, 0.68);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 0 0 1px rgba(57, 100, 254, 0.12),
-    0 3px 10px rgba(15, 23, 42, 0.045),
-    0 1px 2px rgba(15, 23, 42, 0.03);
-  -webkit-backdrop-filter: blur(20px) saturate(1.6);
-  backdrop-filter: blur(20px) saturate(1.6);
-}
-
-[data-rp-stage-open='true'][data-rp-stage-bottom='blue'] .permissionBanner,
-[data-rp-stage-open='true'][data-rp-stage-bottom='blue'] .attachCard {
-  background-color: rgba(255, 255, 255, 0.48);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.54),
-    0 4px 11px rgba(16, 38, 126, 0.16),
-    0 1px 2px rgba(16, 38, 126, 0.08);
-  -webkit-backdrop-filter: blur(22px) saturate(1.7);
-  backdrop-filter: blur(22px) saturate(1.7);
-}
-
-[data-ds-dark-theme] [data-rp-stage-open='true'] .permissionBanner,
-[data-ds-dark-theme] [data-rp-stage-open='true'] .attachCard {
-  border-color: transparent;
-  background-color: rgba(24, 28, 40, 0.56);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.18),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-    0 4px 11px rgba(0, 0, 0, 0.26);
-  -webkit-backdrop-filter: blur(20px) saturate(1.5);
-  backdrop-filter: blur(20px) saturate(1.5);
-}
-
-[data-ds-dark-theme] [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] .permissionBanner,
-[data-ds-dark-theme] [data-rp-stage-open='true'][data-rp-stage-bottom='blue'] .attachCard {
-  background-color: rgba(16, 20, 32, 0.48);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.18),
-    0 4px 11px rgba(0, 0, 0, 0.3);
-  -webkit-backdrop-filter: blur(22px) saturate(1.55);
-  backdrop-filter: blur(22px) saturate(1.55);
 }
 
 .attachCardIcon {
@@ -1246,16 +1134,87 @@
 }
 
 .attachCardLabel {
+  max-width: 100%;
+  white-space: nowrap;
   font-size: 13px;
   line-height: 18px;
   font-weight: 500;
   color: var(--dsw-alias-label-primary);
 }
 
+/* 第 1 张附件卡在「视频 / 拍照」间切换时的微位移交叉淡入淡出 */
+.attachSwapStack {
+  display: inline-grid;
+  place-items: center;
+}
+
+.attachSwapItem {
+  grid-area: 1 / 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.attachSwapActive {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.attachSwapExitUp {
+  opacity: 0;
+  transform: translate3d(0, -5px, 0) scale(0.88);
+  pointer-events: none;
+}
+
+.attachSwapExitDown {
+  opacity: 0;
+  transform: translate3d(0, 5px, 0) scale(0.88);
+  pointer-events: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .attachPanel,
+  .attachPanel.attachPanelOpen,
+  .attachTrailingSlot,
+  .attachTrailingInner,
+  .attachSwapItem,
   .searchToggleSlot,
   .searchToggleClip,
   .searchLabelText {
     transition: none;
   }
+}
+
+[data-perf-tier='low'] [data-chat-bg='true'] .wrapper,
+[data-perf-tier='low'] [data-chat-bg='true'] .permissionBanner,
+[data-perf-tier='low'] [data-chat-bg='true'] .attachCard {
+  background: rgba(255, 255, 255, 0.88);
+  background-color: rgba(255, 255, 255, 0.88);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-perf-tier='low'] [data-ds-dark-theme] [data-chat-bg='true'] .wrapper,
+[data-perf-tier='low'] [data-ds-dark-theme] [data-chat-bg='true'] .permissionBanner,
+[data-perf-tier='low'] [data-ds-dark-theme] [data-chat-bg='true'] .attachCard {
+  background: rgba(22, 24, 32, 0.9);
+  background-color: rgba(22, 24, 32, 0.9);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+[data-perf-tier='low'] .attachPanel,
+[data-perf-tier='low'] .attachPanel.attachPanelOpen {
+  transition-duration: 0.16s, 0s;
+}
+
+[data-perf-tier='low'] .permissionBanner,
+[data-perf-tier='low'] .attachCard {
+  transition:
+    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.12s ease-out,
+    background-color 0.16s ease;
 }

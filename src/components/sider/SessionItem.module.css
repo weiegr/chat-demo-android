@@ -28,13 +28,149 @@
   }
 
   @media (hover: hover) {
-    &:not(.active):hover {
+    &:not(.active):not(.selectionItem):hover {
       background-color: var(--dsw-specific-sidebar-nav-item-hover);
     }
 
     &:hover .action {
       display: flex;
     }
+  }
+}
+
+.selectionItem {
+  padding-inline-end: 37px;
+}
+
+.selectionItemExiting {
+  pointer-events: none;
+}
+
+.selectionInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  opacity: 0;
+
+  &:checked + .selectionMark {
+    border-color: var(--dsw-alias-brand-primary);
+    background-color: var(--dsw-alias-brand-primary);
+    color: var(--dsw-alias-label-primary-foreground);
+
+    svg {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  &:focus-visible + .selectionMark {
+    outline: 2px solid var(--dsw-alias-brand-primary);
+    outline-offset: 2px;
+  }
+}
+
+.selectionMark {
+  position: absolute;
+  inset-inline-start: 10px;
+  top: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  overflow: hidden;
+  border: 1.5px solid var(--dsw-alias-label-tertiary);
+  border-radius: 50%;
+  color: var(--dsw-alias-label-primary-foreground);
+  transform: translate3d(0, -50%, 0);
+  transition:
+    border-color 0.16s ease,
+    background-color 0.16s ease;
+
+  svg {
+    display: block;
+    width: 12px;
+    height: 12px;
+    opacity: 0;
+    transform: scale(0.55);
+    transition:
+      opacity 0.14s ease,
+      transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+.selectionTitle {
+  transform: translate3d(31px, 0, 0);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .selectionMarkEntering {
+    will-change: transform, opacity;
+    animation: selectionMarkIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .selectionMarkExiting {
+    will-change: transform, opacity;
+    animation: selectionMarkOut 0.14s ease-out forwards;
+  }
+
+  .selectionTitleEntering {
+    will-change: transform;
+    animation: selectionTitleIn 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .selectionTitleExiting {
+    will-change: transform;
+    animation: selectionTitleOut 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+}
+
+@keyframes selectionMarkIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, -50%, 0) scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+}
+
+@keyframes selectionMarkOut {
+  from {
+    opacity: 1;
+    transform: translate3d(0, -50%, 0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translate3d(-10px, -50%, 0) scale(0.55);
+  }
+}
+
+@keyframes selectionTitleIn {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(31px, 0, 0);
+  }
+}
+
+@keyframes selectionTitleOut {
+  from {
+    transform: translate3d(31px, 0, 0);
+  }
+  to {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .selectionMark,
+  .selectionMark svg {
+    transition: none;
   }
 }
 
@@ -97,6 +233,14 @@
     padding: 11px 6px 11px 12px;
     border-radius: 16px;
     font-size: 16px;
+  }
+
+  .selectionItem {
+    padding-inline-end: 37px;
+  }
+
+  .selectionMark {
+    inset-inline-start: 12px;
   }
 
   .title {

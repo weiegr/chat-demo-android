@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { createId } from '../utils/id.js'
-import { getDB, getPortableRevision } from './chat/db.js'
+import { getDB, getPortableRevision, reportStorageError } from './chat/db.js'
 import {
   PORTABLE_AVATAR_KEY,
   readPortableMedia,
@@ -103,7 +103,15 @@ export const isValidStoredLiveAvatarSet = (
   )
 }
 
-export const refreshLiveAvatars = (records: StoredLiveAvatarSet[]): void => {
+export const refreshLiveAvatars = (
+  records: StoredLiveAvatarSet[] | undefined,
+  saved = readStoredSelectedId()
+): void => {
+  if (records === undefined) {
+    // 启动仅恢复选择，进入 Live 或形象设置时再读取图库。
+    useLiveAvatar.setState({ selectedId: saved })
+    return
+  }
   const previous = useLiveAvatar.getState().customs
   storedRecordsCache.clear()
   const customs = records
@@ -113,7 +121,6 @@ export const refreshLiveAvatars = (records: StoredLiveAvatarSet[]): void => {
       return toSet(record)
     })
     .sort((a, b) => a.createdAt - b.createdAt)
-  const saved = readStoredSelectedId()
   const selectedId = customs.some((item) => item.id === saved) ? saved : null
   useLiveAvatar.setState({ ready: true, customs, selectedId })
   previous.forEach(revokeSetUrls)
@@ -124,14 +131,17 @@ export const initLiveAvatars = (): Promise<void> => {
   if (useLiveAvatar.getState().ready) {
     return Promise.resolve()
   }
-  return (initPromise ??= readPortableMedia('customAvatarSets').then(
-    (records) => {
-      if (!useLiveAvatar.getState().ready) {
-        refreshLiveAvatars(records)
+  return (initPromise ??= readPortableMedia('customAvatarSets')
+    .then((records) => {
+      const { ready, selectedId } = useLiveAvatar.getState()
+      if (!ready) {
+        refreshLiveAvatars(records, selectedId)
       }
-    },
-    () => useLiveAvatar.setState({ ready: true })
-  ))
+    })
+    .catch(reportStorageError('read live avatars'))
+    .finally(() => {
+      initPromise = undefined
+    }))
 }
 
 /** 选择 Live 形象：传入 null 切回默认形象，传入自定义组 ID 启用对应形象组 */

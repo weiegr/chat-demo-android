@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type { TranslationKey } from '../../i18n/index.js'
 import type { ChatMode } from '../../services/settings.js'
 import {
+  IconBoltFill16,
   IconBoltOutline16,
   IconDiamondFill16,
   IconDiamondOutline16,
@@ -23,7 +24,7 @@ export const CHAT_MODE_OPTIONS: readonly ChatModeMeta[] = [
     labelKey: 'chatModeFast',
     titleKey: 'welcomeModeTitleFast',
     hintKey: 'chatModeFastHint',
-    icon: <IconBoltOutline16 />,
+    icon: <IconBoltFill16 />,
     outlineIcon: <IconBoltOutline16 />,
   },
   {

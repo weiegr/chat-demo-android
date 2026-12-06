@@ -1,4 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useFontScale } from '../../app/fontScale.js'
+import { isLowPerfTier } from '../../app/perfTier.js'
 import {
   getImeMotionState,
   getLastKnownImeRaiseCss,
@@ -6,9 +8,11 @@ import {
   subscribeImeMotion,
 } from '../../app/imeMotion.js'
 import { useTranslate } from '../../i18n/index.js'
-import { groupSessions } from '../../services/chat/sessionGroups.js'
+import { groupSessions, PINNED_SESSION_GROUP } from '../../services/chat/sessionGroups.js'
 import { useChatStore } from '../../services/chat/store.js'
 import type { SessionSummary } from '../../services/chat/types.js'
+import { IconButton } from '../base/IconButton.js'
+import { IconChevronDownOutline14, IconSelectListOutline16 } from '../base/icons.js'
 import { dismissKeyboard } from './mobileSiderState.js'
 import { SessionItem } from './SessionItem.js'
 import styles from './Sider.module.css'
@@ -41,14 +45,54 @@ const prefersReducedMotion = () =>
 
 const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3)
 
+const PIN_EASING = 'cubic-bezier(0.22, 1, 0.36, 1)'
+const PIN_COLLAPSE_MS = 250
+const PIN_REORDER_MS = 260
+const PIN_HERO_MS = 320
+
+interface LayoutSnapshot {
+  rowTops: Map<string, number>
+  sectionTops: Map<string, number>
+  pinnedIds: Set<string>
+  dividerTop: number | null
+  scrollTop: number
+  rowHeight: number
+  headerHeight: number
+  pinnedCollapsed: boolean
+}
+
+const clearAnimatedStyles = (el: HTMLElement | null | undefined) => {
+  if (!el) {
+    return
+  }
+  el.style.transition = ''
+  el.style.transform = ''
+  el.style.opacity = ''
+  el.style.clipPath = ''
+  el.style.willChange = ''
+  el.style.zIndex = ''
+}
+
 export const SessionList = memo(function SessionList({
   mobile,
   floatingBottom = false,
   onDelete,
+  onManage,
+  onTogglePin,
+  onToggleSelected,
+  selectedIds,
+  selectionPhase,
+  selectionPending,
 }: {
   mobile: boolean
   floatingBottom?: boolean
   onDelete: (session: SessionSummary) => void
+  onManage: (initialId?: string) => void
+  onTogglePin: (session: SessionSummary) => void
+  onToggleSelected: (id: string) => void
+  selectedIds: ReadonlySet<string> | null
+  selectionPhase: 'idle' | 'entering' | 'open' | 'exiting'
+  selectionPending: boolean
 }) {
   const t = useTranslate()
   const sessions = useChatStore((state) => state.sessions)
@@ -58,26 +102,54 @@ export const SessionList = memo(function SessionList({
   const imeSpacerRef = useRef<HTMLDivElement>(null)
   const commitEditingRef = useRef<(() => void) | null>(null)
   const [now, setNow] = useState(Date.now)
-  const [scrollTop, setScrollTop] = useState(0)
+  const [scroll, setScroll] = useState({ top: 0, sectionKey: '', stuck: false })
+  const [pinnedCollapsed, setPinnedCollapsed] = useState(false)
+  const [pinCollapsePhase, setPinCollapsePhase] = useState<'collapsing' | 'expanding' | null>(null)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [editingId, setEditingId] = useState<string | null>(null)
-  const rowHeight = mobile ? 44 : 40
-  const headerHeight = mobile ? 30 : 22
+  const fontScale = useFontScale()
+  const sectionPadding = SECTION_PADDING * fontScale
+  const sectionGap = SECTION_GAP * fontScale
+  const rowHeight = (mobile ? 44 : 40) * fontScale
+  const headerHeight = (mobile ? 30 : 22) * fontScale
+  const dividerOffset = 7 * fontScale
+  const visualCollapsed = pinnedCollapsed || pinCollapsePhase === 'collapsing'
 
+  const groups = useMemo(() => groupSessions(sessions, now, t), [sessions, now, t])
   const sections = useMemo(() => {
     let end = 0
-    return groupSessions(sessions, now, t).map((group, index) => {
-      const top = end + (index === 0 ? 0 : SECTION_GAP)
-      const rowsTop = top + SECTION_PADDING + headerHeight
-      end = rowsTop + group.sessions.length * rowHeight
-      return { ...group, top, rowsTop, end }
+    return groups.map((group, index) => {
+      const collapsed = group.key === PINNED_SESSION_GROUP && pinnedCollapsed
+      const top = end + (index === 0 ? 0 : sectionGap)
+      const rowsTop = top + sectionPadding + headerHeight
+      end = rowsTop + (collapsed ? 0 : group.sessions.length * rowHeight)
+      return { ...group, collapsed, top, rowsTop, end }
     })
-  }, [sessions, now, t, headerHeight, rowHeight])
+  }, [groups, headerHeight, rowHeight, pinnedCollapsed, sectionGap, sectionPadding])
+  const sectionsRef = useRef(sections)
+  sectionsRef.current = sections
   const totalHeight = sections.at(-1)?.end ?? 0
+  const hasPinnedSessions = sections[0]?.key === PINNED_SESSION_GROUP
+
+  useEffect(() => {
+    if (!hasPinnedSessions) {
+      setPinnedCollapsed(false)
+      setPinCollapsePhase(null)
+    }
+  }, [hasPinnedSessions])
+
+  useEffect(() => {
+    if (selectedIds !== null) {
+      setEditingId(null)
+    }
+  }, [selectedIds])
 
   const editingPosition = useMemo(() => {
     if (editingId !== null) {
       for (const section of sections) {
+        if (section.collapsed) {
+          continue
+        }
         const index = section.sessions.findIndex((session) => session.id === editingId)
         if (index !== -1) {
           const rowTop = section.rowsTop + index * rowHeight
@@ -98,12 +170,34 @@ export const SessionList = memo(function SessionList({
   totalHeightRef.current = totalHeight
   const headerHeightRef = useRef(headerHeight)
   headerHeightRef.current = headerHeight
+  const fontScaleRef = useRef(fontScale)
+  fontScaleRef.current = fontScale
+  const sectionPaddingRef = useRef(sectionPadding)
+  sectionPaddingRef.current = sectionPadding
+
+  const rowElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
+  const headerElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
+  const sectionElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
+  const pinnedRowsClipRef = useRef<HTMLDivElement | null>(null)
+  const pinnedRowsCurtainRef = useRef<HTMLDivElement | null>(null)
+  const pinnedRowsRef = useRef<HTMLDivElement | null>(null)
+  const pinnedDividerRef = useRef<HTMLDivElement | null>(null)
+  const prevSnapshotRef = useRef<LayoutSnapshot | null>(null)
+  const prevCollapsePhaseRef = useRef<'collapsing' | 'expanding' | null>(null)
+  const pinCollapseTimerRef = useRef(0)
+  const pinCollapseListenerCleanupRef = useRef<(() => void) | null>(null)
+  const pinCollapseScrollOffsetRef = useRef(0)
+  const pinAnimHeightRef = useRef(0)
+  const flipTimerRef = useRef(0)
 
   const imePadRef = useRef(0)
   const smoothScrollRafRef = useRef(0)
   const userTouchedRef = useRef(false)
   const hadImeVisibleRef = useRef(false)
   const cleanupTimerRef = useRef(0)
+  const scrollIdleTimerRef = useRef(0)
+  const scrollRafRef = useRef(0)
+  const pendingScrollTopRef = useRef(0)
   const outsideTapRef = useRef<{ pointerId: number; x: number; y: number; moved: boolean } | null>(
     null
   )
@@ -136,7 +230,17 @@ export const SessionList = memo(function SessionList({
 
   const updateScrollTop = useCallback(
     (top: number) => {
-      setScrollTop(Math.floor(top / rowHeight) * rowHeight)
+      const currentSections = sectionsRef.current
+      const section = currentSections.find(({ end }) => end > top) ?? currentSections.at(-1)
+      const sectionKey = section?.key ?? ''
+      const rowTop = Math.floor(top / rowHeight) * rowHeight
+      const stuck =
+        section !== undefined && !section.collapsed && top > section.top + sectionPaddingRef.current
+      setScroll((previous) =>
+        previous.top === rowTop && previous.sectionKey === sectionKey && previous.stuck === stuck
+          ? previous
+          : { top: rowTop, sectionKey, stuck }
+      )
     },
     [rowHeight]
   )
@@ -218,7 +322,7 @@ export const SessionList = memo(function SessionList({
       raise > 0.5
         ? Math.min(keyboardTop - EDIT_IME_GAP, listRect.bottom - LIST_BOTTOM_FADE_GUARD)
         : listRect.bottom - LIST_BOTTOM_FADE_GUARD
-    const headerClearance = headerHeightRef.current + 8
+    const headerClearance = headerHeightRef.current + 8 * fontScaleRef.current
     const topGuardMax = Math.max(0, bounds.rowTop - headerClearance)
 
     // 若当前行已位于顶部吸顶分组标题后面，优先把它拉回安全顶沿下方
@@ -287,6 +391,509 @@ export const SessionList = memo(function SessionList({
     window.addEventListener('resize', measure)
     return () => window.removeEventListener('resize', measure)
   }, [updateScrollTop])
+
+  useLayoutEffect(() => {
+    updateScrollTop(listRef.current?.scrollTop ?? 0)
+  }, [sections, updateScrollTop])
+
+  const clearFlipAnimations = useCallback(() => {
+    window.clearTimeout(flipTimerRef.current)
+    flipTimerRef.current = 0
+    for (const el of rowElsRef.current.values()) {
+      el.removeAttribute('data-pin-moving')
+      clearAnimatedStyles(el)
+    }
+    for (const el of headerElsRef.current.values()) {
+      clearAnimatedStyles(el)
+    }
+    clearAnimatedStyles(pinnedDividerRef.current)
+  }, [])
+
+  const cancelCollapseEndWatchers = useCallback(() => {
+    window.clearTimeout(pinCollapseTimerRef.current)
+    pinCollapseTimerRef.current = 0
+    pinCollapseListenerCleanupRef.current?.()
+    pinCollapseListenerCleanupRef.current = null
+  }, [])
+
+  const clearCollapseAnimations = useCallback(() => {
+    cancelCollapseEndWatchers()
+    if (pinnedRowsClipRef.current) {
+      pinnedRowsClipRef.current.style.overflow = ''
+    }
+    if (pinnedRowsCurtainRef.current) {
+      pinnedRowsCurtainRef.current.style.overflow = ''
+    }
+    clearAnimatedStyles(pinnedRowsClipRef.current)
+    clearAnimatedStyles(pinnedRowsCurtainRef.current)
+    clearAnimatedStyles(pinnedRowsRef.current)
+    clearAnimatedStyles(pinnedDividerRef.current)
+    for (const el of sectionElsRef.current.values()) {
+      clearAnimatedStyles(el)
+    }
+  }, [cancelCollapseEndWatchers])
+
+  // 置顶分组折叠/展开手风琴动画：FLIP 倒推终态 + 纯 GPU 反向平移裁剪（零 clip-path 重绘、原子无闪烁收尾）
+  useLayoutEffect(() => {
+    const prevPhase = prevCollapsePhaseRef.current
+    prevCollapsePhaseRef.current = pinCollapsePhase
+    if (pinCollapsePhase === null) {
+      if (prevPhase !== null) {
+        clearCollapseAnimations()
+        pinCollapseScrollOffsetRef.current = 0
+      }
+      return
+    }
+    if (pinCollapsePhase === prevPhase) {
+      return
+    }
+    const pinnedSection = sections[0]?.key === PINNED_SESSION_GROUP ? sections[0] : null
+    if (!pinnedSection || prefersReducedMotion()) {
+      cancelCollapseEndWatchers()
+      pinCollapseScrollOffsetRef.current = 0
+      if (pinCollapsePhase === 'collapsing') {
+        setPinnedCollapsed(true)
+      }
+      setPinCollapsePhase(null)
+      return
+    }
+    const visualH = pinAnimHeightRef.current
+    if (visualH <= 0) {
+      cancelCollapseEndWatchers()
+      pinCollapseScrollOffsetRef.current = 0
+      if (pinCollapsePhase === 'collapsing') {
+        setPinnedCollapsed(true)
+      }
+      setPinCollapsePhase(null)
+      return
+    }
+
+    clearFlipAnimations()
+    clearCollapseAnimations()
+
+    const clip = pinnedRowsClipRef.current
+    const curtain = pinnedRowsCurtainRef.current
+    const rows = pinnedRowsRef.current
+    const divider = pinnedDividerRef.current
+    const slideShift = Math.min(visualH * 0.22, 20)
+    const otherSections: HTMLDivElement[] = []
+    for (const [key, el] of sectionElsRef.current) {
+      if (key !== PINNED_SESSION_GROUP) {
+        otherSections.push(el)
+      }
+    }
+
+    const primaryEl = otherSections[0] ?? curtain ?? rows
+    const attachEndListener = (onComplete: () => void) => {
+      let finished = false
+      const finish = () => {
+        if (finished) {
+          return
+        }
+        finished = true
+        onComplete()
+      }
+      if (primaryEl) {
+        const onTransitionEnd = (event: TransitionEvent) => {
+          if (event.target === primaryEl && event.propertyName === 'transform') {
+            finish()
+          }
+        }
+        primaryEl.addEventListener('transitionend', onTransitionEnd)
+        pinCollapseListenerCleanupRef.current = () => {
+          primaryEl.removeEventListener('transitionend', onTransitionEnd)
+        }
+      }
+      pinCollapseTimerRef.current = window.setTimeout(finish, PIN_COLLAPSE_MS + 60)
+    }
+
+    if (pinCollapsePhase === 'collapsing') {
+      const scrollOffset = pinCollapseScrollOffsetRef.current
+      if (scrollOffset > 0 && listRef.current && listRef.current.scrollTop !== 0) {
+        window.cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = 0
+        pendingScrollTopRef.current = 0
+        listRef.current.scrollTop = 0
+        updateScrollTop(0)
+      }
+
+      if (clip) {
+        clip.style.overflow = 'hidden'
+      }
+      if (curtain) {
+        curtain.style.overflow = 'hidden'
+        curtain.style.transform = 'translate3d(0, 0, 0)'
+        curtain.style.willChange = 'transform'
+      }
+      if (rows) {
+        rows.style.transform = `translate3d(0, -${scrollOffset}px, 0)`
+        rows.style.opacity = '1'
+        rows.style.willChange = 'transform, opacity'
+      }
+      if (divider) {
+        divider.style.transform = 'translate3d(0, 0, 0)'
+        divider.style.opacity = '1'
+        divider.style.willChange = 'transform, opacity'
+      }
+      for (const sec of otherSections) {
+        sec.style.transform = `translate3d(0, ${visualH}px, 0)`
+      }
+
+      void listRef.current?.offsetHeight
+
+      const transitionMove = `transform ${PIN_COLLAPSE_MS}ms ${PIN_EASING}`
+      const transitionRows = `transform ${PIN_COLLAPSE_MS}ms ${PIN_EASING}, opacity ${Math.round(PIN_COLLAPSE_MS * 0.68)}ms ease-out`
+      const transitionFadeMove = `transform ${PIN_COLLAPSE_MS}ms ${PIN_EASING}, opacity ${Math.round(PIN_COLLAPSE_MS * 0.72)}ms ease-out`
+
+      if (curtain) {
+        curtain.style.transition = transitionMove
+        curtain.style.transform = `translate3d(0, -${visualH}px, 0)`
+      }
+      if (rows) {
+        rows.style.transition = transitionRows
+        rows.style.transform = `translate3d(0, ${visualH - scrollOffset - slideShift}px, 0)`
+        rows.style.opacity = '0'
+      }
+      if (divider) {
+        divider.style.transition = transitionFadeMove
+        divider.style.transform = `translate3d(0, -${visualH}px, 0)`
+        divider.style.opacity = '0'
+      }
+      for (const sec of otherSections) {
+        sec.style.transition = transitionMove
+        sec.style.transform = 'translate3d(0, 0, 0)'
+      }
+
+      attachEndListener(() => {
+        cancelCollapseEndWatchers()
+        setPinCollapsePhase(null)
+      })
+      return
+    }
+
+    // pinCollapsePhase === 'expanding'
+    if (clip) {
+      clip.style.overflow = 'hidden'
+    }
+    if (curtain) {
+      curtain.style.overflow = 'hidden'
+      curtain.style.transform = `translate3d(0, -${visualH}px, 0)`
+      curtain.style.willChange = 'transform'
+    }
+    if (rows) {
+      rows.style.transform = `translate3d(0, ${visualH - slideShift}px, 0)`
+      rows.style.opacity = '0'
+      rows.style.willChange = 'transform, opacity'
+    }
+    if (divider) {
+      divider.style.transform = `translate3d(0, -${visualH}px, 0)`
+      divider.style.opacity = '0'
+      divider.style.willChange = 'transform, opacity'
+    }
+    for (const sec of otherSections) {
+      sec.style.transform = `translate3d(0, -${visualH}px, 0)`
+    }
+
+    void listRef.current?.offsetHeight
+
+    const transitionMove = `transform ${PIN_COLLAPSE_MS}ms ${PIN_EASING}`
+    const transitionFadeMove = `transform ${PIN_COLLAPSE_MS}ms ${PIN_EASING}, opacity ${Math.round(PIN_COLLAPSE_MS * 0.85)}ms ease-out`
+
+    if (curtain) {
+      curtain.style.transition = transitionMove
+      curtain.style.transform = 'translate3d(0, 0, 0)'
+    }
+    if (rows) {
+      rows.style.transition = transitionFadeMove
+      rows.style.transform = 'translate3d(0, 0, 0)'
+      rows.style.opacity = '1'
+    }
+    if (divider) {
+      divider.style.transition = transitionFadeMove
+      divider.style.transform = 'translate3d(0, 0, 0)'
+      divider.style.opacity = '1'
+    }
+    for (const sec of otherSections) {
+      sec.style.transition = transitionMove
+      sec.style.transform = 'translate3d(0, 0, 0)'
+    }
+
+    attachEndListener(() => {
+      cancelCollapseEndWatchers()
+      setPinCollapsePhase(null)
+    })
+  }, [
+    pinCollapsePhase,
+    sections,
+    cancelCollapseEndWatchers,
+    clearCollapseAnimations,
+    clearFlipAnimations,
+    updateScrollTop,
+  ])
+
+  // 置顶/取消置顶列表重排 FLIP 动画（纯内存前后快照对比，仅作用于叶子行、标题和分割线）
+  useLayoutEffect(() => {
+    const nextRowTops = new Map<string, number>()
+    const nextSectionTops = new Map<string, number>()
+    const nextPinnedIds = new Set<string>()
+    let nextDividerTop: number | null = null
+
+    for (const section of sections) {
+      nextSectionTops.set(section.key, section.top)
+      if (section.key === PINNED_SESSION_GROUP) {
+        for (const session of section.sessions) {
+          nextPinnedIds.add(session.id)
+        }
+        if (!section.collapsed && sections.length > 1) {
+          nextDividerTop = section.end + dividerOffset
+        }
+      }
+      if (!section.collapsed) {
+        section.sessions.forEach((session, idx) => {
+          nextRowTops.set(session.id, section.rowsTop + idx * rowHeight)
+        })
+      }
+    }
+
+    const nextScrollTop = listRef.current?.scrollTop ?? 0
+    const nextSnapshot: LayoutSnapshot = {
+      rowTops: nextRowTops,
+      sectionTops: nextSectionTops,
+      pinnedIds: nextPinnedIds,
+      dividerTop: nextDividerTop,
+      scrollTop: nextScrollTop,
+      rowHeight,
+      headerHeight,
+      pinnedCollapsed,
+    }
+
+    const prev = prevSnapshotRef.current
+    prevSnapshotRef.current = nextSnapshot
+
+    if (
+      !prev ||
+      prev.rowHeight !== rowHeight ||
+      prev.headerHeight !== headerHeight ||
+      prefersReducedMotion()
+    ) {
+      return
+    }
+
+    const addedIds: string[] = []
+    const removedIds: string[] = []
+    for (const id of nextPinnedIds) {
+      if (!prev.pinnedIds.has(id)) {
+        addedIds.push(id)
+      }
+    }
+    for (const id of prev.pinnedIds) {
+      if (!nextPinnedIds.has(id)) {
+        removedIds.push(id)
+      }
+    }
+
+    if (addedIds.length === 0 && removedIds.length === 0) {
+      return
+    }
+
+    // 若之前在展开/折叠动画过程中发生了置顶数据变更，先复位折叠态内联样式
+    if (pinCollapseTimerRef.current || pinCollapseListenerCleanupRef.current) {
+      clearCollapseAnimations()
+      pinCollapseScrollOffsetRef.current = 0
+      setPinCollapsePhase(null)
+    }
+
+    // 在置顶分组折叠状态下新置顶了对话：自动丝滑展开
+    if (prev.pinnedCollapsed && pinnedCollapsed && addedIds.length > 0) {
+      const pinnedSection = sections[0]?.key === PINNED_SESSION_GROUP ? sections[0] : null
+      if (pinnedSection) {
+        const rowsH = pinnedSection.sessions.length * rowHeight
+        pinAnimHeightRef.current = Math.min(rowsH, Math.max(viewportHeight, 360))
+        setPinnedCollapsed(false)
+        setPinCollapsePhase('expanding')
+        return
+      }
+    }
+
+    clearFlipAnimations()
+
+    const changedSet = new Set<string>([...addedIds, ...removedIds])
+    const maxShift = Math.max(viewportHeight, 480)
+    const maxHeroRange = Math.max(viewportHeight * 1.15, 520)
+
+    type AnimatedTask = {
+      el: HTMLElement
+      transition: string
+      endTransform: string
+      endOpacity?: string
+      isHero?: boolean
+    }
+    const tasks: AnimatedTask[] = []
+
+    for (const [id, el] of rowElsRef.current) {
+      const nextAbsTop = nextRowTops.get(id)
+      if (nextAbsTop === undefined) {
+        continue
+      }
+      const prevAbsTop = prev.rowTops.get(id)
+      const isHero = changedSet.has(id)
+
+      if (isHero) {
+        el.style.zIndex = '15'
+        el.setAttribute('data-pin-moving', 'true')
+
+        if (prevAbsTop !== undefined) {
+          const rawDy = prevAbsTop - prev.scrollTop - (nextAbsTop - nextScrollTop)
+          if (Math.abs(rawDy) <= maxHeroRange) {
+            if (Math.abs(rawDy) >= 0.5) {
+              el.style.transform = `translate3d(0, ${rawDy}px, 0) scale(1.015)`
+            } else {
+              el.style.transform = 'translate3d(0, 0, 0) scale(1.015)'
+            }
+            el.style.willChange = 'transform'
+            tasks.push({
+              el,
+              transition: `transform ${PIN_HERO_MS}ms ${PIN_EASING}`,
+              endTransform: 'translate3d(0, 0, 0) scale(1)',
+              isHero: true,
+            })
+          } else {
+            const sign = rawDy >= 0 ? 1 : -1
+            el.style.transform = `translate3d(0, ${sign * 72}px, 0) scale(0.985)`
+            el.style.opacity = '0'
+            el.style.willChange = 'transform, opacity'
+            tasks.push({
+              el,
+              transition: `transform 280ms ${PIN_EASING}, opacity 220ms ease-out`,
+              endTransform: 'translate3d(0, 0, 0) scale(1)',
+              endOpacity: '1',
+              isHero: true,
+            })
+          }
+        } else {
+          // 折叠状态下取消置顶、或者原本在可视区外的新增置顶项
+          const fromTop = addedIds.includes(id) ? 36 : -48
+          el.style.transform = `translate3d(0, ${fromTop}px, 0) scale(0.985)`
+          el.style.opacity = '0'
+          el.style.willChange = 'transform, opacity'
+          tasks.push({
+            el,
+            transition: `transform 280ms ${PIN_EASING}, opacity 220ms ease-out`,
+            endTransform: 'translate3d(0, 0, 0) scale(1)',
+            endOpacity: '1',
+            isHero: true,
+          })
+        }
+        continue
+      }
+
+      if (prevAbsTop === undefined) {
+        continue
+      }
+      const rawDy = prevAbsTop - prev.scrollTop - (nextAbsTop - nextScrollTop)
+      if (Math.abs(rawDy) < 0.5) {
+        continue
+      }
+      const dy = Math.max(-maxShift, Math.min(maxShift, rawDy))
+      el.style.transform = `translate3d(0, ${dy}px, 0)`
+      el.style.willChange = 'transform'
+      tasks.push({
+        el,
+        transition: `transform ${PIN_REORDER_MS}ms ${PIN_EASING}`,
+        endTransform: 'translate3d(0, 0, 0)',
+      })
+    }
+
+    for (const [key, headerEl] of headerElsRef.current) {
+      const nextSecTop = nextSectionTops.get(key)
+      if (nextSecTop === undefined) {
+        continue
+      }
+      const prevSecTop = prev.sectionTops.get(key)
+      if (prevSecTop === undefined) {
+        headerEl.style.transform = 'translate3d(0, -8px, 0)'
+        headerEl.style.opacity = '0'
+        headerEl.style.willChange = 'transform, opacity'
+        tasks.push({
+          el: headerEl,
+          transition: `transform 240ms ${PIN_EASING}, opacity 200ms ease-out`,
+          endTransform: 'translate3d(0, 0, 0)',
+          endOpacity: '1',
+        })
+        continue
+      }
+      const prevVisual = Math.max(0, prevSecTop - prev.scrollTop)
+      const nextVisual = Math.max(0, nextSecTop - nextScrollTop)
+      const rawDy = prevVisual - nextVisual
+      if (Math.abs(rawDy) < 0.5) {
+        continue
+      }
+      const dy = Math.max(-maxShift, Math.min(maxShift, rawDy))
+      headerEl.style.transform = `translate3d(0, ${dy}px, 0)`
+      headerEl.style.willChange = 'transform'
+      tasks.push({
+        el: headerEl,
+        transition: `transform ${PIN_REORDER_MS}ms ${PIN_EASING}`,
+        endTransform: 'translate3d(0, 0, 0)',
+      })
+    }
+
+    const dividerEl = pinnedDividerRef.current
+    if (dividerEl && nextDividerTop !== null) {
+      if (prev.dividerTop === null) {
+        dividerEl.style.opacity = '0'
+        dividerEl.style.willChange = 'opacity'
+        tasks.push({
+          el: dividerEl,
+          transition: 'opacity 220ms ease-out',
+          endTransform: '',
+          endOpacity: '1',
+        })
+      } else {
+        const rawDy = prev.dividerTop - prev.scrollTop - (nextDividerTop - nextScrollTop)
+        if (Math.abs(rawDy) >= 0.5) {
+          const dy = Math.max(-maxShift, Math.min(maxShift, rawDy))
+          dividerEl.style.transform = `translate3d(0, ${dy}px, 0)`
+          dividerEl.style.willChange = 'transform'
+          tasks.push({
+            el: dividerEl,
+            transition: `transform ${PIN_REORDER_MS}ms ${PIN_EASING}`,
+            endTransform: 'translate3d(0, 0, 0)',
+          })
+        }
+      }
+    }
+
+    if (tasks.length === 0) {
+      return
+    }
+
+    void listRef.current?.offsetHeight
+
+    for (const task of tasks) {
+      task.el.style.transition = task.transition
+      if (task.endTransform) {
+        task.el.style.transform = task.endTransform
+      }
+      if (task.endOpacity !== undefined) {
+        task.el.style.opacity = task.endOpacity
+      }
+    }
+
+    flipTimerRef.current = window.setTimeout(() => {
+      flipTimerRef.current = 0
+      clearFlipAnimations()
+    }, PIN_HERO_MS + 60)
+  }, [
+    sections,
+    rowHeight,
+    headerHeight,
+    dividerOffset,
+    pinnedCollapsed,
+    viewportHeight,
+    clearCollapseAnimations,
+    clearFlipAnimations,
+  ])
 
   // Android 原生软键盘逐帧联动：键盘升起时跟手把下方重命名行托至键盘上方，收起时平滑回落零闪跳
   useEffect(() => {
@@ -530,7 +1137,7 @@ export const SessionList = memo(function SessionList({
         vvBottom - EDIT_IME_GAP,
         listRect.bottom - LIST_BOTTOM_FADE_GUARD
       )
-      const headerClearance = headerHeightRef.current + 8
+      const headerClearance = headerHeightRef.current + 8 * fontScaleRef.current
       const topGuardMax = Math.max(0, bounds.rowTop - headerClearance)
       const neededScrollTop = bounds.rowBottom - (visibleBottom - listRect.top)
       const target =
@@ -563,10 +1170,103 @@ export const SessionList = memo(function SessionList({
     () => () => {
       window.clearTimeout(swallowResetTimerRef.current)
       window.clearTimeout(cleanupTimerRef.current)
+      window.clearTimeout(scrollIdleTimerRef.current)
+      window.cancelAnimationFrame(scrollRafRef.current)
+      window.clearTimeout(pinCollapseTimerRef.current)
+      pinCollapseListenerCleanupRef.current?.()
+      pinCollapseListenerCleanupRef.current = null
+      window.clearTimeout(flipTimerRef.current)
       cancelSmoothScroll()
     },
     [cancelSmoothScroll]
   )
+
+  const handleTogglePinnedCollapsed = useCallback(() => {
+    const pinnedSection = sectionsRef.current[0]
+    if (!pinnedSection || pinnedSection.key !== PINNED_SESSION_GROUP) {
+      return
+    }
+    cancelSmoothScroll()
+    const list = listRef.current
+    const currentScrollTop = list?.scrollTop ?? 0
+    const rowsH = pinnedSection.sessions.length * rowHeight
+    const resetListScrollTop = () => {
+      if (list && currentScrollTop > 0) {
+        window.cancelAnimationFrame(scrollRafRef.current)
+        scrollRafRef.current = 0
+        pendingScrollTopRef.current = 0
+        list.scrollTop = 0
+        updateScrollTop(0)
+      }
+    }
+    if (prefersReducedMotion() || rowsH <= 0) {
+      if (pinCollapsePhase === null) {
+        clearCollapseAnimations()
+      } else {
+        cancelCollapseEndWatchers()
+      }
+      pinCollapseScrollOffsetRef.current = 0
+      setPinCollapsePhase(null)
+      setPinnedCollapsed((collapsed) => !collapsed)
+      return
+    }
+    const maxAnimH = Math.max(viewportHeight, 360)
+    // 若正在折叠中被用户再次点击，立即反转回展开状态（不提前清样式，由新周期 useLayoutEffect 原子接管）
+    if (pinCollapsePhase === 'collapsing') {
+      cancelCollapseEndWatchers()
+      pinCollapseScrollOffsetRef.current = 0
+      pinAnimHeightRef.current = Math.min(rowsH, maxAnimH)
+      setPinnedCollapsed(false)
+      setPinCollapsePhase('expanding')
+      return
+    }
+    // 若正在展开中被用户再次点击，立即反转回收起状态（不提前清样式，由新周期 useLayoutEffect 原子接管）
+    if (pinCollapsePhase === 'expanding') {
+      cancelCollapseEndWatchers()
+      const visibleRowsH = Math.max(0, rowsH - currentScrollTop)
+      if (visibleRowsH <= 0) {
+        resetListScrollTop()
+        pinCollapseScrollOffsetRef.current = 0
+        setPinnedCollapsed(true)
+        setPinCollapsePhase(null)
+        return
+      }
+      pinCollapseScrollOffsetRef.current = currentScrollTop
+      pinAnimHeightRef.current = Math.min(visibleRowsH, maxAnimH)
+      setPinnedCollapsed(true)
+      setPinCollapsePhase('collapsing')
+      return
+    }
+    if (pinnedCollapsed) {
+      resetListScrollTop()
+      pinCollapseScrollOffsetRef.current = 0
+      pinAnimHeightRef.current = Math.min(rowsH, maxAnimH)
+      setPinnedCollapsed(false)
+      setPinCollapsePhase('expanding')
+    } else {
+      const visibleRowsH = Math.max(0, rowsH - currentScrollTop)
+      if (visibleRowsH <= 0) {
+        resetListScrollTop()
+        pinCollapseScrollOffsetRef.current = 0
+        setPinnedCollapsed(true)
+        setPinCollapsePhase(null)
+        return
+      }
+      pinCollapseScrollOffsetRef.current = currentScrollTop
+      pinAnimHeightRef.current = Math.min(visibleRowsH, maxAnimH)
+      setPinnedCollapsed(true)
+      setPinCollapsePhase('collapsing')
+    }
+  }, [
+    cancelCollapseEndWatchers,
+    cancelSmoothScroll,
+    clearCollapseAnimations,
+    pinCollapsePhase,
+    pinnedCollapsed,
+    rowHeight,
+    updateScrollTop,
+    viewportHeight,
+  ])
 
   const startEditing = useCallback((id: string) => {
     setEditingId(id)
@@ -577,7 +1277,7 @@ export const SessionList = memo(function SessionList({
   }, [])
 
   const overscan = OVERSCAN_ROWS * rowHeight
-  const top = Math.min(scrollTop, Math.max(0, totalHeight - viewportHeight))
+  const top = Math.min(scroll.top, Math.max(0, totalHeight - viewportHeight))
   const from = Math.max(0, top - overscan)
   const to = top + viewportHeight + overscan
 
@@ -586,7 +1286,25 @@ export const SessionList = memo(function SessionList({
       <div
         ref={listRef}
         className={styles.list}
-        onScroll={(event) => updateScrollTop(event.currentTarget.scrollTop)}
+        onScroll={(event) => {
+          const list = event.currentTarget
+          pendingScrollTopRef.current = list.scrollTop
+          if (!scrollRafRef.current) {
+            scrollRafRef.current = window.requestAnimationFrame(() => {
+              scrollRafRef.current = 0
+              updateScrollTop(pendingScrollTopRef.current)
+            })
+          }
+          if (!isLowPerfTier()) {
+            if (!list.hasAttribute('data-scrolling')) {
+              list.setAttribute('data-scrolling', '')
+            }
+            window.clearTimeout(scrollIdleTimerRef.current)
+            scrollIdleTimerRef.current = window.setTimeout(() => {
+              list.removeAttribute('data-scrolling')
+            }, 90)
+          }
+        }}
         onWheel={() => {
           if (editingIdRef.current !== null) {
             userTouchedRef.current = true
@@ -653,6 +1371,8 @@ export const SessionList = memo(function SessionList({
       >
         <div className={styles.listTrack} style={{ height: totalHeight }}>
           {sections.map((section) => {
+            const pinned = section.key === PINNED_SESSION_GROUP
+            const current = scroll.sectionKey === section.key
             const visible = section.top < to && section.end > from
             const editing = editingPosition?.section === section ? editingPosition.index : -1
             if (!visible && editing === -1) {
@@ -666,8 +1386,17 @@ export const SessionList = memo(function SessionList({
             const renderRow = (session: SessionSummary, index: number) => (
               <div
                 key={session.id}
+                ref={(el) => {
+                  if (el) {
+                    rowElsRef.current.set(session.id, el)
+                  } else {
+                    rowElsRef.current.delete(session.id)
+                  }
+                }}
                 className={styles.sessionRow}
-                style={{ top: section.rowsTop - section.top + index * rowHeight }}
+                style={{
+                  top: (pinned ? 0 : section.rowsTop - section.top) + index * rowHeight,
+                }}
               >
                 <SessionItem
                   session={session}
@@ -676,34 +1405,133 @@ export const SessionList = memo(function SessionList({
                   editing={session.id === editingId}
                   anyEditing={editingId !== null}
                   commitEditingRef={session.id === editingId ? commitEditingRef : undefined}
+                  selected={selectedIds?.has(session.id)}
+                  selectionPhase={selectionPhase}
+                  selectionPending={selectionPending}
+                  onToggleSelected={onToggleSelected}
+                  onTogglePin={onTogglePin}
+                  onManage={onManage}
                   onDelete={onDelete}
                   onStartEditing={startEditing}
                   onEndEditing={endEditing}
                 />
               </div>
             )
-            const rows = visible
-              ? section.sessions
-                  .slice(first, Math.max(first, last))
-                  .map((session, index) => renderRow(session, first + index))
-              : []
+            const keepPinnedRowsForCollapse = pinned && pinCollapsePhase === 'collapsing'
+            const rowFrom = keepPinnedRowsForCollapse
+              ? Math.max(0, Math.floor(pinCollapseScrollOffsetRef.current / rowHeight))
+              : first
+            const rowTo = keepPinnedRowsForCollapse
+              ? Math.min(
+                  section.sessions.length,
+                  Math.ceil(
+                    (pinCollapseScrollOffsetRef.current + pinAnimHeightRef.current) / rowHeight
+                  ) + 1
+                )
+              : last
+            const rows =
+              (visible && !section.collapsed) || keepPinnedRowsForCollapse
+                ? section.sessions
+                    .slice(rowFrom, Math.max(rowFrom, rowTo))
+                    .map((session, index) => renderRow(session, rowFrom + index))
+                : []
             // 滚出可视范围后保留正在重命名的输入框及其 DOM 顺序。
-            if (editing !== -1 && (!visible || editing < first || editing >= last)) {
+            if (editing !== -1 && (!visible || editing < rowFrom || editing >= rowTo)) {
               const row = renderRow(section.sessions[editing], editing)
-              if (editing < first) {
+              if (editing < rowFrom) {
                 rows.unshift(row)
               } else {
                 rows.push(row)
               }
             }
+            const showPinnedDivider =
+              pinned && (!section.collapsed || pinCollapsePhase !== null) && sections.length > 1
+            const pinnedClipHeight =
+              pinned && pinCollapsePhase !== null
+                ? pinAnimHeightRef.current
+                : section.collapsed
+                  ? 0
+                  : section.sessions.length * rowHeight
+            const pinnedDividerTop =
+              keepPinnedRowsForCollapse
+                ? section.rowsTop - section.top + pinAnimHeightRef.current + dividerOffset
+                : section.end - section.top + dividerOffset
             return (
               <div
                 key={section.key}
+                ref={(el) => {
+                  if (el) {
+                    sectionElsRef.current.set(section.key, el)
+                  } else {
+                    sectionElsRef.current.delete(section.key)
+                  }
+                }}
                 className={styles.section}
                 style={{ top: section.top, height: section.end - section.top }}
               >
-                <div className={styles.sectionHeader}>{section.label}</div>
-                {rows}
+                <div
+                  ref={(el) => {
+                    if (el) {
+                      headerElsRef.current.set(section.key, el)
+                    } else {
+                      headerElsRef.current.delete(section.key)
+                    }
+                  }}
+                  className={styles.sectionHeader}
+                  data-stuck={current && scroll.stuck ? 'true' : undefined}
+                >
+                  {pinned ? (
+                    <button
+                      type="button"
+                      className={styles.pinnedSectionToggle}
+                      aria-expanded={!visualCollapsed}
+                      onClick={handleTogglePinnedCollapsed}
+                    >
+                      {visualCollapsed
+                        ? t('sessionHistoryPinnedCount', { count: section.sessions.length })
+                        : section.label}
+                      <IconChevronDownOutline14 />
+                    </button>
+                  ) : (
+                    section.label
+                  )}
+                  {selectedIds === null && current ? (
+                    <IconButton
+                      className={styles.sectionAction}
+                      icon={<IconSelectListOutline16 />}
+                      tooltip={t('managePinnedChats')}
+                      tooltipPlacement="bottom"
+                      disabled={selectionPending}
+                      onClick={() => onManage()}
+                    />
+                  ) : null}
+                </div>
+                {pinned ? (
+                  <div
+                    ref={pinnedRowsClipRef}
+                    className={styles.pinnedRowsClip}
+                    style={{
+                      top: section.rowsTop - section.top,
+                      height: pinnedClipHeight,
+                    }}
+                  >
+                    <div ref={pinnedRowsCurtainRef} className={styles.pinnedRowsCurtain}>
+                      <div ref={pinnedRowsRef} className={styles.pinnedRows}>
+                        {rows}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  rows
+                )}
+                {showPinnedDivider ? (
+                  <div
+                    ref={pinnedDividerRef}
+                    className={styles.pinnedDivider}
+                    aria-hidden="true"
+                    style={{ top: pinnedDividerTop }}
+                  />
+                ) : null}
               </div>
             )
           })}

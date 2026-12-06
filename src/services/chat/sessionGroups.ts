@@ -3,13 +3,19 @@ import { monthKey } from '../../utils/format.js'
 import type { SessionSummary } from './types.js'
 
 const DAY = 86_400_000
+export const PINNED_SESSION_GROUP = 'pinned'
 
 const startOfDay = (time: number) => new Date(time).setHours(0, 0, 0, 0)
 
-/** 分组：今天 / 昨天 / 7 天内 / 30 天内 / 按月 */
+/** 置顶会话单独展示，其余按更新时间分组。 */
 export const groupSessions = (sessions: SessionSummary[], now: number, t = translate) => {
   const groups: { key: string; label: string; sessions: SessionSummary[] }[] = []
+  const pinned: SessionSummary[] = []
   for (const session of sessions) {
+    if (session.pinned) {
+      pinned.push(session)
+      continue
+    }
     const diff = Math.floor((now - startOfDay(session.updatedAt)) / DAY)
     const key =
       diff <= 0
@@ -28,6 +34,9 @@ export const groupSessions = (sessions: SessionSummary[], now: number, t = trans
     } else {
       groups.push({ key: groupKey, label: key ? t(key) : groupKey, sessions: [session] })
     }
+  }
+  if (pinned.length > 0) {
+    groups.unshift({ key: PINNED_SESSION_GROUP, label: t('sessionHistoryPinned'), sessions: pinned })
   }
   return groups
 }

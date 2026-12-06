@@ -1,5 +1,10 @@
 import { create } from 'zustand'
 import type { TranslationMessage } from '../../i18n/index.js'
+import {
+  clearAttachmentImagePreviews,
+  createAttachmentImagePreview,
+  type AttachmentImagePreview,
+} from '../../utils/attachmentImagePreview.js'
 import { createId } from '../../utils/id.js'
 import { isOcrSupportedAttachment } from '../api/ocr.js'
 import {
@@ -23,7 +28,7 @@ export type DraftAttachment = {
   id: string
   file: File
   isImage: boolean
-  previewUrl: string | null
+  preview: AttachmentImagePreview | null
   audio?: { spectrogramId: string; result?: PreparedAudio }
 }
 
@@ -106,16 +111,17 @@ const appendDraftFiles = (
         id: createId(),
         file: file.type === audioType ? file : new File([file], file.name, { type: audioType }),
         isImage: false,
-        previewUrl: null,
+        preview: null,
         audio: { spectrogramId: createId() },
       }
     }
     const image = isImage(resolveMimeType(file))
+    const id = createId()
     return {
-      id: createId(),
+      id,
       file,
       isImage: image,
-      previewUrl: image && !video ? URL.createObjectURL(file) : null,
+      preview: image && !video ? createAttachmentImagePreview(id, file) : null,
     }
   })
   const ids = added.map((item) => item.id)
@@ -322,13 +328,11 @@ export const prepareDraftMessage = (
   return { text, files, video: draft.video, audioPending }
 }
 
-const releaseAttachment = (attachment: DraftAttachment, cancel: boolean) => {
-  if (cancel && !attachment.audio) {
+const discardAttachment = (attachment: DraftAttachment) => {
+  if (!attachment.audio) {
     cancelUpload(attachment.id)
   }
-  if (attachment.previewUrl) {
-    URL.revokeObjectURL(attachment.previewUrl)
-  }
+  attachment.preview?.release()
 }
 
 export const removeDraftAttachment = (sessionId: string | null, attachmentId: string) => {
@@ -340,7 +344,7 @@ export const removeDraftAttachment = (sessionId: string | null, attachmentId: st
   }
   draft.attachments
     .filter((item) => ids.includes(item.id))
-    .forEach((item) => releaseAttachment(item, true))
+    .forEach(discardAttachment)
   updateDraft(sessionId, (draft) => ({
     ...draft,
     video: video?.id === attachmentId ? undefined : draft.video,
@@ -348,10 +352,14 @@ export const removeDraftAttachment = (sessionId: string | null, attachmentId: st
   }))
 }
 
-/** 发送成功后原件与 serverId 已交给会话，释放预览但保留上传完成态。 */
-export const clearSentDraft = (sessionId: string | null) => {
+/** 会话保存期间保留草稿的预览引用，消息气泡可在首帧接过同一个地址。 */
+export const clearSentDraft = (sessionId: string | null, saving: Promise<boolean> | undefined) => {
   const draft = getDraft(sessionId)
-  draft.attachments.forEach((attachment) => releaseAttachment(attachment, false))
+  for (const { preview } of draft.attachments) {
+    if (preview) {
+      void Promise.resolve(saving).then(preview.release, preview.release)
+    }
+  }
   releaseVideoAudioSelection(draft.video?.audioSelectionId)
   updateDraft(sessionId, () => EMPTY_DRAFT)
 }
@@ -359,15 +367,16 @@ export const clearSentDraft = (sessionId: string | null) => {
 /** 删除会话或替换历史成功后，释放尚未发送的草稿及上传任务。 */
 export const clearDraft = (sessionId: string | null) => {
   const draft = getDraft(sessionId)
-  draft.attachments.forEach((attachment) => releaseAttachment(attachment, true))
+  draft.attachments.forEach(discardAttachment)
   releaseVideoAudioSelection(draft.video?.audioSelectionId)
   updateDraft(sessionId, () => EMPTY_DRAFT)
 }
 
 export const clearAllDrafts = () => {
   for (const draft of useDrafts.getState().drafts.values()) {
-    draft.attachments.forEach((attachment) => releaseAttachment(attachment, true))
+    draft.attachments.forEach(discardAttachment)
     releaseVideoAudioSelection(draft.video?.audioSelectionId)
   }
+  clearAttachmentImagePreviews()
   useDrafts.setState({ drafts: new Map() })
 }
