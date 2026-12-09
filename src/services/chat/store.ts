@@ -1,4 +1,5 @@
 import { create } from 'zustand'
+import { isLowRamDevice } from '../../app/perfTier.js'
 import { showToast } from '../../components/base/toastState.js'
 import { translate } from '../../i18n/index.js'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
@@ -150,7 +151,7 @@ import { buildWritingLengthPrompt, resolveWritingLength } from './writingLength.
 import { verifyWritingLength } from './writingLengthRepair.js'
 
 /** 保留最近打开的详情；当前会话、生成中及尚未成功保存的会话不淘汰。 */
-const SESSION_CACHE_LIMIT = 5
+const getSessionCacheLimit = () => (isLowRamDevice() ? 5 : 12)
 /**
  * 请求安全检查级别：RP 模式省略安全参数（保持长上下文纯净）；
  * 其余模式统一使用 low —— high 会拦截定位等正常提问，且定位工具要求 low。
@@ -689,8 +690,9 @@ const touchSession = (id: string) => sessionAccess.set(id, ++accessSequence)
 
 const trimSessionCache = () => {
   const state = get()
+  const limit = getSessionCacheLimit()
   const ids = Object.keys(state.sessionCache)
-  if (ids.length <= SESSION_CACHE_LIMIT) {
+  if (ids.length <= limit) {
     return
   }
   const removable = ids
@@ -702,7 +704,7 @@ const trimSessionCache = () => {
         !deletingSessions.has(id)
     )
     .sort((a, b) => (sessionAccess.get(a) ?? 0) - (sessionAccess.get(b) ?? 0))
-  const evicted = new Set(removable.slice(0, ids.length - SESSION_CACHE_LIMIT))
+  const evicted = new Set(removable.slice(0, ids.length - limit))
   for (const id of evicted) {
     sessionAccess.delete(id)
   }
@@ -927,6 +929,41 @@ export const settleInterrupted = (session: Session): Session => {
   }
 }
 
+let prefetchScheduled = false
+
+const scheduleSessionPrefetch = (epoch: number) => {
+  if (prefetchScheduled || typeof window === 'undefined') {
+    return
+  }
+  prefetchScheduled = true
+  const startPrefetch = async () => {
+    if (epoch !== historyEpoch || get().importingHistory) {
+      return
+    }
+    const limit = getSessionCacheLimit()
+    const remainingSlots = Math.max(0, limit - Object.keys(get().sessionCache).length)
+    const candidates = get()
+      .sessions.filter((item) => !getSession(item.id) && !deletingSessions.has(item.id))
+      .slice(0, Math.min(3, remainingSlots))
+    for (const item of candidates) {
+      if (
+        epoch !== historyEpoch ||
+        get().importingHistory ||
+        Object.keys(get().streaming).length > 0
+      ) {
+        return
+      }
+      await ensureSessionLoaded(item.id)
+      await new Promise<void>((resolve) => setTimeout(resolve, 40))
+    }
+  }
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(() => void startPrefetch(), { timeout: 1500 })
+  } else {
+    setTimeout(() => void startPrefetch(), 800)
+  }
+}
+
 export const initChat = (): Promise<void> => {
   if (get().ready) {
     return Promise.resolve()
@@ -941,6 +978,7 @@ export const initChat = (): Promise<void> => {
       const summaries = await db.loadSessionSummaries()
       if (epoch === historyEpoch) {
         set({ ready: true, sessions: sortSessions(summaries) })
+        scheduleSessionPrefetch(epoch)
       }
     } catch (error) {
       if (epoch === historyEpoch) {
@@ -990,7 +1028,19 @@ export const ensureSessionLoaded = (id: string): Promise<void> => {
       touchSession(id)
       set((state) => ({ sessionCache: { ...state.sessionCache, [id]: session } }))
       if (session !== stored) {
-        persist(id)
+        // 延后回写规范化结果，避免连续切换会话时 readwrite 事务堵住紧随其后的读取
+        unsavedSessions.add(id)
+        const deferredEpoch = epoch
+        setTimeout(() => {
+          if (
+            deferredEpoch === historyEpoch &&
+            !get().importingHistory &&
+            !deletingSessions.has(id) &&
+            getSession(id) === session
+          ) {
+            persist(id)
+          }
+        }, 600)
       }
       trimSessionCache()
     } catch (error) {

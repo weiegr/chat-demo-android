@@ -1,5 +1,5 @@
 import clsx from 'clsx'
-import { memo, useLayoutEffect, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import type { Session } from '../../services/chat/types.js'
@@ -32,7 +32,8 @@ export const SessionView = memo(function SessionView({
   const headerSlotRef = useRef<HTMLDivElement>(null)
   const cameraShortcutRef = useRef<(() => void) | null>(null)
   const scrollToTopRef = useRef<(() => void) | null>(null)
-  const scrollToTop = () => scrollToTopRef.current?.()
+  const scrollToTop = useCallback(() => scrollToTopRef.current?.(), [])
+  const takePhoto = useCallback(() => cameraShortcutRef.current?.(), [])
   const title = session.title || t('untitledChat')
   const mode = session.mode ?? 'fast'
   const modeMeta = getChatModeMeta(mode)
@@ -62,6 +63,19 @@ export const SessionView = memo(function SessionView({
     }
   }, [isMobile])
 
+  const footer = useMemo(
+    () => (
+      <div className={clsx(styles.inputContainer, editing && styles.inputContainerEditing)}>
+        <ChatInput
+          sessionId={session.id}
+          onStartCall={onStartCall}
+          cameraShortcutRef={cameraShortcutRef}
+        />
+      </div>
+    ),
+    [session.id, editing, onStartCall]
+  )
+
   return (
     <div ref={viewRef} className={styles.view}>
       <div ref={headerSlotRef} className={styles.headerSlot}>
@@ -70,7 +84,7 @@ export const SessionView = memo(function SessionView({
             title={title}
             mode={mode}
             memorySession={session}
-            onTakePhoto={() => cameraShortcutRef.current?.()}
+            onTakePhoto={takePhoto}
             onTitleClick={scrollToTop}
           />
         ) : (
@@ -110,15 +124,7 @@ export const SessionView = memo(function SessionView({
         session={session}
         streaming={streaming}
         scrollToTopRef={scrollToTopRef}
-        footer={
-          <div className={clsx(styles.inputContainer, editing && styles.inputContainerEditing)}>
-            <ChatInput
-              sessionId={session.id}
-              onStartCall={onStartCall}
-              cameraShortcutRef={cameraShortcutRef}
-            />
-          </div>
-        }
+        footer={footer}
       />
     </div>
   )

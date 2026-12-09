@@ -4,7 +4,11 @@ import {
   type LiveAvatarState,
   type StoredLiveAvatarSet,
 } from '../../liveAvatar.js'
-import { parsePortablePreferences } from '../../portableData.js'
+import {
+  parsePortablePreferences,
+  snapshot32Preferences,
+  UnsupportedPortablePreferenceError,
+} from '../../portableData.js'
 import type { StoredFile } from '../db.js'
 import { fail } from '../history/errors.js'
 import {
@@ -29,13 +33,17 @@ import {
   readSnapshotSession,
   readSnapshotSource,
   shape,
+  snapshot32Session,
   string,
+  unsupportedSnapshotData,
 } from './schema.js'
 
 export const SNAPSHOT_MANIFEST_PATH = 'abyss_snapshot.json'
 const FOOTER_PATH = 'abyss_snapshot_end.json'
 const FORMAT = 'abyss-snapshot'
 const VERSION = 1
+
+export type SnapshotExportMode = 'full' | 'compatible32'
 
 export type SnapshotRecord =
   | { kind: 'preferences'; values: Record<string, string> }
@@ -68,7 +76,8 @@ const recordPath = (index: number) => `records/${index}`
 /** Each media item stays binary and retains its original size and MIME type. */
 export const snapshotRecordEntries = (
   record: SnapshotRecord,
-  index: number
+  index: number,
+  mode: SnapshotExportMode = 'full'
 ): ArchiveWriteEntry[] => {
   const path = recordPath(index)
   const files: ArchiveWriteEntry[] = []
@@ -79,7 +88,12 @@ export const snapshotRecordEntries = (
   let value
   switch (record.kind) {
     case 'session':
-      value = { session: portableSession(record.session) }
+      value = {
+        session:
+          mode === 'compatible32'
+            ? snapshot32Session(record.session)
+            : portableSession(record.session),
+      }
       break
     case 'file':
       value = { id: record.file.id, data: addBlob('data', record.file.blob) }
@@ -112,9 +126,11 @@ export const snapshotRecordEntries = (
       }
       break
     }
-    case 'preferences':
-      value = { values: readPreferences(record.values) }
+    case 'preferences': {
+      const values = readPreferences(record.values)
+      value = { values: mode === 'compatible32' ? snapshot32Preferences(values) : values }
       break
+    }
     case 'source':
       value = { source: record.source }
       break
@@ -141,7 +157,10 @@ const readJson = async (entry: ArchiveEntry): Promise<unknown> => {
 const readPreferences = (value: unknown): Record<string, string> => {
   try {
     return parsePortablePreferences(value)
-  } catch {
+  } catch (error) {
+    if (error instanceof UnsupportedPortablePreferenceError) {
+      return unsupportedSnapshotData()
+    }
     return invalidSnapshot()
   }
 }
@@ -203,7 +222,7 @@ const readRecord = async (value: unknown, readBlob: ReadBlob): Promise<SnapshotR
         },
       }
     default:
-      return invalidSnapshot()
+      return typeof kind === 'string' ? unsupportedSnapshotData() : invalidSnapshot()
   }
 }
 

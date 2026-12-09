@@ -456,9 +456,12 @@ export const zh = {
   exportInfoTitle: '导出信息',
   snapshotImport: '导入全量快照',
   snapshotExport: '导出全量快照',
+  snapshotExport32: '导出 3.2 兼容快照',
   snapshotImportDescription: '从其他设备上的本应用恢复会话、附件、全局记忆、个人资料和设置。',
   snapshotExportDescription:
     '用于同软件互传，包含会话、附件、像素画、全局记忆、个人资料和设置。API Key 留在本机。',
+  snapshotExport32Description:
+    '供 3.2.x 导入，包含聊天、附件、记忆和个人资料。设置按旧版支持的范围保存，会话置顶状态会省略。',
   snapshotImportConfirmTitle: '导入并覆盖本地数据？',
   snapshotImportConfirmDescription:
     '导入后，文件「{fileName}」中的会话、附件、记忆、个人资料和设置会覆盖本机对应数据。本机已保存的 API Key 会保留。',
@@ -477,6 +480,7 @@ export const zh = {
   snapshotInvalid: '全量快照不完整或已损坏，请重新导出。',
   snapshotWrongFormat: '请选择本应用通过「导出全量快照」生成的 ZIP 文件。',
   snapshotUnsupportedVersion: '当前版本无法读取此快照，请更新应用后重试。',
+  snapshotUnsupportedData: '此快照包含当前版本无法识别的数据，请用导出此快照的版本或更新版本导入。',
   snapshotOfficialRequired: '此文件是本应用的全量快照，请使用「导入全量快照」。',
   snapshotOutdatedTab: '本地数据已在其他页面恢复，请刷新此页面后重试。',
   snapshotTooLarge: '全量快照超出当前支持的 ZIP 大小或条目数。',
@@ -694,7 +698,7 @@ export const zh = {
   settingsThinkingChain: '思考链',
   settingsAutoCollapseThinking: '自动收起思考链',
   settingsAutoCollapseThinkingDesc:
-    '开启后，快速模式、专家模式和 RP 模式下的思考过程在开始输出正文或打开历史对话时会自动收起，点击思考标题可随时展开查看。',
+    '开启后，快速模式、专家模式和 RP 模式下的思考过程在生成时仅展示一小块实时预览区域，开始输出正文、生成结束或打开历史对话时会自动收起；点击思考标题或预览区可随时展开完整内容。',
   settingsTools: '工具',
   settingsToolsDesc: '控制快速模式与全局可用的内置工具和渲染能力。',
   settingsToolGroupFast: '快速模式',

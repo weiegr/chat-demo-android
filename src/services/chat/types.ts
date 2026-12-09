@@ -1,4 +1,4 @@
-import type { TranslationMessage } from '../../i18n/index.js'
+import type { TranslationParams } from '../../i18n/index.js'
 import type { ApiErrorKind } from '../api/client.js'
 import type {
   ChatModel,
@@ -241,7 +241,8 @@ export type AssistantMessage = MessageBranch & {
     kind: ApiErrorKind | 'upload'
     message: string
     status?: number
-    localMessage?: TranslationMessage
+    /** 快照可能来自使用其他文案键的版本，显示时检查是否能翻译。 */
+    localMessage?: { key: string; params?: TranslationParams }
     /** 仅 upload：重新上传是否可能成功（网络、限流、服务端繁忙）；过大、格式不支持为 false */
     retryable?: boolean
   }

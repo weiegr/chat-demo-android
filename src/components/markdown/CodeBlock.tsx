@@ -69,6 +69,47 @@ const CodeInfoRow = ({
   )
 }
 
+const HIGHLIGHT_CACHE_MAX_ENTRIES = 160
+const HIGHLIGHT_CACHE_MAX_CHARS = 1_000_000
+const HIGHLIGHT_MAX_CODE_CHARS = 64_000
+const highlightCache = new Map<string, { html: string; length: number }>()
+let highlightCacheChars = 0
+
+const getCachedHighlight = (key: string): string | undefined => {
+  const hit = highlightCache.get(key)
+  if (!hit) {
+    return undefined
+  }
+  highlightCache.delete(key)
+  highlightCache.set(key, hit)
+  return hit.html
+}
+
+const setCachedHighlight = (key: string, html: string) => {
+  const length = html.length
+  if (length > HIGHLIGHT_MAX_CODE_CHARS * 4) {
+    return
+  }
+  const existing = highlightCache.get(key)
+  if (existing) {
+    highlightCacheChars -= existing.length
+    highlightCache.delete(key)
+  }
+  while (
+    highlightCache.size >= HIGHLIGHT_CACHE_MAX_ENTRIES ||
+    highlightCacheChars + length > HIGHLIGHT_CACHE_MAX_CHARS
+  ) {
+    const oldest = highlightCache.entries().next().value
+    if (!oldest) {
+      break
+    }
+    highlightCache.delete(oldest[0])
+    highlightCacheChars -= oldest[1].length
+  }
+  highlightCache.set(key, { html, length })
+  highlightCacheChars += length
+}
+
 /** 代码块：语言包按需加载，不支持或尚未加载的语言按纯文本显示 */
 export const CodeBlock = memo(function CodeBlock({
   code,
@@ -101,8 +142,20 @@ export const CodeBlock = memo(function CodeBlock({
   }, [lang, loaded, rerender])
   const renderedHtml = useMemo(() => {
     const name = lang !== null && loaded ? lang : 'plaintext'
-    return Prism.highlight(code, Prism.languages[name], name)
-  }, [code, lang, loaded])
+    const cacheable = !loading && code.length <= HIGHLIGHT_MAX_CODE_CHARS
+    const key = cacheable ? `${name}\0${code}` : ''
+    if (cacheable) {
+      const cached = getCachedHighlight(key)
+      if (cached !== undefined) {
+        return cached
+      }
+    }
+    const html = Prism.highlight(code, Prism.languages[name], name)
+    if (cacheable) {
+      setCachedHighlight(key, html)
+    }
+    return html
+  }, [code, lang, loaded, loading])
   return (
     <div className="md-code-block">
       <div className="md-code-block-banner">

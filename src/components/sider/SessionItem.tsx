@@ -24,6 +24,7 @@ import { closeMobileSider, dismissKeyboard } from './mobileSiderState.js'
 import styles from './SessionItem.module.css'
 
 const LONG_PRESS_MS = 420
+const LONG_PRESS_VISUAL_DELAY_MS = 70
 const LONG_PRESS_MOVE_LIMIT = 8
 
 const SelectionCheckIcon = () => (
@@ -197,9 +198,9 @@ export const SessionItem = memo(function SessionItem({
 }) {
   const t = useTranslate()
   const [menuSource, setMenuSource] = useState<'button' | 'longPress' | null>(null)
-  const [pressing, setPressing] = useState(false)
   const itemRef = useRef<HTMLDivElement>(null)
   const actionRef = useRef<HTMLDivElement>(null)
+  const pressTimerRef = useRef(0)
   const longPressTimerRef = useRef(0)
   const longPressResetTimerRef = useRef(0)
   const longPressOriginRef = useRef<{ x: number; y: number } | null>(null)
@@ -208,10 +209,12 @@ export const SessionItem = memo(function SessionItem({
   const isSelection = selected !== undefined
 
   const cancelLongPress = useCallback(() => {
+    window.clearTimeout(pressTimerRef.current)
+    pressTimerRef.current = 0
     window.clearTimeout(longPressTimerRef.current)
     longPressTimerRef.current = 0
     longPressOriginRef.current = null
-    setPressing(false)
+    itemRef.current?.removeAttribute('data-pressing')
   }, [])
 
   useEffect(() => {
@@ -223,6 +226,7 @@ export const SessionItem = memo(function SessionItem({
 
   useEffect(
     () => () => {
+      window.clearTimeout(pressTimerRef.current)
       window.clearTimeout(longPressTimerRef.current)
       window.clearTimeout(longPressResetTimerRef.current)
     },
@@ -293,7 +297,7 @@ export const SessionItem = memo(function SessionItem({
         styles.item,
         active && styles.active,
         menuSource === 'button' && styles.menuOpen,
-        (pressing || isLongPressMenu) && !active && styles.longPressed
+        isLongPressMenu && !active && styles.longPressed
       )}
       onTouchStart={(event) => {
         if (
@@ -311,12 +315,18 @@ export const SessionItem = memo(function SessionItem({
         window.clearTimeout(longPressResetTimerRef.current)
         longPressTriggeredRef.current = false
         longPressOriginRef.current = { x: touch.clientX, y: touch.clientY }
-        setPressing(true)
+        window.clearTimeout(pressTimerRef.current)
+        pressTimerRef.current = window.setTimeout(() => {
+          pressTimerRef.current = 0
+          itemRef.current?.setAttribute('data-pressing', 'true')
+        }, LONG_PRESS_VISUAL_DELAY_MS)
         window.clearTimeout(longPressTimerRef.current)
         longPressTimerRef.current = window.setTimeout(() => {
           longPressTimerRef.current = 0
           longPressTriggeredRef.current = true
-          setPressing(false)
+          window.clearTimeout(pressTimerRef.current)
+          pressTimerRef.current = 0
+          itemRef.current?.removeAttribute('data-pressing')
           setMenuSource('longPress')
         }, LONG_PRESS_MS)
       }}

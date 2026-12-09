@@ -17,6 +17,25 @@
   }
 }
 
+.stepsPreview {
+  max-height: 112px;
+  overflow: hidden;
+  overflow-anchor: none;
+  cursor: pointer;
+}
+
+.stepsPreview[data-overflow-top='true'],
+.stepsPreviewFade[data-overflow-top='true'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 28px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 28px, #000 100%);
+}
+
+[data-perf-tier='low'] .stepsPreview[data-overflow-top='true'],
+[data-perf-tier='low'] .stepsPreviewFade[data-overflow-top='true'] {
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
 .steps {
   min-width: 0;
 }

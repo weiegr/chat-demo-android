@@ -68,7 +68,6 @@ export const UserMessage = memo(function UserMessage({
   retryUploadId: string | null
   showParseErrorDetail: boolean
   isFirst: boolean
-  isLast?: boolean
   readOnly: boolean
   versions: MessageVersions
   onSelectVersion: SelectMessageVersion

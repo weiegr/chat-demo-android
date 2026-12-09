@@ -24,6 +24,7 @@ import {
   type SearchSegment,
 } from '../../services/chat/search.js'
 import { selectSession, useChatStore } from '../../services/chat/store.js'
+import { requestMessageReveal } from '../messages/messageRevealState.js'
 import { IconButton } from '../base/IconButton.js'
 import {
   IconBackOutline20,
@@ -341,6 +342,7 @@ export const ChatSearchView = () => {
       selectSession(hit.sessionId)
     }
     if (hit.messageId) {
+      requestMessageReveal(hit.sessionId, hit.messageId)
       scrollToMessage(hit.messageId)
     }
   }, [])

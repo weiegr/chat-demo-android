@@ -15,6 +15,31 @@ type MathHtmlResult = {
 
 const noop = () => {}
 
+const MATH_CACHE_MAX_ENTRIES = 300
+const mathHtmlCache = new Map<string, MathHtmlResult>()
+
+const getCachedMath = (key: string): MathHtmlResult | undefined => {
+  const hit = mathHtmlCache.get(key)
+  if (!hit) {
+    return undefined
+  }
+  mathHtmlCache.delete(key)
+  mathHtmlCache.set(key, hit)
+  return hit
+}
+
+const setCachedMath = (key: string, result: MathHtmlResult) => {
+  if (mathHtmlCache.has(key)) {
+    mathHtmlCache.delete(key)
+  } else if (mathHtmlCache.size >= MATH_CACHE_MAX_ENTRIES) {
+    const oldestKey = mathHtmlCache.keys().next().value
+    if (oldestKey !== undefined) {
+      mathHtmlCache.delete(oldestKey)
+    }
+  }
+  mathHtmlCache.set(key, result)
+}
+
 /** KaTeX 渲染公式；出错时保留上次成功的结果（流式中公式未写完），没有则展示原文 */
 const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
   const previousResultRef = useRef<MathHtmlResult | null>(null)
@@ -33,13 +58,20 @@ const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
     if (!katex) {
       return { html: input, renderMode: 'fallback' }
     }
+    const cacheKey = `${isInline ? '1' : '0'}\0${input}`
+    const cached = getCachedMath(cacheKey)
+    if (cached) {
+      previousResultRef.current = cached
+      return cached
+    }
     const render = (source: string) => {
       const [prefix, suffix] = KATEX_WRAPPER[isInline ? 'inline' : 'display']
       const html = katex
         .renderToString(source, { throwOnError: true, strict: false, displayMode: !isInline })
         .slice(prefix.length, -suffix.length)
-      const result = { html, renderMode: 'katex' } as const
+      const result: MathHtmlResult = { html, renderMode: 'katex' }
       previousResultRef.current = result
+      setCachedMath(cacheKey, result)
       return result
     }
     try {

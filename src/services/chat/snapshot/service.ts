@@ -20,8 +20,11 @@ import {
   snapshotFooter,
   snapshotManifest,
   snapshotRecordEntries,
+  type SnapshotExportMode,
   type SnapshotRecord,
 } from './archive.js'
+
+export type { SnapshotExportMode } from './archive.js'
 
 export type SnapshotProgress =
   | { stage: 'preparing' }
@@ -112,7 +115,7 @@ const collectStore = async <T extends { id: string }>(
   }
 }
 
-const collectEntries = async (date: Date) => {
+const collectEntries = async (date: Date, mode: SnapshotExportMode) => {
   await Promise.all([flushSnapshotSessions(), waitForPortableWrites()])
   const tx = (await db.getDB()).transaction(
     [...portableStores, 'snapshotMeta'] as const,
@@ -121,7 +124,7 @@ const collectEntries = async (date: Date) => {
   const entries = [snapshotManifest(date)]
   let index = 0
   const add = (record: SnapshotRecord) => {
-    for (const entry of snapshotRecordEntries(record, index++)) {
+    for (const entry of snapshotRecordEntries(record, index++, mode)) {
       entries.push(entry)
     }
   }
@@ -154,7 +157,7 @@ const collectEntries = async (date: Date) => {
   return entries
 }
 
-export const exportAndSaveSnapshot = (report?: ReportProgress) =>
+export const exportAndSaveSnapshot = (report?: ReportProgress, mode: SnapshotExportMode = 'full') =>
   enqueueBackup(() =>
     withSnapshotLock(async () => {
       report?.({ stage: 'preparing' })
@@ -163,8 +166,9 @@ export const exportAndSaveSnapshot = (report?: ReportProgress) =>
       const time = [date.getHours(), date.getMinutes(), date.getSeconds()]
         .map((value) => String(value).padStart(2, '0'))
         .join('')
-      const name = `abyss-snapshot-${formatDate(date)}-${time}.zip`
-      const entries = await collectEntries(date)
+      const suffix = mode === 'compatible32' ? '-compat-3.2' : ''
+      const name = `abyss-snapshot-${formatDate(date)}-${time}${suffix}.zip`
+      const entries = await collectEntries(date, mode)
       let bytesWritten = 0
       const onWrite = (bytes: number) => {
         bytesWritten += bytes

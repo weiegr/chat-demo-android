@@ -109,6 +109,46 @@ const createMathSyntax = (input: string, literalDollars: Set<number>) => {
   return syntax
 }
 
+const AST_CACHE_MAX_ENTRIES = 160
+const AST_CACHE_MAX_CHARS = 2_000_000
+const AST_CACHE_MAX_ITEM_CHARS = 200_000
+const astCache = new Map<string, { ast: Root; length: number }>()
+let astCacheChars = 0
+
+const getCachedAst = (key: string): Root | undefined => {
+  const hit = astCache.get(key)
+  if (!hit) {
+    return undefined
+  }
+  astCache.delete(key)
+  astCache.set(key, hit)
+  return hit.ast
+}
+
+const setCachedAst = (key: string, ast: Root, length: number) => {
+  if (length > AST_CACHE_MAX_ITEM_CHARS) {
+    return
+  }
+  const existing = astCache.get(key)
+  if (existing) {
+    astCacheChars -= existing.length
+    astCache.delete(key)
+  }
+  while (
+    astCache.size >= AST_CACHE_MAX_ENTRIES ||
+    astCacheChars + length > AST_CACHE_MAX_CHARS
+  ) {
+    const oldest = astCache.entries().next().value
+    if (!oldest) {
+      break
+    }
+    astCache.delete(oldest[0])
+    astCacheChars -= oldest[1].length
+  }
+  astCache.set(key, { ast, length })
+  astCacheChars += length
+}
+
 /**
  * 解析正文，并把渲染器不单独处理的节点提前换掉，渲染时无需再读原文：
  * - 传入 sources 时，[citation:N] 换成角标节点，找不到来源的直接去掉
@@ -117,8 +157,22 @@ const createMathSyntax = (input: string, literalDollars: Set<number>) => {
  */
 export function toMdAst(
   input: string,
-  { sources, disableLink }: { sources: Source[] | undefined; disableLink: boolean }
+  {
+    sources,
+    disableLink,
+    cache = false,
+  }: { sources: Source[] | undefined; disableLink: boolean; cache?: boolean }
 ): Root {
+  const canCache = cache && (!sources || sources.length === 0)
+  const cacheKey = canCache
+    ? `${disableLink ? '1' : '0'}\0${sources ? '1' : '0'}\0${input}`
+    : ''
+  if (canCache) {
+    const cached = getCachedAst(cacheKey)
+    if (cached) {
+      return cached
+    }
+  }
   const literalDollars = new Set<number>()
   const markdownOptions = {
     extensions: [
@@ -176,5 +230,173 @@ export function toMdAst(
     }
   }
   simplify(ast)
+  if (canCache) {
+    setCachedAst(cacheKey, ast, input.length)
+  }
   return ast
+}
+
+export type CachedAstBlock = {
+  slice: string | null
+  start: number | null
+  end: number | null
+  node: Root['children'][number]
+}
+
+export type IncrementalAstCache = {
+  cacheKey: string
+  sources: Source[] | undefined
+  disableLink: boolean
+  text: string
+  frozenCount: number
+  frozenEnd: number
+  incremental: boolean
+  ast: Root
+  blocks: CachedAstBlock[]
+}
+
+const INCREMENTAL_MIN_CHARS = 1200
+const INCREMENTAL_MIN_BLOCKS = 4
+
+const toCachedBlock = (
+  node: Root['children'][number],
+  textValue: string,
+  offsetDelta: number,
+  previous?: CachedAstBlock
+): CachedAstBlock => {
+  const rawStart = node.position?.start?.offset
+  const rawEnd = node.position?.end?.offset
+  const start = typeof rawStart === 'number' ? rawStart + offsetDelta : null
+  const end = typeof rawEnd === 'number' ? rawEnd + offsetDelta : null
+  if (offsetDelta !== 0 && node.position && start !== null && end !== null) {
+    node.position = {
+      start: { ...node.position.start, offset: start },
+      end: { ...node.position.end, offset: end },
+    }
+  }
+  const slice =
+    start !== null && end !== null && start >= 0 && end > start && end <= textValue.length
+      ? textValue.slice(start, end)
+      : null
+  const reused =
+    previous && slice !== null && previous.slice === slice && previous.node.type === node.type
+      ? previous.node
+      : node
+  return { slice, start, end, node: reused }
+}
+
+/**
+ * 在流式输出时复用已稳定前置顶层块，仅解析尾部新增部分；
+ * 流式结束后若上次使用过增量路径则执行一次全量解析以保证 100% 一致。
+ */
+export function parseIncrementalMdAst(
+  input: string,
+  {
+    cacheKey,
+    sources,
+    disableLink,
+    loading,
+  }: {
+    cacheKey: string
+    sources: Source[] | undefined
+    disableLink: boolean
+    loading: boolean
+  },
+  previous: IncrementalAstCache | null
+): IncrementalAstCache | null {
+  if (!input) {
+    return null
+  }
+  const canReuse =
+    previous !== null &&
+    previous.cacheKey === cacheKey &&
+    previous.sources === sources &&
+    previous.disableLink === disableLink
+
+  if (canReuse && previous.text === input && (!previous.incremental || loading)) {
+    return previous
+  }
+
+  if (
+    loading &&
+    canReuse &&
+    input.length > INCREMENTAL_MIN_CHARS &&
+    previous.blocks.length >= INCREMENTAL_MIN_BLOCKS &&
+    input.length > previous.text.length &&
+    input.charCodeAt(0) !== 0xfeff &&
+    (previous.frozenEnd === 0 || input.startsWith(previous.text.slice(0, previous.frozenEnd)))
+  ) {
+    for (
+      let idx = previous.blocks.length - 3;
+      idx >= Math.max(0, previous.frozenCount - 1);
+      idx -= 1
+    ) {
+      const candidate = previous.blocks[idx]
+      const end = candidate.end
+      if (
+        end === null ||
+        end < previous.frozenEnd ||
+        candidate.node.type === 'list' ||
+        input.slice(previous.frozenEnd, end) !== previous.text.slice(previous.frozenEnd, end)
+      ) {
+        continue
+      }
+      const rest = input.slice(end)
+      if (!/^\r?\n\r?\n/.test(rest)) {
+        continue
+      }
+      const leadingBreaks = /^(?:\r?\n)+/.exec(rest)
+      const tailOffset = end + (leadingBreaks ? leadingBreaks[0].length : 0)
+      const tailText = input.slice(tailOffset)
+      if (!tailText) {
+        continue
+      }
+      const tailAst = toMdAst(tailText, { sources, disableLink })
+      const frozenCount = idx + 1
+      const frozenBlocks = previous.blocks.slice(0, frozenCount)
+      const stableTailCount = Math.max(0, tailAst.children.length - 1)
+      const tailBlocks = tailAst.children.map((node, index) =>
+        toCachedBlock(
+          node,
+          input,
+          tailOffset,
+          index < stableTailCount ? previous.blocks[frozenCount + index] : undefined
+        )
+      )
+      const blocks = [...frozenBlocks, ...tailBlocks]
+      return {
+        cacheKey,
+        sources,
+        disableLink,
+        text: input,
+        frozenCount,
+        frozenEnd: end,
+        incremental: true,
+        ast: { ...tailAst, children: blocks.map((item) => item.node) },
+        blocks,
+      }
+    }
+  }
+
+  const parsed = toMdAst(input, { sources, disableLink, cache: !loading })
+  const stableCount = Math.max(0, parsed.children.length - 1)
+  const blocks = parsed.children.map((node, index) =>
+    toCachedBlock(
+      node,
+      input,
+      0,
+      canReuse && index < stableCount ? previous.blocks[index] : undefined
+    )
+  )
+  return {
+    cacheKey,
+    sources,
+    disableLink,
+    text: input,
+    frozenCount: 0,
+    frozenEnd: 0,
+    incremental: false,
+    ast: { ...parsed, children: blocks.map((item) => item.node) },
+    blocks,
+  }
 }

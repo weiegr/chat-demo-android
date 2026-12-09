@@ -39,7 +39,7 @@ const removeDisplayOnlyBlocks = (markdown: string): string => {
     }
   }
 
-  visit(toMdAst(markdown, { sources: undefined, disableLink: false }))
+  visit(toMdAst(markdown, { sources: undefined, disableLink: false, cache: true }))
   if (offset === 0) {
     return markdown
   }

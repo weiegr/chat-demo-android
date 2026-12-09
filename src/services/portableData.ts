@@ -15,7 +15,7 @@ import type { StoredChatBackground } from './chatBackground.js'
 import type { StoredLiveAvatarSet } from './liveAvatar.js'
 import { normalizeLocation } from './location.js'
 
-export const PORTABLE_SETTING_KEYS = {
+const snapshot32SettingKeys = {
   locale: 'chat-demo:locale',
   location: 'chat-demo:location',
   locationEnabled: 'chat-demo:location-enabled',
@@ -24,7 +24,6 @@ export const PORTABLE_SETTING_KEYS = {
   videoAudioEnabled: 'chat-demo:transcribe-video-audio',
   quickCameraShortcut: 'chat-demo:quick-camera-shortcut',
   themePreference: 'chat-demo:theme-preference',
-  darkBackgroundIntensity: 'chat-demo:dark-background-intensity',
   ttsVoice: 'chat-demo:tts-voice',
   autoReadAloud: 'chat-demo:auto-read-aloud',
   fastSystemPrompt: 'chat-demo:fast-system-prompt',
@@ -37,9 +36,16 @@ export const PORTABLE_SETTING_KEYS = {
   search: 'chat-demo:search',
   siderCollapsed: 'chat-demo:sider-collapsed',
   chatParallaxEnabled: 'chat-demo:chat-parallax',
+  personalCenterEnabled: 'chat-demo:personal-center-enabled',
+} as const
+
+export const PORTABLE_SETTING_KEYS = {
+  ...snapshot32SettingKeys,
+  darkBackgroundIntensity: 'chat-demo:dark-background-intensity',
   fontScaleFollowSystem: 'chat-demo:font-scale-follow-system',
   fontScale: 'chat-demo:font-scale',
-  personalCenterEnabled: 'chat-demo:personal-center-enabled',
+  rpPresentation: 'chat-demo:rp-presentation',
+  rpGuideHintEnabled: 'chat-demo:rp-guide-hint-enabled',
   modeHintsEnabled: 'chat-demo:mode-hints-enabled',
   autoCollapseThinking: 'chat-demo:auto-collapse-thinking',
   toolReadLinkEnabled: 'chat-demo:tool-read-link-enabled',
@@ -56,6 +62,17 @@ export const PORTABLE_ACCOUNT_KEY = 'chat-demo:mock-account-profile'
 export const PORTABLE_BACKGROUND_KEY = 'chat-demo:chat-background-id'
 export const PORTABLE_AVATAR_KEY = 'chat-demo:live-avatar-id'
 export const PORTABLE_MIGRATION_VERSION = 1
+
+// 3.2.x rejects every preference outside this list, even inside an otherwise valid v1 ZIP.
+const snapshot32Keys: ReadonlySet<string> = new Set([
+  ...Object.values(snapshot32SettingKeys),
+  PORTABLE_ACCOUNT_KEY,
+  PORTABLE_BACKGROUND_KEY,
+  PORTABLE_AVATAR_KEY,
+])
+
+export const snapshot32Preferences = (preferences: Record<string, string>) =>
+  Object.fromEntries(Object.entries(preferences).filter(([key]) => snapshot32Keys.has(key)))
 
 type SelectionKey = typeof PORTABLE_BACKGROUND_KEY | typeof PORTABLE_AVATAR_KEY
 type PortableKey =
@@ -112,6 +129,8 @@ const validators: Record<PortableKey, (value: string) => boolean> = {
   [keys.legacySystemPrompt]: anyString,
   [keys.chatMode]: oneOf('fast', 'expert', 'rp'),
   [keys.rpModel]: oneOf('deepseek-flash', 'deepseek-v4-pro'),
+  [keys.rpPresentation]: oneOf('text', 'visual-novel'),
+  [keys.rpGuideHintEnabled]: booleanValue,
   [keys.thinking]: booleanValue,
   [keys.search]: booleanValue,
   [keys.siderCollapsed]: booleanValue,
@@ -147,10 +166,12 @@ const validators: Record<PortableKey, (value: string) => boolean> = {
   [PORTABLE_AVATAR_KEY]: selectionValue,
 }
 
+const isPortableKey = (key: string): key is PortableKey => Object.hasOwn(validators, key)
+
 const validPreference = (key: string, value: unknown): value is string =>
-  typeof value === 'string' &&
-  Object.hasOwn(validators, key) &&
-  validators[key as PortableKey](value)
+  typeof value === 'string' && isPortableKey(key) && validators[key](value)
+
+export class UnsupportedPortablePreferenceError extends Error {}
 
 /** Snapshot preferences are deliberately allowlisted. The credential stores are independent. */
 export const parsePortablePreferences = (values: unknown): Record<string, string> => {
@@ -159,7 +180,10 @@ export const parsePortablePreferences = (values: unknown): Record<string, string
   }
   const preferences: Record<string, string> = {}
   for (const [key, value] of Object.entries(values)) {
-    if (!validPreference(key, value)) {
+    if (!isPortableKey(key)) {
+      throw new UnsupportedPortablePreferenceError('Unsupported snapshot preference')
+    }
+    if (typeof value !== 'string' || !validators[key](value)) {
       throw new Error('Invalid snapshot preference')
     }
     preferences[key] = value

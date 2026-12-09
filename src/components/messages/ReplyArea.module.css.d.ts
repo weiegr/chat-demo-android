@@ -2,6 +2,8 @@ declare const styles: {
   readonly area: string
   readonly stepsAnimating: string
   readonly stepsCollapsed: string
+  readonly stepsPreview: string
+  readonly stepsPreviewFade: string
   readonly steps: string
   readonly title: string
   readonly stickySentinel: string

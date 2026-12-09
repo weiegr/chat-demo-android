@@ -1,4 +1,4 @@
-import { isTranslationKey } from '../../../i18n/index.js'
+import { isTranslationKey, translate } from '../../../i18n/index.js'
 import { BUILTIN_IMAGE_PROVIDERS, IMAGE_MIME_TYPES, IMAGE_PROVIDERS } from '../../image/models.js'
 import { IMAGE_GENERATION_PHASES, IMAGE_MODEL_SELECTIONS } from '../../image/trace.js'
 import { fail } from '../history/errors.js'
@@ -6,6 +6,7 @@ import type { MemoryProfile, MemorySource } from '../memoryModel.js'
 import { hasValidMediaReferences, type FileAttachment, type Session } from '../types.js'
 
 export const invalidSnapshot = (): never => fail('snapshotInvalid')
+export const unsupportedSnapshotData = (): never => fail('snapshotUnsupportedData')
 export type SnapshotObject = Record<string, unknown>
 type Check = (value: unknown) => unknown
 
@@ -70,7 +71,7 @@ export const shape =
     if (!allowExtensions) {
       for (const key of Object.keys(fields)) {
         if (!Object.hasOwn(required, key) && !Object.hasOwn(optional, key)) {
-          invalidSnapshot()
+          unsupportedSnapshotData()
         }
       }
     }
@@ -295,8 +296,11 @@ const blockReaders = {
 
 const block = (value: unknown) => {
   const { type, ...fields } = object(value)
-  if (typeof type !== 'string' || !Object.hasOwn(blockReaders, type)) {
+  if (typeof type !== 'string') {
     return invalidSnapshot()
+  }
+  if (!Object.hasOwn(blockReaders, type)) {
+    return unsupportedSnapshotData()
   }
   blockReaders[type as keyof typeof blockReaders](fields)
 }
@@ -343,7 +347,7 @@ const error = shape(
     status: count,
     retryable: boolean,
     localMessage: shape(
-      { key: (value) => isTranslationKey(value) || invalidSnapshot() },
+      { key: string },
       {
         params: (value) =>
           Object.values(object(value)).forEach((item) => typeof item === 'string' || finite(item)),
@@ -416,6 +420,22 @@ export const portableSession = (session: Session): Session => {
       message.role === 'user' ? { ...message, files: message.files.map(portableFile) } : message
     ),
   }
+}
+
+export const snapshot32Session = (session: Session): Session => {
+  const saved = portableSession(session)
+  delete saved.pinned
+  saved.messages = saved.messages.map((message) => {
+    if (message.role !== 'assistant' || !message.error?.localMessage) {
+      return message
+    }
+    const { localMessage, ...error } = message.error
+    if (isTranslationKey(localMessage.key)) {
+      error.message = translate(localMessage.key, localMessage.params) || error.message
+    }
+    return { ...message, error }
+  })
+  return saved
 }
 
 export const readSnapshotSession = (value: unknown): Session => {

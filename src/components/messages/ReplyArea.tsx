@@ -186,6 +186,24 @@ const observeStickySentinel = (
   }
 }
 
+type ThinkDisplayMode = 'collapsed' | 'preview' | 'expanded'
+
+/** 同步预览区内部滚动位置到底部，并标记顶部是否溢出以控制渐隐 */
+const syncPreviewContainerScroll = (container: HTMLElement | null) => {
+  if (!container) {
+    return
+  }
+  const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight)
+  if (Math.abs(container.scrollTop - maxScroll) > 0.5) {
+    container.scrollTop = maxScroll
+  }
+  if (maxScroll > 2) {
+    container.dataset.overflowTop = 'true'
+  } else {
+    delete container.dataset.overflowTop
+  }
+}
+
 /**
  * 思考与工具步骤的时间线：
  * 开启深度思考时带可折叠的标题（正在思考 / 正在搜索 / 正在浏览网页 / 已思考（用时 N 秒））；
@@ -213,34 +231,86 @@ export const ReplyArea = memo(function ReplyArea({
   const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
   const title =
     hasContent && thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
-  const shouldAutoCollapse = Boolean(title) && (hasResponse || !streaming)
+  const hasTitle = Boolean(title)
+  const shouldAutoCollapse = hasTitle && (hasResponse || !streaming)
 
-  const [open, setOpen] = useState(() => !(autoCollapseThinking && shouldAutoCollapse))
+  const [displayMode, setDisplayMode] = useState<ThinkDisplayMode>(() => {
+    if (!autoCollapseThinking || !hasTitle) {
+      return 'expanded'
+    }
+    return shouldAutoCollapse ? 'collapsed' : 'preview'
+  })
   const [animating, setAnimating] = useState(false)
+  const [keepPreviewFade, setKeepPreviewFade] = useState(false)
   const areaRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   const titleRef = useRef<HTMLDivElement>(null)
   const stepsContainerRef = useRef<HTMLDivElement>(null)
   const stepsRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(false)
-  const openRef = useRef(open)
-  openRef.current = open
+  const displayModeRef = useRef(displayMode)
+  displayModeRef.current = displayMode
   const userInteractedRef = useRef(false)
   const prevAutoCollapseRef = useRef(autoCollapseThinking)
   const prevShouldAutoCollapseRef = useRef(shouldAutoCollapse)
+  const prevHasTitleRef = useRef(hasTitle)
   const cancelCollapseRef = useRef<(() => void) | null>(null)
+  const pendingExpandRef = useRef<'expanded' | 'preview' | null>(null)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const touchMovedRef = useRef(false)
+  const previewTouchStartRef = useRef<{ x: number; y: number } | null>(null)
+  const previewTouchMovedRef = useRef(false)
   const titleActive = streaming && !hasResponse
   useTicker(titleActive, 1000)
 
-  const activeSticky = hasContent && Boolean(title) && (open || animating)
+  const effectiveMode: ThinkDisplayMode = hasTitle ? displayMode : 'expanded'
+  const isExpanded = effectiveMode === 'expanded'
+  const isPreview = effectiveMode === 'preview'
+  const collapseVisible = effectiveMode !== 'collapsed'
+  const shouldRenderSteps = collapseVisible || animating
+  const activeSticky =
+    hasContent && hasTitle && (isExpanded || (animating && !isPreview && !keepPreviewFade))
 
-  const applyOpen = (nextOpen: boolean, animate: boolean) => {
+  const applyMode = (nextMode: ThinkDisplayMode, animate: boolean) => {
     const steps = stepsRef.current
+    if (nextMode !== 'collapsed' && !steps) {
+      cancelCollapseRef.current?.()
+      cancelCollapseRef.current = null
+      setKeepPreviewFade(false)
+      pendingExpandRef.current = animate && !prefersReducedMotion() ? nextMode : null
+      setAnimating(false)
+      setDisplayMode(nextMode)
+      return
+    }
+    if (nextMode === displayModeRef.current && !cancelCollapseRef.current) {
+      return
+    }
+    pendingExpandRef.current = null
+    const prevMode = displayModeRef.current
+    const collapsing = nextMode === 'collapsed'
+    const container = stepsContainerRef.current
+    if (nextMode === 'expanded' && container) {
+      delete container.dataset.overflowTop
+    }
+    setKeepPreviewFade(collapsing && prevMode === 'preview')
+
+    if (!collapsing && nextMode === 'expanded' && prevMode === 'preview' && container && steps) {
+      const currentHeight = container.getBoundingClientRect().height
+      const targetHeight = steps.offsetHeight
+      if (Math.abs(targetHeight - currentHeight) <= 1) {
+        cancelCollapseRef.current?.()
+        cancelCollapseRef.current = null
+        container.scrollTop = 0
+        delete container.dataset.overflowTop
+        setAnimating(false)
+        setDisplayMode('expanded')
+        return
+      }
+    }
+
     const area = areaRef.current
     const titleElement = titleRef.current
-    const scroller = animate && !nextOpen ? findScrollContainer(area) : null
+    const scroller = animate && collapsing ? findScrollContainer(area) : null
     let scrollOffset = 0
     if (area && titleElement && scroller) {
       // 贴底时由列表随内容高度回收滚动距离。
@@ -251,16 +321,17 @@ export const ReplyArea = memo(function ReplyArea({
           scroller.getBoundingClientRect().top + inset - area.getBoundingClientRect().top
       }
     }
-    const container = stepsContainerRef.current
-    const collapseHeight =
-      nextOpen && steps
+    const currentHeight = container ? container.getBoundingClientRect().height : 0
+    const targetHeight = collapsing
+      ? 0
+      : nextMode === 'expanded' && steps
         ? steps.offsetHeight
-        : container
-          ? container.getBoundingClientRect().height
-          : 0
+        : currentHeight
+    const collapseHeight = nextMode === 'expanded' ? targetHeight : currentHeight
     const skipLowPerfLongCollapse = isLowPerfTier() && collapseHeight > 480
     if (
       animate &&
+      nextMode !== 'preview' &&
       !skipLowPerfLongCollapse &&
       container &&
       steps &&
@@ -268,22 +339,20 @@ export const ReplyArea = memo(function ReplyArea({
       typeof container.animate === 'function'
     ) {
       // 从当前渲染高度开始，连续点击时可沿当前进度反向播放。
-      const height = container.getBoundingClientRect().height
       const opacity = getComputedStyle(container).opacity
-      const targetHeight = nextOpen ? steps.offsetHeight : 0
       cancelCollapseRef.current?.()
       const scrollMotion =
-        scroller && scrollOffset > 0.5 && height > 0
-          ? followCollapseScroll(scroller, container, height, scrollOffset)
+        scroller && scrollOffset > 0.5 && currentHeight > 0
+          ? followCollapseScroll(scroller, container, currentHeight, scrollOffset)
           : null
       const animation = container.animate(
         [
-          { height: `${height}px`, opacity },
-          { height: `${targetHeight}px`, opacity: nextOpen ? 1 : 0 },
+          { height: `${currentHeight}px`, opacity },
+          { height: `${targetHeight}px`, opacity: collapsing ? 0 : 1 },
         ],
         {
-          duration: nextOpen ? 220 : 260,
-          easing: nextOpen ? 'cubic-bezier(0.22, 1, 0.36, 1)' : 'cubic-bezier(0.4, 0, 0.2, 1)',
+          duration: collapsing ? 260 : 220,
+          easing: collapsing ? 'cubic-bezier(0.4, 0, 0.2, 1)' : 'cubic-bezier(0.22, 1, 0.36, 1)',
           fill: 'backwards',
         }
       )
@@ -296,6 +365,13 @@ export const ReplyArea = memo(function ReplyArea({
         if (cancelCollapseRef.current === cancel) {
           scrollMotion?.finish()
           cancelCollapseRef.current = null
+          setKeepPreviewFade(false)
+          if (container) {
+            delete container.dataset.overflowTop
+            if (!collapsing) {
+              container.scrollTop = 0
+            }
+          }
           setAnimating(false)
         }
       }
@@ -303,34 +379,172 @@ export const ReplyArea = memo(function ReplyArea({
     } else {
       cancelCollapseRef.current?.()
       cancelCollapseRef.current = null
-      if (scroller && scrollOffset > 0.5) {
+      setKeepPreviewFade(false)
+      if (container && nextMode !== 'preview') {
+        container.scrollTop = 0
+        delete container.dataset.overflowTop
+      }
+      if (collapsing && scroller && scrollOffset > 0.5) {
         scroller.scrollTop = Math.max(0, scroller.scrollTop - scrollOffset)
       }
       setAnimating(false)
     }
-    setOpen(nextOpen)
+    setDisplayMode(nextMode)
   }
 
-  const applyOpenRef = useRef(applyOpen)
-  applyOpenRef.current = applyOpen
+  useLayoutEffect(() => {
+    const pending = pendingExpandRef.current
+    if (!pending || pending !== displayMode) {
+      return
+    }
+    pendingExpandRef.current = null
+    const container = stepsContainerRef.current
+    const steps = stepsRef.current
+    if (!container || !steps || prefersReducedMotion() || typeof container.animate !== 'function') {
+      return
+    }
+    if (pending === 'preview') {
+      syncPreviewContainerScroll(container)
+      const targetHeight = container.getBoundingClientRect().height
+      if (targetHeight <= 0) {
+        return
+      }
+      cancelCollapseRef.current?.()
+      const animation = container.animate(
+        [
+          { height: '0px', opacity: 0 },
+          { height: `${targetHeight}px`, opacity: 1 },
+        ],
+        {
+          duration: 220,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+          fill: 'backwards',
+        }
+      )
+      const cancel = () => {
+        animation.cancel()
+      }
+      cancelCollapseRef.current = cancel
+      animation.onfinish = () => {
+        if (cancelCollapseRef.current === cancel) {
+          cancelCollapseRef.current = null
+          syncPreviewContainerScroll(container)
+          setAnimating(false)
+        }
+      }
+      setAnimating(true)
+      return
+    }
+    container.scrollTop = 0
+    delete container.dataset.overflowTop
+    const targetHeight = steps.offsetHeight
+    if (targetHeight <= 0 || (isLowPerfTier() && targetHeight > 480)) {
+      return
+    }
+    cancelCollapseRef.current?.()
+    const animation = container.animate(
+      [
+        { height: '0px', opacity: 0 },
+        { height: `${targetHeight}px`, opacity: 1 },
+      ],
+      {
+        duration: 220,
+        easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+        fill: 'backwards',
+      }
+    )
+    const cancel = () => {
+      animation.cancel()
+    }
+    cancelCollapseRef.current = cancel
+    animation.onfinish = () => {
+      if (cancelCollapseRef.current === cancel) {
+        cancelCollapseRef.current = null
+        setAnimating(false)
+      }
+    }
+    setAnimating(true)
+  }, [displayMode])
+
+  const applyModeRef = useRef(applyMode)
+  applyModeRef.current = applyMode
 
   useLayoutEffect(() => {
     const justEnabled = !prevAutoCollapseRef.current && autoCollapseThinking
+    const justDisabled = prevAutoCollapseRef.current && !autoCollapseThinking
     const becameCollapsible = !prevShouldAutoCollapseRef.current && shouldAutoCollapse
+    const resumedThinking = prevShouldAutoCollapseRef.current && !shouldAutoCollapse
+    const titleAppeared = !prevHasTitleRef.current && hasTitle
     prevAutoCollapseRef.current = autoCollapseThinking
     prevShouldAutoCollapseRef.current = shouldAutoCollapse
+    prevHasTitleRef.current = hasTitle
 
     if (justEnabled) {
       userInteractedRef.current = false
-      if (shouldAutoCollapse && openRef.current) {
-        applyOpenRef.current(false, false)
+      if (shouldAutoCollapse && displayModeRef.current !== 'collapsed') {
+        applyModeRef.current('collapsed', false)
+      } else if (hasTitle && displayModeRef.current === 'expanded') {
+        applyModeRef.current('preview', false)
       }
       return
     }
-    if (autoCollapseThinking && becameCollapsible && !userInteractedRef.current && openRef.current) {
-      applyOpenRef.current(false, true)
+    if (justDisabled) {
+      if (displayModeRef.current === 'preview') {
+        applyModeRef.current('expanded', true)
+      }
+      return
     }
-  }, [autoCollapseThinking, shouldAutoCollapse])
+    if (titleAppeared && autoCollapseThinking && !userInteractedRef.current) {
+      if (shouldAutoCollapse && displayModeRef.current !== 'collapsed') {
+        applyModeRef.current('collapsed', false)
+      } else if (!shouldAutoCollapse && displayModeRef.current === 'expanded') {
+        applyModeRef.current('preview', false)
+      }
+      return
+    }
+    if (
+      autoCollapseThinking &&
+      becameCollapsible &&
+      !userInteractedRef.current &&
+      displayModeRef.current !== 'collapsed'
+    ) {
+      applyModeRef.current('collapsed', true)
+      return
+    }
+    if (
+      autoCollapseThinking &&
+      resumedThinking &&
+      hasTitle &&
+      !userInteractedRef.current &&
+      displayModeRef.current === 'collapsed'
+    ) {
+      applyModeRef.current('preview', true)
+    }
+  }, [autoCollapseThinking, shouldAutoCollapse, hasTitle])
+
+  useLayoutEffect(() => {
+    if (!isPreview || animating) {
+      return
+    }
+    const container = stepsContainerRef.current
+    const steps = stepsRef.current
+    if (!container || !steps) {
+      return
+    }
+    const sync = () => syncPreviewContainerScroll(container)
+    sync()
+    const observer = new ResizeObserver(sync)
+    observer.observe(steps)
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [isPreview, animating])
+
+  useLayoutEffect(() => {
+    if (!isPreview || animating) {
+      return
+    }
+    syncPreviewContainerScroll(stepsContainerRef.current)
+  }, [isPreview, animating, view.steps])
 
   useEffect(() => () => cancelCollapseRef.current?.(), [])
 
@@ -422,14 +636,16 @@ export const ReplyArea = memo(function ReplyArea({
     activeScroller = scroller
     activeInset = inset
     activeFadeTitle = titleElement
-    if (!hasChatBg || inset <= 0) {
+    if ((!hasChatBg || inset <= 0) && titleElement.style.opacity) {
       titleElement.style.removeProperty('opacity')
     }
     const unobserve = observeStickySentinel(scroller, inset, sentinel, applyStuck)
     return () => {
       unobserve()
       detachExitFade()
-      titleElement.style.removeProperty('opacity')
+      if (titleElement.style.opacity) {
+        titleElement.style.removeProperty('opacity')
+      }
       applyStuck(false)
     }
   }, [activeSticky, isMobile, hasChatBg, message.id, reportThinkStuck])
@@ -445,10 +661,27 @@ export const ReplyArea = memo(function ReplyArea({
       return
     }
     userInteractedRef.current = true
-    applyOpen(!open, true)
+    applyMode(isExpanded ? 'collapsed' : 'expanded', true)
   }
 
-  const collapseVisible = open || !title
+  const handlePreviewClick = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!isPreview) {
+      return
+    }
+    if (previewTouchMovedRef.current) {
+      previewTouchMovedRef.current = false
+      return
+    }
+    if (window.getSelection()?.toString()) {
+      return
+    }
+    const target = event.target instanceof Element ? event.target : null
+    if (target?.closest(`a, button, [role="button"], .${CSS.escape(styles.clickable)}`)) {
+      return
+    }
+    userInteractedRef.current = true
+    applyMode('expanded', true)
+  }
 
   return (
     <div ref={areaRef} className={styles.area}>
@@ -484,29 +717,67 @@ export const ReplyArea = memo(function ReplyArea({
             <IconThinkOutline16 />
           </span>
           <span className={clsx(styles.titleText, titleActive && styles.shimmer)}>{title}</span>
-          {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
+          {isExpanded ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
         </div>
       ) : null}
       <div
         ref={stepsContainerRef}
         className={clsx(
           animating && styles.stepsAnimating,
+          isPreview && !animating && styles.stepsPreview,
+          keepPreviewFade && styles.stepsPreviewFade,
           !collapseVisible && styles.stepsCollapsed
         )}
         aria-hidden={!collapseVisible}
+        onTouchStart={
+          isPreview
+            ? (event) => {
+                const touch = event.touches[0]
+                previewTouchStartRef.current = touch
+                  ? { x: touch.clientX, y: touch.clientY }
+                  : null
+                previewTouchMovedRef.current = false
+              }
+            : undefined
+        }
+        onTouchMove={
+          isPreview
+            ? (event) => {
+                const start = previewTouchStartRef.current
+                const touch = event.touches[0]
+                if (!start || !touch) {
+                  return
+                }
+                if (Math.hypot(touch.clientX - start.x, touch.clientY - start.y) > 8) {
+                  previewTouchMovedRef.current = true
+                }
+              }
+            : undefined
+        }
+        onTouchCancel={
+          isPreview
+            ? () => {
+                previewTouchStartRef.current = null
+                previewTouchMovedRef.current = false
+              }
+            : undefined
+        }
+        onClick={isPreview ? handlePreviewClick : undefined}
       >
-        <div ref={stepsRef} className={styles.steps}>
-          {view.steps.map((step, index) => (
-            <StepItem
-              key={stepKey(step, index)}
-              step={step}
-              message={message}
-              sources={view.sources}
-              streaming={streaming}
-              isLast={index === view.steps.length - 1}
-            />
-          ))}
-        </div>
+        {shouldRenderSteps ? (
+          <div ref={stepsRef} className={styles.steps}>
+            {view.steps.map((step, index) => (
+              <StepItem
+                key={stepKey(step, index)}
+                step={step}
+                message={message}
+                sources={view.sources}
+                streaming={streaming}
+                isLast={index === view.steps.length - 1}
+              />
+            ))}
+          </div>
+        ) : null}
       </div>
     </div>
   )
@@ -527,7 +798,7 @@ const stepKey = (step: Step, index: number) =>
               ? `memory-${step.id}`
               : `${step.type}-${index}`
 
-const StepItem = ({
+const StepItem = memo(function StepItem({
   step,
   message,
   sources,
@@ -539,7 +810,7 @@ const StepItem = ({
   sources: Source[]
   streaming: boolean
   isLast: boolean
-}) => {
+}) {
   const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   switch (step.type) {
     case 'thinking': {
@@ -593,7 +864,7 @@ const StepItem = ({
     default:
       return null
   }
-}
+})
 
 /** 思考或过程性文字：左侧圆点 + 竖线，小号 markdown */
 const ContentItem = ({
@@ -626,12 +897,12 @@ const SearchRow = ({
   isLast: boolean
 }) => {
   const t = useTranslate()
-  const entry = useSearchPanel((state) => state.entry)
+  const panelEntry = `${message.id}-search-${step.key}`
+  const isActive = useSearchPanel((state) => state.entry === panelEntry)
   const wip = step.status === 'wip'
   const tick = useTicker(wip && step.queries.length > 1, 2000)
   const count = step.results.length
   const clickable = !wip && count > 0
-  const panelEntry = `${message.id}-search-${step.key}`
   const failed = step.status === 'failed'
   const interrupted = failed && !streaming && message.status === 'stopped'
 
@@ -680,7 +951,7 @@ const SearchRow = ({
         styles.row,
         !isLast && styles.withLine,
         clickable && styles.clickable,
-        entry === panelEntry && styles.active
+        isActive && styles.active
       )}
       onClick={clickable ? () => toggleSearchPanel(panelEntry, step.results) : undefined}
     >

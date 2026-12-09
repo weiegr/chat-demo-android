@@ -1,6 +1,6 @@
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
-import { memo } from 'react'
+import { memo, useMemo } from 'react'
 import {
   IconCheckOutline16,
   IconEditOutline16,
@@ -126,7 +126,8 @@ export const AssistantMessage = memo(function AssistantMessage({
     (state) => __BETA__ && streaming && state.rpCompacting[sessionId] === message.id
   )
   const view = useReplyView(message, streaming)
-  const panelEntry = useSearchPanel((state) => state.entry)
+  const summaryEntry = `${message.id}-summary`
+  const summaryActive = useSearchPanel((state) => state.entry === summaryEntry)
   const notice = streaming ? null : describeReply(message, sessionMode)
   // 安全拒绝：已下发的思考与正文按协议丢弃，只显示模板答复。
   const refused = message.stopReason === 'refusal'
@@ -165,13 +166,17 @@ export const AssistantMessage = memo(function AssistantMessage({
     message.blocks.some(
       (block) => block.type === 'tool_use' && block.name === IMAGE_GENERATION_TOOL
     )
-  const cloudImages = message.blocks.flatMap((block) =>
-    block.type === 'client_tool_result' &&
-    block.status === 'done' &&
-    !block.is_error &&
-    block.cloudImage
-      ? [block.cloudImage]
-      : []
+  const cloudImages = useMemo(
+    () =>
+      message.blocks.flatMap((block) =>
+        block.type === 'client_tool_result' &&
+        block.status === 'done' &&
+        !block.is_error &&
+        block.cloudImage
+          ? [block.cloudImage]
+          : []
+      ),
+    [message.blocks]
   )
   const waiting =
     streaming &&
@@ -180,7 +185,6 @@ export const AssistantMessage = memo(function AssistantMessage({
     view.steps.length === 0 &&
     !view.answer &&
     !message.thinking
-  const summaryEntry = `${message.id}-summary`
   return (
     <div className={styles.message} data-message-id={message.id}>
       {!refused && message.imageGeneration ? (
@@ -313,7 +317,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       ) : null}
       {!streaming && !refused && view.searchResults.length > 0 ? (
         <div
-          className={clsx(styles.summary, panelEntry === summaryEntry && styles.summaryActive)}
+          className={clsx(styles.summary, summaryActive && styles.summaryActive)}
           onClick={() => toggleSearchPanel(summaryEntry, view.searchResults)}
         >
           <SiteThumbnails sources={view.searchResults} />

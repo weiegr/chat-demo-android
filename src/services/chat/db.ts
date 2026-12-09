@@ -427,7 +427,7 @@ export const hasPersistentStorage = async (): Promise<boolean> => {
 /** 按主键分批读正文，避免将整个历史一次反序列化，也让写入能在批次之间提交。 */
 export async function* readSessionBatches(): AsyncGenerator<Session[]> {
   const database = await getDB()
-  const batchSize = 128
+  const batchSize = 24
   if (usingMemoryStorage) {
     const sessions = await database.getAll('sessions')
     for (let offset = 0; offset < sessions.length; offset += batchSize) {

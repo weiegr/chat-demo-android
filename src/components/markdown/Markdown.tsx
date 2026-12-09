@@ -3,20 +3,17 @@ import type { Root } from 'mdast'
 import { memo, useMemo, useRef } from 'react'
 import type { Source } from '../../services/chat/view.js'
 import { splitMarkdownAndHtml } from '../../services/markdown/htmlRender.js'
-import { toMdAst } from '../../services/markdown/parse.js'
+import {
+  parseIncrementalMdAst,
+  toMdAst,
+  type IncrementalAstCache,
+} from '../../services/markdown/parse.js'
 import { useScrollToBottom } from '../messages/scrollContext.js'
 import { HtmlBlock } from './HtmlBlock.js'
 import { MarkdownAstRenderer } from './MarkdownAstRenderer.js'
 import { useThrottleMarkdownRender } from './useThrottleMarkdownRender.js'
 import './markdown.css'
 import './highlight.css'
-
-type TopBlockCache = {
-  cacheKey: string
-  sources: Source[] | undefined
-  disableLink: boolean
-  blocks: Array<{ slice: string | null; node: Root['children'][number] }>
-}
 
 type MixedRenderedSegment =
   | { type: 'markdown'; ast: Root }
@@ -45,7 +42,7 @@ export const Markdown = memo(function Markdown({
 }) {
   const scrollToBottom = useScrollToBottom()
   const throttledMarkdown = useThrottleMarkdownRender(content, loading)
-  const blockCacheRef = useRef<TopBlockCache | null>(null)
+  const blockCacheRef = useRef<IncrementalAstCache | null>(null)
 
   const splitResult = useMemo(() => {
     if (!renderHtml || !throttledMarkdown) {
@@ -71,44 +68,14 @@ export const Markdown = memo(function Markdown({
   }, [splitResult, throttledMarkdown])
 
   const ast = useMemo(() => {
-    if (!singleMarkdownText) {
-      blockCacheRef.current = null
-      return null
-    }
-    const parsed = toMdAst(singleMarkdownText, { sources, disableLink })
-    const prev = blockCacheRef.current
-    const canReuse =
-      prev !== null &&
-      prev.cacheKey === cacheKey &&
-      prev.sources === sources &&
-      prev.disableLink === disableLink
-    const stableCount = Math.max(0, parsed.children.length - 1)
-    const nextCache: TopBlockCache['blocks'] = []
-    const nextChildren: Root['children'] = parsed.children.map((node, index) => {
-      const start = node.position?.start?.offset
-      const end = node.position?.end?.offset
-      const slice =
-        typeof start === 'number' &&
-        typeof end === 'number' &&
-        start >= 0 &&
-        end > start &&
-        end <= singleMarkdownText.length
-          ? singleMarkdownText.slice(start, end)
-          : null
-      const cached =
-        canReuse &&
-        index < stableCount &&
-        slice !== null &&
-        prev.blocks[index]?.slice === slice &&
-        prev.blocks[index]?.node.type === node.type
-          ? prev.blocks[index].node
-          : node
-      nextCache.push({ slice, node: cached })
-      return cached
-    })
-    blockCacheRef.current = { cacheKey, sources, disableLink, blocks: nextCache }
-    return { ...parsed, children: nextChildren }
-  }, [singleMarkdownText, cacheKey, sources, disableLink])
+    const nextCache = parseIncrementalMdAst(
+      singleMarkdownText,
+      { cacheKey, sources, disableLink, loading },
+      blockCacheRef.current
+    )
+    blockCacheRef.current = nextCache
+    return nextCache?.ast ?? null
+  }, [singleMarkdownText, cacheKey, sources, disableLink, loading])
 
   const mixedSegments = useMemo<MixedRenderedSegment[] | null>(() => {
     if (!splitResult || !splitResult.segments.some((seg) => seg.type === 'html')) {
@@ -121,12 +88,12 @@ export const Markdown = memo(function Markdown({
       } else {
         result.push({
           type: 'markdown',
-          ast: toMdAst(seg.content, { sources, disableLink }),
+          ast: toMdAst(seg.content, { sources, disableLink, cache: !loading }),
         })
       }
     }
     return result
-  }, [splitResult, sources, disableLink])
+  }, [splitResult, sources, disableLink, loading])
 
   if (mixedSegments && splitResult) {
     const lastIndex = mixedSegments.length - 1

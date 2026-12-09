@@ -483,10 +483,13 @@ export const en = {
   exportInfoTitle: 'Export info',
   snapshotImport: 'Import full snapshot',
   snapshotExport: 'Export full snapshot',
+  snapshotExport32: 'Export snapshot for 3.2',
   snapshotImportDescription:
     'Restore chats, attachments, global memory, profile, and settings from this app on another device.',
   snapshotExportDescription:
     'Transfer chats, attachments, pixel art, global memory, profile, and settings to another copy of this app. Your API key stays on this device.',
+  snapshotExport32Description:
+    'Includes chats, attachments, memory, and profile data for version 3.2.x. The file includes the settings available in 3.2.x and leaves out chat pins.',
   snapshotImportConfirmTitle: 'Import and replace local data?',
   snapshotImportConfirmDescription:
     'Importing “{fileName}” replaces your local chats, attachments, memory, profile, and settings. Your saved API key stays on this device.',
@@ -507,6 +510,8 @@ export const en = {
   snapshotWrongFormat: 'Choose a ZIP created with Export full snapshot in this app.',
   snapshotUnsupportedVersion:
     'This version cannot read the snapshot. Update the app and try again.',
+  snapshotUnsupportedData:
+    'This snapshot contains data this version cannot read. Restore it with the app version that exported it or a newer version.',
   snapshotOfficialRequired:
     'This file is a full app snapshot. Use Import full snapshot to restore it.',
   snapshotOutdatedTab: 'Local data was restored in another tab. Reload this page and try again.',
@@ -731,7 +736,7 @@ export const en = {
   settingsThinkingChain: 'Thinking chain',
   settingsAutoCollapseThinking: 'Auto-collapse thinking chain',
   settingsAutoCollapseThinkingDesc:
-    'Automatically collapse the thinking process in Fast, Expert, and RP modes when the reply begins or when opening past chats. Tap the thinking header to expand it anytime.',
+    'When enabled, the thinking process in Fast, Expert, and RP modes shows in a compact live preview while generating and collapses automatically once the reply starts, generation ends, or you open a past chat. Tap the thinking header or preview area anytime to expand the full process.',
   settingsTools: 'Tools',
   settingsToolsDesc: 'Control built-in tools and rendering capabilities across Fast and global modes.',
   settingsToolGroupFast: 'Fast mode',

@@ -176,8 +176,8 @@ export const readMemorySessions = async (
 
 export async function* readMemorySessionBatches(profile: MemoryProfile) {
   const ids = (await listMemorySources(profile)).map(({ id }) => id)
-  for (let offset = 0; offset < ids.length; offset += 128) {
-    yield await readMemorySessions(ids.slice(offset, offset + 128), profile.epoch)
+  for (let offset = 0; offset < ids.length; offset += 24) {
+    yield await readMemorySessions(ids.slice(offset, offset + 24), profile.epoch)
   }
 }
 
@@ -291,10 +291,13 @@ type WorkResult = {
 
 /** Release the claim and publish only while the same authorized source text is current. */
 export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = {}) => {
-  const tx = (await getDB()).transaction(memoryStores, 'readwrite')
+  const needsSessions = Boolean(result.auto || result.rebuild)
+  const database = await getDB()
+  const fullTx = needsSessions ? database.transaction(memoryStores, 'readwrite') : undefined
+  const tx = fullTx ?? database.transaction(['globalMemory', 'memorySources'] as const, 'readwrite')
   const settings = tx.objectStore('globalMemory')
   const sources = tx.objectStore('memorySources')
-  const sessions = tx.objectStore('sessions')
+  const sessions = fullTx?.objectStore('sessions')
   let published = false
   await Promise.all([
     (async () => {
@@ -304,7 +307,7 @@ export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = 
           return
         }
         let valid = profile.enabled && profile.epoch === claim.profile.epoch
-        if (valid && result.auto) {
+        if (valid && result.auto && sessions) {
           const { sourceId, publicId, turns, used, failure } = result.auto
           const [source, session] = await Promise.all([
             sources.get(sourceId),
@@ -346,13 +349,16 @@ export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = 
             await sources.put({ ...source, dueAt: undefined, pending: [] })
           }
         }
-        if (valid && result.rebuild) {
+        if (valid && result.rebuild && sessions) {
+          const rebuildEntries = await Promise.all(
+            result.rebuild.map(async (item) => ({
+              item,
+              source: await sources.get(item.id),
+              session: await sessions.get(item.id),
+            }))
+          )
           const covered: MemorySource[] = []
-          for (const item of result.rebuild) {
-            const [source, session] = await Promise.all([
-              sources.get(item.id),
-              sessions.get(item.id),
-            ])
+          for (const { item, source, session } of rebuildEntries) {
             if (
               !source ||
               source.publicId !== item.publicId ||

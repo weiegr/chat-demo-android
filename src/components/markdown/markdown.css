@@ -342,6 +342,7 @@
   --dsl-code-block-banner-font: var(--dsw-font-xs-13);
   --dsl-code-block-content-font: var(--dsw-font-markdown-code-block);
 
+  contain: layout style;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-markdown-code-block);
   border-radius: var(--dsl-code-block-border-radius);
@@ -369,6 +370,7 @@
 }
 
 .markdown-table-wrapper {
+  contain: layout style;
   overflow-x: auto;
 }
 

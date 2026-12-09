@@ -600,6 +600,25 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String resolveSocModelInternal() {
+        StringBuilder sb = new StringBuilder();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            String soc = Build.SOC_MODEL;
+            if (soc != null && !soc.isEmpty() && !"unknown".equalsIgnoreCase(soc)) {
+                sb.append(soc.trim());
+            }
+        }
+        for (String field : new String[]{Build.HARDWARE, Build.BOARD}) {
+            if (field != null && !field.isEmpty() && !"unknown".equalsIgnoreCase(field)) {
+                if (sb.length() > 0) {
+                    sb.append(' ');
+                }
+                sb.append(field.trim());
+            }
+        }
+        return sb.toString();
+    }
+
     private void showRenderCrashFallback(RenderProcessGoneDetail detail) {
         if (rootContainer == null || isFinishing() || isDestroyed()) {
             return;
@@ -2250,6 +2269,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean isLowRamDevice() {
             return isLowRamDeviceInternal();
+        }
+
+        @JavascriptInterface
+        public String getSocModel() {
+            return resolveSocModelInternal();
         }
 
         @JavascriptInterface

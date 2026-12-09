@@ -7,6 +7,7 @@ declare const styles: {
   readonly topFrostHidden: string
   readonly footerSlot: string
   readonly column: string
+  readonly windowTopSpacer: string
   readonly editMask: string
 }
 export = styles

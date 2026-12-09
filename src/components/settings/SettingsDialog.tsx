@@ -38,7 +38,7 @@ import {
   type HistoryImportProgress,
   type HistoryUrlImportProgress,
 } from '../../services/chat/backup.js'
-import type { SnapshotProgress } from '../../services/chat/snapshot/service.js'
+import type { SnapshotExportMode, SnapshotProgress } from '../../services/chat/snapshot/service.js'
 import { formatSize } from '../../services/attachments.js'
 import { useFontScale } from '../../app/fontScale.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
@@ -2488,6 +2488,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
+                    <SnapshotAction kind="export32" snapshot={snapshot} disabled={historyBusy} />
                     {__BETA__ ? (
                       <MobileActionCard
                         label={t('globalMemory')}
@@ -2534,6 +2535,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
+                    <SnapshotAction kind="export32" snapshot={snapshot} disabled={historyBusy} />
                     <MobileActionCard
                       danger
                       dataSettingId="deleteAllSessions"
@@ -2897,6 +2899,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
+                    <SnapshotAction kind="export32" snapshot={snapshot} disabled={historyBusy} />
                     {__BETA__ ? (
                       <SettingCell
                         dataSettingId="globalMemory"
@@ -4436,6 +4439,7 @@ const useSnapshotState = create(() => ({
   busy: false,
   importStatus: null as Status,
   exportStatus: null as Status,
+  export32Status: null as Status,
 }))
 
 const snapshotErrorStatus = (error: unknown, fallback: TranslationKey): Status =>
@@ -4443,7 +4447,9 @@ const snapshotErrorStatus = (error: unknown, fallback: TranslationKey): Status =
     ? { key: error.key, params: error.params, error: true }
     : { key: fallback, error: true }
 
-const reportSnapshotProgress = (key: 'importStatus' | 'exportStatus') => {
+type SnapshotStatusKey = 'importStatus' | 'exportStatus' | 'export32Status'
+
+const reportSnapshotProgress = (key: SnapshotStatusKey) => {
   let lastPercent = -1
   let lastWriteTime = -Infinity
   return (progress: SnapshotProgress) => {
@@ -4484,6 +4490,7 @@ const useSnapshotActions = () => {
   const busy = useSnapshotState((state) => state.busy)
   const importStatus = useSnapshotState((state) => state.importStatus)
   const exportStatus = useSnapshotState((state) => state.exportStatus)
+  const export32Status = useSnapshotState((state) => state.export32Status)
 
   useEffect(() => {
     let mounted = true
@@ -4526,23 +4533,24 @@ const useSnapshotActions = () => {
     }
   }
 
-  const save = async () => {
+  const save = async (mode: SnapshotExportMode) => {
     if (!available || useSnapshotState.getState().busy) {
       return
     }
-    useSnapshotState.setState({ busy: true, exportStatus: { key: 'snapshotExporting' } })
+    const key = mode === 'compatible32' ? 'export32Status' : 'exportStatus'
+    useSnapshotState.setState({ busy: true, [key]: { key: 'snapshotExporting' } })
     try {
       const { exportAndSaveSnapshot } = await import('../../services/chat/snapshot/service.js')
-      const record = await exportAndSaveSnapshot(reportSnapshotProgress('exportStatus'))
+      const record = await exportAndSaveSnapshot(reportSnapshotProgress(key), mode)
       useSnapshotState.setState({
-        exportStatus:
+        [key]:
           record.isAndroid && record.path
             ? { key: 'snapshotExportedWithPath', params: { path: record.path } }
             : { key: 'snapshotExportedBrowser', params: { fileName: record.fileName } },
       })
     } catch (error) {
       useSnapshotState.setState({
-        exportStatus: snapshotErrorStatus(error, 'snapshotExportFailed'),
+        [key]: snapshotErrorStatus(error, 'snapshotExportFailed'),
       })
     } finally {
       useSnapshotState.setState({ busy: false })
@@ -4555,6 +4563,7 @@ const useSnapshotActions = () => {
     available,
     importStatus,
     exportStatus,
+    export32Status,
     select: setFile,
     cancel: () => setFile(null),
     confirm,
@@ -4562,12 +4571,18 @@ const useSnapshotActions = () => {
   }
 }
 
+const snapshotActionText = {
+  import: ['snapshotImport', 'snapshotImportDescription', 'importStatus'],
+  export: ['snapshotExport', 'snapshotExportDescription', 'exportStatus'],
+  export32: ['snapshotExport32', 'snapshotExport32Description', 'export32Status'],
+} as const
+
 const SnapshotAction = ({
   kind,
   snapshot,
   disabled,
 }: {
-  kind: 'import' | 'export'
+  kind: keyof typeof snapshotActionText
   snapshot: ReturnType<typeof useSnapshotActions>
   disabled: boolean
 }) => {
@@ -4575,24 +4590,23 @@ const SnapshotAction = ({
   const isMobile = useIsMobile()
   const inputRef = useRef<HTMLInputElement>(null)
   const importing = kind === 'import'
-  const id = importing ? 'snapshotImport' : 'snapshotExport'
+  const compatible = kind === 'export32'
+  const [id, descriptionKey, statusKey] = snapshotActionText[kind]
   const label = t(id)
-  const description = t(importing ? 'snapshotImportDescription' : 'snapshotExportDescription')
+  const description = t(descriptionKey)
   const icon = importing ? <IconUploadOutline14 /> : <IconDownloadOutline16 />
   const actionDisabled = disabled || snapshot.available !== true
   const status: Status =
     snapshot.available === false
       ? { key: 'snapshotStorageUnavailable', error: true }
-      : importing
-        ? snapshot.importStatus
-        : snapshot.exportStatus
+      : snapshot[statusKey]
   const openFolderLink =
     status?.key === 'snapshotExportedWithPath' ? <OpenExportFolderLink /> : null
   const onClick = () => {
     if (importing) {
       inputRef.current?.click()
     } else {
-      void snapshot.save()
+      void snapshot.save(compatible ? 'compatible32' : 'full')
     }
   }
   const fileInput = importing ? (
@@ -4617,7 +4631,7 @@ const SnapshotAction = ({
         <MobileActionCard
           dataSettingId={id}
           label={label}
-          description={description}
+          description={compatible ? undefined : description}
           right={icon}
           disabled={actionDisabled}
           onAction={onClick}
@@ -4629,6 +4643,8 @@ const SnapshotAction = ({
             <span role="status">{renderStatusText(t, status)}</span>
             {openFolderLink}
           </div>
+        ) : compatible ? (
+          <p className={styles.mobileCardHint}>{description}</p>
         ) : null}
       </div>
     )
@@ -4639,7 +4655,7 @@ const SnapshotAction = ({
       dataSettingId={id}
       label={label}
       description={description}
-      infoAsModal
+      infoAsModal={!compatible}
       liveStatus
       status={status}
       statusAction={openFolderLink}

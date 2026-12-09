@@ -17,7 +17,8 @@ import { dismissKeyboard } from './mobileSiderState.js'
 import { SessionItem } from './SessionItem.js'
 import styles from './Sider.module.css'
 
-const OVERSCAN_ROWS = 8
+const OVERSCAN_ROWS = 10
+const WINDOW_STEP_ROWS = 4
 // 与 CSS 中的会话行和日期分组尺寸保持一致。
 const SECTION_PADDING = 4
 const SECTION_GAP = 16
@@ -178,6 +179,42 @@ export const SessionList = memo(function SessionList({
   const rowElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const headerElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
   const sectionElsRef = useRef<Map<string, HTMLDivElement>>(new Map())
+  const rowRefCallbacksRef = useRef<Map<string, (el: HTMLDivElement | null) => void>>(new Map())
+  const headerRefCallbacksRef = useRef<Map<string, (el: HTMLDivElement | null) => void>>(new Map())
+  const sectionRefCallbacksRef = useRef<Map<string, (el: HTMLDivElement | null) => void>>(
+    new Map()
+  )
+  const getCachedRef = (
+    targetMap: Map<string, HTMLDivElement>,
+    callbacks: Map<string, (el: HTMLDivElement | null) => void>,
+    key: string
+  ) => {
+    let cb = callbacks.get(key)
+    if (!cb) {
+      cb = (el: HTMLDivElement | null) => {
+        if (el) {
+          targetMap.set(key, el)
+        } else {
+          targetMap.delete(key)
+          callbacks.delete(key)
+        }
+      }
+      callbacks.set(key, cb)
+    }
+    return cb
+  }
+  const getRowRef = useCallback(
+    (id: string) => getCachedRef(rowElsRef.current, rowRefCallbacksRef.current, id),
+    []
+  )
+  const getSectionRef = useCallback(
+    (key: string) => getCachedRef(sectionElsRef.current, sectionRefCallbacksRef.current, key),
+    []
+  )
+  const getHeaderRef = useCallback(
+    (key: string) => getCachedRef(headerElsRef.current, headerRefCallbacksRef.current, key),
+    []
+  )
   const pinnedRowsClipRef = useRef<HTMLDivElement | null>(null)
   const pinnedRowsCurtainRef = useRef<HTMLDivElement | null>(null)
   const pinnedRowsRef = useRef<HTMLDivElement | null>(null)
@@ -233,7 +270,8 @@ export const SessionList = memo(function SessionList({
       const currentSections = sectionsRef.current
       const section = currentSections.find(({ end }) => end > top) ?? currentSections.at(-1)
       const sectionKey = section?.key ?? ''
-      const rowTop = Math.floor(top / rowHeight) * rowHeight
+      const stepPx = WINDOW_STEP_ROWS * rowHeight
+      const rowTop = Math.floor(top / stepPx) * stepPx
       const stuck =
         section !== undefined && !section.collapsed && top > section.top + sectionPaddingRef.current
       setScroll((previous) =>
@@ -1386,13 +1424,7 @@ export const SessionList = memo(function SessionList({
             const renderRow = (session: SessionSummary, index: number) => (
               <div
                 key={session.id}
-                ref={(el) => {
-                  if (el) {
-                    rowElsRef.current.set(session.id, el)
-                  } else {
-                    rowElsRef.current.delete(session.id)
-                  }
-                }}
+                ref={getRowRef(session.id)}
                 className={styles.sessionRow}
                 style={{
                   top: (pinned ? 0 : section.rowsTop - section.top) + index * rowHeight,
@@ -1459,24 +1491,12 @@ export const SessionList = memo(function SessionList({
             return (
               <div
                 key={section.key}
-                ref={(el) => {
-                  if (el) {
-                    sectionElsRef.current.set(section.key, el)
-                  } else {
-                    sectionElsRef.current.delete(section.key)
-                  }
-                }}
+                ref={getSectionRef(section.key)}
                 className={styles.section}
                 style={{ top: section.top, height: section.end - section.top }}
               >
                 <div
-                  ref={(el) => {
-                    if (el) {
-                      headerElsRef.current.set(section.key, el)
-                    } else {
-                      headerElsRef.current.delete(section.key)
-                    }
-                  }}
+                  ref={getHeaderRef(section.key)}
                   className={styles.sectionHeader}
                   data-stuck={current && scroll.stuck ? 'true' : undefined}
                 >

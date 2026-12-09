@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useDeferredValue,
   useEffect,
   useMemo,
   useRef,
@@ -160,23 +161,36 @@ const ActiveRpContextProgress = ({ children }: { children: ReactNode }) => {
     }
   }, [enabled, sessionId, textFileKey])
 
+  const deferredHistory = useDeferredValue(history)
+  const deferredQuestion = useDeferredValue(question)
+  const deferredTexts = useDeferredValue(texts)
+  const deferredPendingTextIds = useDeferredValue(pendingTextIds)
+
   const preview = useMemo(() => {
     if (!enabled) {
       return 0
     }
     const prompt = buildRpPrompt({
-      history,
-      question,
+      history: deferredHistory,
+      question: deferredQuestion,
       model,
       thinking: false,
-      texts,
+      texts: deferredTexts,
       preview: true,
-      pendingTextIds,
+      pendingTextIds: deferredPendingTextIds,
     })
     const context = currentRpContext(prompt, buildRpSystem(system))
     return measureRpInput(context.system, context.messages, prompt.files, model, prompt.rounds)
       .projected
-  }, [enabled, history, model, pendingTextIds, question, system, texts])
+  }, [
+    enabled,
+    deferredHistory,
+    model,
+    deferredPendingTextIds,
+    deferredQuestion,
+    system,
+    deferredTexts,
+  ])
 
   const sample = streaming ? draft?.rpContext : undefined
   const streamed = useRef<{ id: string; prefill: number; length: number; tokens: number }>()

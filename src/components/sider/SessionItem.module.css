@@ -23,7 +23,8 @@
     }
   }
 
-  &.longPressed {
+  &.longPressed,
+  &:not(.active)[data-pressing='true'] {
     background-color: var(--dsw-specific-sidebar-nav-item-hover);
   }
 
