@@ -3,6 +3,7 @@ export type PerfTier = 'high' | 'low'
 interface AndroidPerfHost {
   getAndroidSdkInt?: () => number
   getWebViewMajorVersion?: () => number
+  getWebViewPackageName?: () => string
   isLowRamDevice?: () => boolean
   getSocModel?: () => string
 }
@@ -39,14 +40,21 @@ const ENTRY_SOC_PATTERNS = [
   /\bsm4\d{3}(?![0-9])/i,
   /\bsm6[12]\d\d(?![0-9])/i,
   /\bsm6375(?![0-9])/i,
+  /\bsm7(?:1\d\d|2\d\d|325)(?![0-9])/i,
+  /\byupik(?![a-z0-9])/i,
   /\bsdm4\d\d(?![0-9])/i,
   /\bsdm6[236]\d(?![0-9])/i,
   /\bqm215(?![0-9])/i,
   /\bmsm89\d\d(?![0-9])/i,
   /\b(?:t310|t606|t610|t612|t616|t618|t620|t700|sc9863[a-z]?|ums\d+)(?![0-9])/i,
-  /\bkirin\s*(?:65\d|710)(?![0-9])/i,
+  /\bkirin\s*(?:65\d|710|810|820)(?![0-9])/i,
   /\bhi6250(?![0-9])/i,
 ]
+
+const CONSTRAINED_WEBVIEW_PACKAGE_PATTERN = /^com\.huawei\.webview$/i
+
+export const isConstrainedWebViewPackage = (packageName: string): boolean =>
+  CONSTRAINED_WEBVIEW_PACKAGE_PATTERN.test(packageName.trim())
 
 export const isEntryLevelSoc = (socText: string): boolean => {
   const normalized = socText.trim()
@@ -60,7 +68,8 @@ const WEAK_MALI_PATTERNS = [
 ]
 const MALI_G57_PATTERN = /\bmali-g57(?![0-9])/i
 const STRONG_MALI_G57_PATTERN = /\bmali-g57\s*(?:mc|mp)(?:[3-9]|\d{2,})(?![0-9])/i
-const WEAK_ADRENO_PATTERN = /\badreno(?:\s*\(tm\))?\s*(?:[34]\d\d|50\d|51\d|61[023689])(?![0-9])/i
+const WEAK_ADRENO_PATTERN =
+  /\badreno(?:\s*\(tm\))?\s*(?:[34]\d\d|50\d|51\d|61[023689]|620|642l?)(?![0-9])/i
 const OTHER_WEAK_GPU_PATTERN = /\b(?:powervr|img\s+bxm|swiftshader|llvmpipe)\b/i
 
 export const isWeakMobileGpu = (renderer: string): boolean => {
@@ -127,6 +136,9 @@ const detectPerfTier = (): PerfTier => {
       if (Number.isFinite(wvMajor) && wvMajor > 0 && wvMajor < 105) {
         return 'low'
       }
+      if (isConstrainedWebViewPackage(host.getWebViewPackageName?.() ?? '')) {
+        return 'low'
+      }
       if (host.isLowRamDevice?.() === true) {
         return 'low'
       }
@@ -144,6 +156,15 @@ const detectPerfTier = (): PerfTier => {
     const chromeMatch = /Chrome\/(\d+)/i.exec(ua)
     const chromeMajor = chromeMatch ? Number(chromeMatch[1]) : 0
     if (/Android/i.test(ua) && Number.isFinite(chromeMajor) && chromeMajor > 0 && chromeMajor < 105) {
+      return 'low'
+    }
+    if (
+      /Android/i.test(ua) &&
+      /HarmonyOS|HuaweiBrowser/i.test(ua) &&
+      Number.isFinite(chromeMajor) &&
+      chromeMajor > 0 &&
+      chromeMajor < 120
+    ) {
       return 'low'
     }
     const nav = navigator as PerfNavigator

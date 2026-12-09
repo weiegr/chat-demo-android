@@ -89,6 +89,8 @@ type Settings = {
   fontScale: number
   /** 是否开启个人中心（设置页顶部背景图、头像、昵称及侧边栏账号入口） */
   personalCenterEnabled: boolean
+  /** 开启个人中心时，静置后是否自动隐藏顶部背景图和头像旁的编辑按钮 */
+  autoHideProfileEditButtons: boolean
   /** 是否在新对话页面显示各模式下方的提示语 */
   modeHintsEnabled: boolean
   /** 是否在快速、专家和 RP 模式下自动收起思考链 */
@@ -229,6 +231,7 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     fontScaleFollowSystem: read(KEYS.fontScaleFollowSystem) === 'true',
     fontScale: initialFontScale(),
     personalCenterEnabled: read(KEYS.personalCenterEnabled) === 'true',
+    autoHideProfileEditButtons: read(KEYS.autoHideProfileEditButtons) !== 'false',
     modeHintsEnabled: read(KEYS.modeHintsEnabled) !== 'false',
     autoCollapseThinking: read(KEYS.autoCollapseThinking) === 'true',
     toolReadLinkEnabled: read(KEYS.toolReadLinkEnabled) !== 'false',
@@ -394,6 +397,11 @@ export const setFontScale = (value: number) => {
 export const setPersonalCenterEnabled = (personalCenterEnabled: boolean) => {
   write(KEYS.personalCenterEnabled, String(personalCenterEnabled))
   useSettings.setState({ personalCenterEnabled })
+}
+
+export const setAutoHideProfileEditButtons = (autoHideProfileEditButtons: boolean) => {
+  write(KEYS.autoHideProfileEditButtons, String(autoHideProfileEditButtons))
+  useSettings.setState({ autoHideProfileEditButtons })
 }
 
 export const setModeHintsEnabled = (modeHintsEnabled: boolean) => {

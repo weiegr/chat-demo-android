@@ -280,6 +280,9 @@ export const zh = {
   settingsPersonalCenter: '个人中心',
   settingsPersonalCenterDesc:
     '关闭后，设置页顶部不再显示背景图、头像和昵称，侧边栏底部将替换为「设置」。已保存的资料会保留，重新开启后恢复显示。',
+  settingsAutoHideProfileEditButtons: '背景头像编辑按钮自动隐藏',
+  settingsAutoHideProfileEditButtonsDesc:
+    '开启个人中心时生效。静置片刻后自动隐藏顶部背景图和头像旁的编辑按钮，轻触屏幕、滚动或移动指针时重新显示。',
   settingsNickname: '设置昵称',
   settingsNicknameField: '昵称',
   settingsNicknamePlaceholder: '请输入昵称（留空则清空）',

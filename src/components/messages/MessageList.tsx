@@ -10,6 +10,7 @@ import {
   useState,
 } from 'react'
 import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
+import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { IconChevronDownOutline14 } from '../base/icons.js'
 import {
@@ -24,6 +25,7 @@ import type {
   Session,
 } from '../../services/chat/types.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
+import { subscribeAttachMotion } from '../chatInput/attachMotion.js'
 import { useMobileSider } from '../sider/mobileSiderState.js'
 import type { SelectMessageVersion } from './BranchSwitcher.js'
 import { AssistantMessage } from './AssistantMessage.js'
@@ -133,6 +135,22 @@ export const MessageList = memo(function MessageList({
   const scrollTopRef = useRef(0)
   const stuckThinkIdsRef = useRef(new Set<string>())
   const imeTransitioningRef = useRef(false)
+  const attachTransitioningRef = useRef(false)
+  const imeCachedGapBelowRef = useRef<number | null>(null)
+  const imeButtonShiftRef = useRef(0)
+  const attachButtonOffsetRef = useRef(0)
+  const syncScrollButtonTransform = useCallback(() => {
+    const btn = scrollButtonRef.current
+    if (!btn) {
+      return
+    }
+    const y = attachButtonOffsetRef.current - imeButtonShiftRef.current
+    if (Math.abs(y) > 0.05) {
+      btn.style.transform = `translate3d(0, ${y.toFixed(2)}px, 0)`
+    } else {
+      btn.style.removeProperty('transform')
+    }
+  }, [])
   const showScrollButtonRef = useRef(false)
   const [showScrollButton, setShowScrollButton] = useState(false)
   const updateShowScrollButton = useCallback((next: boolean) => {
@@ -225,7 +243,7 @@ export const MessageList = memo(function MessageList({
   )
 
   const scrollToBottom = useCallback(() => {
-    if (editingUserMessageRef.current) {
+    if (editingUserMessageRef.current || attachTransitioningRef.current) {
       return
     }
     if (imeTransitioningRef.current) {
@@ -261,12 +279,16 @@ export const MessageList = memo(function MessageList({
   }, [])
 
   const scheduleScrollToBottom = useCallback(() => {
-    if (editingUserMessageRef.current || scrollToBottomRafRef.current !== null) {
+    if (
+      editingUserMessageRef.current ||
+      attachTransitioningRef.current ||
+      scrollToBottomRafRef.current !== null
+    ) {
       return
     }
     scrollToBottomRafRef.current = requestAnimationFrame(() => {
       scrollToBottomRafRef.current = null
-      if (!editingUserMessageRef.current) {
+      if (!editingUserMessageRef.current && !attachTransitioningRef.current) {
         scrollToBottom()
       }
     })
@@ -502,6 +524,7 @@ export const MessageList = memo(function MessageList({
         startIndexRef.current > 0 &&
         !loadingOlderRef.current &&
         !imeTransitioningRef.current &&
+        !attachTransitioningRef.current &&
         !scrollToTopPendingRef.current
       ) {
         prependAnchorRef.current = { prevScrollHeight: el.scrollHeight, prevScrollTop: top }
@@ -608,7 +631,9 @@ export const MessageList = memo(function MessageList({
       const safeLift = lift > 0.05 ? lift : 0
       currentContentLift = safeLift
       if (safeLift > 0) {
-        scroll.style.willChange = 'transform'
+        if (!isLowPerfTier()) {
+          scroll.style.willChange = 'transform'
+        }
         scroll.style.transform = `translate3d(0, ${(-safeLift).toFixed(2)}px, 0)`
       } else {
         scroll.style.removeProperty('transform')
@@ -629,10 +654,8 @@ export const MessageList = memo(function MessageList({
       }
       scroll.style.removeProperty('transform')
       scroll.style.removeProperty('will-change')
-      const btn = scrollButtonRef.current
-      if (btn) {
-        btn.style.removeProperty('transform')
-      }
+      imeButtonShiftRef.current = 0
+      syncScrollButtonTransform()
     }
 
     /** 键盘动画期间按缓存的底距计算 GPU 抬升量，仅在打开起点或流式内容增长时刷新布局读取 */
@@ -640,6 +663,7 @@ export const MessageList = memo(function MessageList({
       if (refreshMetrics || cachedGapBelow === null) {
         followScrollBottom(scroll)
         cachedGapBelow = getGapBelow()
+        imeCachedGapBelowRef.current = cachedGapBelow
       }
       const lift = shift > 0.05 ? Math.max(0, shift - cachedGapBelow) : 0
       setContentLift(lift)
@@ -663,13 +687,11 @@ export const MessageList = memo(function MessageList({
       }
       const transform = shift > 0.05 ? `translate3d(0, ${(-shift).toFixed(2)}px, 0)` : ''
       const footerSlot = footerSlotRef.current
-      const btn = scrollButtonRef.current
       if (footerSlot) {
         footerSlot.style.transform = transform
       }
-      if (btn) {
-        btn.style.transform = transform
-      }
+      imeButtonShiftRef.current = shift > 0.05 ? shift : 0
+      syncScrollButtonTransform()
     }
 
     const beginOpening = () => {
@@ -687,6 +709,7 @@ export const MessageList = memo(function MessageList({
       } else {
         cachedGapBelow = null
       }
+      imeCachedGapBelowRef.current = cachedGapBelow
       if (footerSlotRef.current) {
         footerSlotRef.current.style.willChange = 'transform'
       }
@@ -697,6 +720,7 @@ export const MessageList = memo(function MessageList({
       resetContainerScroll()
       imeTransitioningRef.current = true
       cachedGapBelow = null
+      imeCachedGapBelowRef.current = null
       closeSticky = !editingUserMessageRef.current && stickyRef.current
       const settledPx = getPaddingBottom()
       if (settledPx > 0.5) {
@@ -728,6 +752,7 @@ export const MessageList = memo(function MessageList({
       closeStartShift = 0
       closeDeltaScroll = 0
       cachedGapBelow = null
+      imeCachedGapBelowRef.current = null
       if (shift > 0.5) {
         container.style.paddingBottom = `${shift.toFixed(2)}px`
       } else {
@@ -843,10 +868,321 @@ export const MessageList = memo(function MessageList({
       unsubscribe()
       syncImeContentRef.current = null
       imeTransitioningRef.current = false
+      imeCachedGapBelowRef.current = null
       clearPaddingBottom()
       clearTransforms()
     }
-  }, [isMobile, readOnly, followScrollBottom, syncTopFrostScrolled])
+  }, [isMobile, readOnly, followScrollBottom, syncTopFrostScrolled, syncScrollButtonTransform])
+
+  // 移动端附件面板开合期间，消息区以纯 GPU 位移同步跟进（含切软键盘的同帧无缝交接）
+  useLayoutEffect(() => {
+    const scroll = scrollRef.current
+    const content = contentRef.current
+    if (!isMobile || readOnly || !scroll || !content) {
+      return
+    }
+    let prewarmTimer: number | null = null
+    let btnSettleRaf: number | null = null
+    let wasSticky = false
+    let prevScrollTop = 0
+    let fromImeHoldContent = 0
+    let fromImeHoldBtn = 0
+    let fromImeSticky = false
+    let fromImePrevScrollTop = 0
+    let toImeHoldContent = 0
+    let toImeHoldBtn = 0
+    let toImeSticky = false
+    let toImePrevScrollTop = 0
+
+    const clearPrewarm = () => {
+      if (prewarmTimer !== null) {
+        window.clearTimeout(prewarmTimer)
+        prewarmTimer = null
+      }
+    }
+
+    const clearBtnSettleRaf = () => {
+      if (btnSettleRaf !== null) {
+        cancelAnimationFrame(btnSettleRaf)
+        btnSettleRaf = null
+      }
+    }
+
+    const clearAttachContentTransforms = () => {
+      clearPrewarm()
+      clearBtnSettleRaf()
+      content.style.removeProperty('transition')
+      content.style.removeProperty('transform')
+      content.style.removeProperty('will-change')
+      attachButtonOffsetRef.current = 0
+      const btn = scrollButtonRef.current
+      if (btn) {
+        btn.style.removeProperty('transition')
+        btn.style.removeProperty('will-change')
+      }
+      syncScrollButtonTransform()
+    }
+
+    const settleScrollButtonToZero = (durationMs: number, easing: string) => {
+      const btn = scrollButtonRef.current
+      const startBtnOffset = attachButtonOffsetRef.current
+      if (!btn || Math.abs(startBtnOffset) <= 0.5) {
+        return
+      }
+      if (imeTransitioningRef.current) {
+        clearBtnSettleRaf()
+        const startedAt = performance.now()
+        const stepBtn = (now: number) => {
+          const t = Math.min(1, Math.max(0, (now - startedAt) / durationMs))
+          const eased = 1 - (1 - t) ** 3
+          attachButtonOffsetRef.current = startBtnOffset * (1 - eased)
+          syncScrollButtonTransform()
+          if (t < 1) {
+            btnSettleRaf = requestAnimationFrame(stepBtn)
+          } else {
+            btnSettleRaf = null
+          }
+        }
+        btnSettleRaf = requestAnimationFrame(stepBtn)
+      } else {
+        void btn.offsetHeight
+        btn.style.willChange = 'transform'
+        btn.style.transition = `transform ${durationMs}ms ${easing}`
+        attachButtonOffsetRef.current = 0
+        syncScrollButtonTransform()
+      }
+    }
+
+    const unsubscribe = subscribeAttachMotion((event) => {
+      if (event.phase === 'prewarm') {
+        content.style.willChange = 'transform'
+        clearPrewarm()
+        prewarmTimer = window.setTimeout(() => {
+          prewarmTimer = null
+          if (!attachTransitioningRef.current && !content.style.transform) {
+            content.style.removeProperty('will-change')
+          }
+        }, 500)
+        return
+      }
+      if (event.phase === 'before-open') {
+        if (imeTransitioningRef.current) {
+          return
+        }
+        wasSticky = stickyRef.current && !editingUserMessageRef.current
+        prevScrollTop = scroll.scrollTop
+        attachTransitioningRef.current = true
+        return
+      }
+      if (event.phase === 'open-start') {
+        clearPrewarm()
+        if (imeTransitioningRef.current) {
+          attachTransitioningRef.current = false
+          return
+        }
+        attachTransitioningRef.current = true
+        let lift = 0
+        if (wasSticky) {
+          followScrollBottom(scroll)
+          lift = Math.max(0, scroll.scrollTop - prevScrollTop)
+        } else {
+          if (scroll.scrollTop !== prevScrollTop) {
+            scroll.scrollTop = prevScrollTop
+          }
+          scrollTopRef.current = scroll.scrollTop
+          syncTopFrostScrolled(scroll)
+        }
+        if (lift > 0.5) {
+          content.style.transition = 'none'
+          content.style.willChange = 'transform'
+          content.style.transform = `translate3d(0, ${lift.toFixed(2)}px, 0)`
+          void content.offsetHeight
+          content.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+          content.style.transform = 'translate3d(0, 0, 0)'
+        } else {
+          content.style.removeProperty('will-change')
+        }
+        const btn = scrollButtonRef.current
+        if (btn && event.height > 0.5) {
+          btn.style.transition = 'none'
+          btn.style.willChange = 'transform'
+          attachButtonOffsetRef.current = event.height
+          syncScrollButtonTransform()
+          void btn.offsetHeight
+          btn.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+          attachButtonOffsetRef.current = 0
+          syncScrollButtonTransform()
+        }
+        return
+      }
+      if (event.phase === 'close-start') {
+        clearPrewarm()
+        if (imeTransitioningRef.current) {
+          return
+        }
+        attachTransitioningRef.current = true
+        const distToBottom = Math.max(0, scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop)
+        const drop = Math.min(scroll.scrollTop, Math.max(0, event.height - distToBottom))
+        if (drop > 0.5) {
+          content.style.willChange = 'transform'
+          content.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+          content.style.transform = `translate3d(0, ${drop.toFixed(2)}px, 0)`
+        }
+        const btn = scrollButtonRef.current
+        if (btn && event.height > 0.5) {
+          btn.style.willChange = 'transform'
+          btn.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+          attachButtonOffsetRef.current = event.height
+          syncScrollButtonTransform()
+        }
+        return
+      }
+      if (event.phase === 'from-ime-prepare') {
+        clearPrewarm()
+        clearBtnSettleRaf()
+        fromImeSticky = stickyRef.current && !editingUserMessageRef.current
+        fromImePrevScrollTop = scroll.scrollTop
+        attachTransitioningRef.current = true
+        return
+      }
+      if (event.phase === 'from-ime-hold') {
+        clearPrewarm()
+        clearBtnSettleRaf()
+        if (fromImeSticky) {
+          followScrollBottom(scroll)
+          fromImeHoldContent = Math.max(0, scroll.scrollTop - fromImePrevScrollTop)
+        } else {
+          if (scroll.scrollTop !== fromImePrevScrollTop) {
+            scroll.scrollTop = fromImePrevScrollTop
+          }
+          fromImeHoldContent = 0
+          scrollTopRef.current = scroll.scrollTop
+          syncTopFrostScrolled(scroll)
+        }
+        fromImeHoldBtn = event.height
+        if (fromImeHoldContent > 0.5) {
+          content.style.transition = 'none'
+          content.style.willChange = 'transform'
+          content.style.transform = `translate3d(0, ${fromImeHoldContent.toFixed(2)}px, 0)`
+        } else {
+          content.style.removeProperty('transition')
+          content.style.removeProperty('transform')
+          content.style.removeProperty('will-change')
+        }
+        const btn = scrollButtonRef.current
+        if (btn && fromImeHoldBtn > 0.5) {
+          btn.style.removeProperty('transition')
+          btn.style.willChange = 'transform'
+          attachButtonOffsetRef.current = fromImeHoldBtn
+          syncScrollButtonTransform()
+        }
+        return
+      }
+      if (event.phase === 'from-ime-progress') {
+        const gap = imeCachedGapBelowRef.current ?? 0
+        const initialOuterLift =
+          fromImeSticky && imeTransitioningRef.current ? Math.max(0, event.startShift - gap) : 0
+        const outerLift =
+          fromImeSticky && imeTransitioningRef.current ? Math.max(0, event.shift - gap) : 0
+        const desiredTotalLift = (initialOuterLift - fromImeHoldContent) * (1 - event.progress)
+        const contentOffset = outerLift - desiredTotalLift
+        content.style.transform =
+          Math.abs(contentOffset) > 0.05 ? `translate3d(0, ${contentOffset.toFixed(2)}px, 0)` : ''
+        if (fromImeHoldBtn > 0.5) {
+          attachButtonOffsetRef.current = fromImeHoldBtn * (1 - event.progress)
+          syncScrollButtonTransform()
+        }
+        return
+      }
+      if (event.phase === 'from-ime-settle') {
+        if (fromImeHoldContent > 0.5) {
+          void content.offsetHeight
+          content.style.willChange = 'transform'
+          content.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+          content.style.transform = 'translate3d(0, 0, 0)'
+        }
+        settleScrollButtonToZero(event.durationMs, event.easing)
+        return
+      }
+      if (event.phase === 'to-ime-prepare') {
+        clearPrewarm()
+        clearBtnSettleRaf()
+        toImeSticky = stickyRef.current && !editingUserMessageRef.current
+        toImePrevScrollTop = scroll.scrollTop
+        attachTransitioningRef.current = true
+        return
+      }
+      if (event.phase === 'to-ime-hold') {
+        clearPrewarm()
+        clearBtnSettleRaf()
+        toImeHoldContent = Math.max(0, toImePrevScrollTop - scroll.scrollTop)
+        toImeHoldBtn = event.height
+        scrollTopRef.current = scroll.scrollTop
+        syncTopFrostScrolled(scroll)
+        if (toImeHoldContent > 0.5) {
+          content.style.transition = 'none'
+          content.style.willChange = 'transform'
+          content.style.transform = `translate3d(0, ${(-toImeHoldContent).toFixed(2)}px, 0)`
+        } else {
+          content.style.removeProperty('transition')
+          content.style.removeProperty('transform')
+          content.style.removeProperty('will-change')
+        }
+        const btn = scrollButtonRef.current
+        if (btn && toImeHoldBtn > 0.5) {
+          btn.style.removeProperty('transition')
+          btn.style.willChange = 'transform'
+          attachButtonOffsetRef.current = -toImeHoldBtn
+          syncScrollButtonTransform()
+        }
+        return
+      }
+      if (event.phase === 'to-ime-progress') {
+        const gap = imeCachedGapBelowRef.current ?? 0
+        const outerLift =
+          toImeSticky && imeTransitioningRef.current ? Math.max(0, event.shift - gap) : 0
+        const finalOuterLift =
+          toImeSticky && imeTransitioningRef.current ? Math.max(0, event.targetShift - gap) : 0
+        const desiredTotalLift =
+          toImeHoldContent + (finalOuterLift - toImeHoldContent) * event.progress
+        const contentOffset = desiredTotalLift - outerLift
+        content.style.transform =
+          Math.abs(contentOffset) > 0.05 ? `translate3d(0, ${(-contentOffset).toFixed(2)}px, 0)` : ''
+        if (toImeHoldBtn > 0.5) {
+          attachButtonOffsetRef.current = -toImeHoldBtn * (1 - event.progress)
+          syncScrollButtonTransform()
+        }
+        return
+      }
+      if (event.phase === 'to-ime-settle') {
+        if (toImeHoldContent > 0.5) {
+          void content.offsetHeight
+          content.style.willChange = 'transform'
+          content.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+          content.style.transform = 'translate3d(0, 0, 0)'
+        }
+        settleScrollButtonToZero(event.durationMs, event.easing)
+        return
+      }
+      const wasActive = attachTransitioningRef.current
+      attachTransitioningRef.current = false
+      fromImeHoldContent = 0
+      fromImeHoldBtn = 0
+      toImeHoldContent = 0
+      toImeHoldBtn = 0
+      clearAttachContentTransforms()
+      if (wasActive && !imeTransitioningRef.current) {
+        scrollTopRef.current = scroll.scrollTop
+        syncTopFrostScrolled(scroll)
+      }
+    })
+
+    return () => {
+      unsubscribe()
+      attachTransitioningRef.current = false
+      clearAttachContentTransforms()
+    }
+  }, [isMobile, readOnly, followScrollBottom, syncTopFrostScrolled, syncScrollButtonTransform])
 
   const lastIndex = messages.length - 1
   const visibleSlice = startIndex > 0 ? messages.slice(startIndex) : messages

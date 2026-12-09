@@ -163,6 +163,7 @@ public class MainActivity extends Activity {
     private boolean tiltDispatchInFlight = false;
     private long lastTiltDispatchNs = 0L;
     private int cachedWebViewMajorVersion = -1;
+    private volatile String cachedWebViewPackageName = null;
     private final float[] tiltRotationMatrix = new float[9];
     private final SensorEventListener tiltSensorListener = new SensorEventListener() {
         @Override
@@ -589,6 +590,24 @@ public class MainActivity extends Activity {
         }
         cachedWebViewMajorVersion = Math.max(0, major);
         return cachedWebViewMajorVersion;
+    }
+
+    private String resolveWebViewPackageName() {
+        String cached = cachedWebViewPackageName;
+        if (cached != null) {
+            return cached;
+        }
+        String pkgName = "";
+        try {
+            PackageInfo wvPkg = WebView.getCurrentWebViewPackage();
+            if (wvPkg != null && wvPkg.packageName != null) {
+                pkgName = wvPkg.packageName.trim();
+            }
+        } catch (Throwable ignored) {
+            pkgName = "";
+        }
+        cachedWebViewPackageName = pkgName;
+        return pkgName;
     }
 
     private boolean isLowRamDeviceInternal() {
@@ -2264,6 +2283,11 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public int getWebViewMajorVersion() {
             return resolveWebViewMajorVersion();
+        }
+
+        @JavascriptInterface
+        public String getWebViewPackageName() {
+            return resolveWebViewPackageName();
         }
 
         @JavascriptInterface

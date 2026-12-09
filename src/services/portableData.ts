@@ -56,6 +56,7 @@ export const PORTABLE_SETTING_KEYS = {
   toolImageGenerationEnabled: 'chat-demo:tool-image-generation-enabled',
   toolWritingLengthEnabled: 'chat-demo:tool-writing-length-enabled',
   toolRenderHtmlEnabled: 'chat-demo:tool-render-html-enabled',
+  autoHideProfileEditButtons: 'chat-demo:auto-hide-profile-edit-buttons',
 } as const
 
 export const PORTABLE_ACCOUNT_KEY = 'chat-demo:mock-account-profile'
@@ -151,6 +152,7 @@ const validators: Record<PortableKey, (value: string) => boolean> = {
   [keys.toolImageGenerationEnabled]: booleanValue,
   [keys.toolWritingLengthEnabled]: booleanValue,
   [keys.toolRenderHtmlEnabled]: booleanValue,
+  [keys.autoHideProfileEditButtons]: booleanValue,
   [PORTABLE_ACCOUNT_KEY]: (value) => {
     const profile: unknown = JSON.parse(value)
     return (

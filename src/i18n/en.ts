@@ -294,6 +294,9 @@ export const en = {
   settingsPersonalCenter: 'Personal center',
   settingsPersonalCenterDesc:
     'When turned off, the cover image, avatar, and nickname are hidden from Settings, and the sidebar entry switches to Settings. Your saved profile is kept and restored when turned back on.',
+  settingsAutoHideProfileEditButtons: 'Auto-hide profile edit buttons',
+  settingsAutoHideProfileEditButtonsDesc:
+    'Takes effect when Personal center is enabled. Automatically hides the cover and avatar edit buttons after a brief idle period, and shows them again on touch, scroll, or pointer movement.',
   settingsNickname: 'Nickname',
   settingsNicknameField: 'Nickname',
   settingsNicknamePlaceholder: 'Enter a nickname (leave blank to clear)',

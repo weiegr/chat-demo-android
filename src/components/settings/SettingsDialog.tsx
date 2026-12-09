@@ -56,6 +56,7 @@ import { useChatStore } from '../../services/chat/store.js'
 import { useGlobalMemory } from '../../services/chat/globalMemory.js'
 import {
   setAutoCollapseThinking,
+  setAutoHideProfileEditButtons,
   setAutoReadAloud,
   setAllowVideoUpload,
   setLocale,
@@ -225,12 +226,74 @@ const applyHeroParallax = (
   }
 }
 
+const HERO_EDIT_AUTO_HIDE_DELAY_MS = 3000
+
+const useHeroEditButtonsAutoHide = (active: boolean) => {
+  const [hidden, setHidden] = useState(false)
+  const timerRef = useRef<number | null>(null)
+  const activeRef = useRef(active)
+  const lastScheduleAtRef = useRef(0)
+  activeRef.current = active
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current)
+      timerRef.current = null
+    }
+  }, [])
+
+  const scheduleHide = useCallback(() => {
+    clearTimer()
+    if (!activeRef.current) {
+      return
+    }
+    lastScheduleAtRef.current = performance.now()
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null
+      if (activeRef.current) {
+        setHidden(true)
+      }
+    }, HERO_EDIT_AUTO_HIDE_DELAY_MS)
+  }, [clearTimer])
+
+  useEffect(() => {
+    clearTimer()
+    setHidden(false)
+    if (active) {
+      scheduleHide()
+    }
+    return clearTimer
+  }, [active, clearTimer, scheduleHide])
+
+  const wake = useCallback(
+    (throttle = false) => {
+      if (!activeRef.current) {
+        return
+      }
+      setHidden(false)
+      if (
+        throttle &&
+        timerRef.current !== null &&
+        performance.now() - lastScheduleAtRef.current < 200
+      ) {
+        return
+      }
+      scheduleHide()
+    },
+    [scheduleHide]
+  )
+
+  return { hidden: active && hidden, wake }
+}
+
 const DesktopAccountHero = ({
   avatarDataUrl,
   coverDataUrl,
   accountLabel,
   avatarAriaLabel,
   coverAriaLabel,
+  autoHideEditButtons,
+  pickerActive,
   onEditAvatar,
   onEditCover,
 }: {
@@ -239,6 +302,8 @@ const DesktopAccountHero = ({
   accountLabel: string
   avatarAriaLabel: string
   coverAriaLabel: string
+  autoHideEditButtons: boolean
+  pickerActive: boolean
   onEditAvatar: () => void
   onEditCover: () => void
 }) => {
@@ -253,6 +318,10 @@ const DesktopAccountHero = ({
   const currentRef = useRef({ x: 0, y: 0 })
   const rafRef = useRef(0)
   const lastFrameRef = useRef(0)
+  const [focusWithin, setFocusWithin] = useState(false)
+  const { hidden: editButtonsHidden, wake: wakeEditButtons } = useHeroEditButtonsAutoHide(
+    autoHideEditButtons && !pickerActive && !focusWithin
+  )
 
   const getTargets = useCallback(
     (): HeroParallaxTargets => ({
@@ -306,7 +375,15 @@ const DesktopAccountHero = ({
   return (
     <div
       className={styles.desktopAccountHero}
+      onFocusCapture={() => setFocusWithin(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+          setFocusWithin(false)
+        }
+      }}
+      onPointerDown={() => wakeEditButtons(false)}
       onPointerMove={(event) => {
+        wakeEditButtons(true)
         if (prefersReducedMotion()) {
           return
         }
@@ -371,16 +448,21 @@ const DesktopAccountHero = ({
           </div>
           <button
             type="button"
+            tabIndex={editButtonsHidden ? -1 : undefined}
+            aria-hidden={editButtonsHidden || undefined}
             className={clsx(
               styles.heroAvatarEditButton,
               styles.desktopHeroAvatarEditButton,
-              coverDataUrl && styles.heroEditOnCover
+              coverDataUrl && styles.heroEditOnCover,
+              editButtonsHidden && styles.heroEditButtonAutoHidden
             )}
             aria-label={avatarAriaLabel}
             onClick={onEditAvatar}
           >
-            <span ref={avatarEditParallaxRef} className={styles.heroParallaxLayer}>
-              <IconEditOutline16 />
+            <span className={styles.heroEditAutoHideLayer}>
+              <span ref={avatarEditParallaxRef} className={styles.heroParallaxLayer}>
+                <IconEditOutline16 />
+              </span>
             </span>
           </button>
         </div>
@@ -398,16 +480,21 @@ const DesktopAccountHero = ({
       </div>
       <button
         type="button"
+        tabIndex={editButtonsHidden ? -1 : undefined}
+        aria-hidden={editButtonsHidden || undefined}
         className={clsx(
           styles.heroCoverEditButton,
           styles.desktopHeroCoverEditButton,
-          coverDataUrl && styles.heroEditOnCover
+          coverDataUrl && styles.heroEditOnCover,
+          editButtonsHidden && styles.heroEditButtonAutoHidden
         )}
         aria-label={coverAriaLabel}
         onClick={onEditCover}
       >
-        <span ref={coverEditParallaxRef} className={styles.heroParallaxLayer}>
-          <IconEditOutline16 />
+        <span className={styles.heroEditAutoHideLayer}>
+          <span ref={coverEditParallaxRef} className={styles.heroParallaxLayer}>
+            <IconEditOutline16 />
+          </span>
         </span>
       </button>
     </div>
@@ -545,6 +632,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const t = useTranslate()
   const isMobile = useIsMobile()
   const personalCenterEnabled = useSettings((state) => state.personalCenterEnabled)
+  const autoHideProfileEditButtons = useSettings((state) => state.autoHideProfileEditButtons)
   const locale = useSettings((state) => state.locale)
   const themePreference = useSettings((state) => state.themePreference)
   const darkBackgroundIntensity = useSettings((state) => state.darkBackgroundIntensity)
@@ -592,7 +680,6 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const [desktopSubPage, setDesktopSubPage] = useState<DesktopSubPage | null>(null)
   const [searchQuery, setSearchQuery] = useState('')
   const [mobileSearchFocused, setMobileSearchFocused] = useState(false)
-  const [inMobileSettingsView, setInMobileSettingsView] = useState(false)
   const [desktopSearchActiveIndex, setDesktopSearchActiveIndex] = useState(0)
   const [pendingFocusSettingId, setPendingFocusSettingId] = useState<string | null>(null)
   const [localeTrigger, setLocaleTrigger] = useState(0)
@@ -602,14 +689,43 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const mobileSearchBarRef = useRef<HTMLDivElement>(null)
+  const mobileSearchDockInnerRef = useRef<HTMLDivElement>(null)
   const searchPrewarmTimerRef = useRef<number | null>(null)
   const desktopSearchListRef = useRef<HTMLDivElement>(null)
   const mobileSearchTouchStartYRef = useRef<number | null>(null)
   const mainTouchStartYRef = useRef<number | null>(null)
   const inMobileSettingsViewRef = useRef(false)
+  const mobileSearchKeepVisibleRef = useRef(false)
+  const syncMobileSearchBarVisibility = useCallback(() => {
+    const visible = mobileSearchKeepVisibleRef.current || inMobileSettingsViewRef.current
+    const inner = mobileSearchDockInnerRef.current
+    if (inner) {
+      inner.classList.toggle(styles.mobileSearchDockInnerVisible, visible)
+      if (visible) {
+        inner.removeAttribute('aria-hidden')
+      } else {
+        inner.setAttribute('aria-hidden', 'true')
+      }
+    }
+    if (searchInputRef.current) {
+      searchInputRef.current.tabIndex = visible ? 0 : -1
+    }
+  }, [])
   const trimmedSearch = searchQuery.trim()
   const hasSearchInput = searchQuery.length > 0
   const hasSearchQuery = trimmedSearch.length > 0
+  const mobileHeroEditAutoHideActive =
+    immersiveMobile &&
+    autoHideProfileEditButtons &&
+    open &&
+    mobileStack.length === 0 &&
+    !hasSearchQuery &&
+    !avatarPicker.menuOpen &&
+    !coverPicker.menuOpen &&
+    !avatarPicker.busy &&
+    !coverPicker.busy
+  const { hidden: mobileHeroEditButtonsHidden, wake: wakeMobileHeroEditButtons } =
+    useHeroEditButtonsAutoHide(mobileHeroEditAutoHideActive)
   const searchQueryRef = useRef('')
   searchQueryRef.current = searchQuery
   const mobileMainRef = useRef<HTMLDivElement>(null)
@@ -768,7 +884,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       const nextInSettings = inMobileSettingsViewRef.current ? progress > 0.62 : progress >= 0.78
       if (inMobileSettingsViewRef.current !== nextInSettings) {
         inMobileSettingsViewRef.current = nextInSettings
-        setInMobileSettingsView(nextInSettings)
+        syncMobileSearchBarVisibility()
       }
 
       if (rootTitleRef.current) {
@@ -822,7 +938,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         )
       }
     },
-    [effectiveFontScale, getMobileParallaxTargets, hasAccountLabel, heroCollapseDistance, refreshHeroMetrics]
+    [
+      effectiveFontScale,
+      getMobileParallaxTargets,
+      hasAccountLabel,
+      heroCollapseDistance,
+      refreshHeroMetrics,
+      syncMobileSearchBarVisibility,
+    ]
   )
 
   const {
@@ -840,6 +963,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
 
   const handleImmersiveScroll = useCallback(
     (scrollTop: number) => {
+      wakeMobileHeroEditButtons(true)
       notifyHeroScroll(scrollTop)
       if (isHeroSnapAnimatingRef.current) {
         return
@@ -853,7 +977,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         applyHeroScroll(pendingHeroScrollTopRef.current)
       })
     },
-    [applyHeroScroll, isHeroSnapAnimatingRef, notifyHeroScroll]
+    [applyHeroScroll, isHeroSnapAnimatingRef, notifyHeroScroll, wakeMobileHeroEditButtons]
   )
 
   useEffect(
@@ -870,10 +994,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       setSection(page ? settingsPageSection(page, isMobile) : storeSection)
       setSearchQuery('')
       setMobileSearchFocused(false)
-      setInMobileSettingsView(false)
       setDesktopSearchActiveIndex(0)
       setPendingFocusSettingId(null)
       inMobileSettingsViewRef.current = false
+      syncMobileSearchBarVisibility()
       if (page) {
         const path = isMobile ? mobileSettingsPath(page) : []
         setMobileStack(path as MobileSubPage[])
@@ -910,6 +1034,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     refreshHeroMetrics,
     applyHeroScroll,
     cancelHeroSnap,
+    syncMobileSearchBarVisibility,
   ])
 
   useLayoutEffect(() => {
@@ -917,7 +1042,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       lastHeroScrollTopRef.current = -1
       collapseProgressRef.current = 0
       inMobileSettingsViewRef.current = false
-      setInMobileSettingsView(false)
+      syncMobileSearchBarVisibility()
       headerBgRef.current?.style.removeProperty('opacity')
       backButtonRef.current?.classList.remove(styles.mobileBackButtonSolid)
       if (mobilePlainScrollRef.current) {
@@ -939,7 +1064,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     }
     window.addEventListener('resize', onResize)
     return () => window.removeEventListener('resize', onResize)
-  }, [immersiveMobile, refreshHeroMetrics, applyHeroScroll])
+  }, [immersiveMobile, refreshHeroMetrics, applyHeroScroll, syncMobileSearchBarVisibility])
 
   // 设置页滑入/滑出及子页进退栈期间（320ms）同步挂载 data-animating，暂停巨幅实时模糊以保障高刷满帧
   useLayoutEffect(() => {
@@ -978,8 +1103,19 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const l2Presence = usePresence(hasL2, 280)
   const l3Presence = usePresence(hasL3, 280)
   const mobileSearchPresence = usePresence(isMobile && hasSearchQuery && !hasL1, 220)
+  mobileSearchKeepVisibleRef.current = !immersiveMobile || mobileSearchFocused || hasSearchInput
   const showMobileSearchBar =
-    !immersiveMobile || inMobileSettingsView || mobileSearchFocused || hasSearchInput
+    mobileSearchKeepVisibleRef.current || inMobileSettingsViewRef.current
+  useLayoutEffect(() => {
+    syncMobileSearchBarVisibility()
+  }, [
+    immersiveMobile,
+    mobileSearchFocused,
+    hasSearchInput,
+    open,
+    isMobile,
+    syncMobileSearchBarVisibility,
+  ])
   const showMobileCancel = mobileSearchFocused || hasSearchInput
 
   const apiKeyStatus =
@@ -1011,6 +1147,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         locationEnabled,
         allowAiLocation,
         personalCenterEnabled,
+        autoHideProfileEditButtons,
         nickname: account.nickname,
         useNicknameInReply: account.useNicknameInReply,
         chatParallaxEnabled,
@@ -1045,6 +1182,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       locationEnabled,
       allowAiLocation,
       personalCenterEnabled,
+      autoHideProfileEditButtons,
       account.nickname,
       account.useNicknameInReply,
       chatParallaxEnabled,
@@ -1513,6 +1651,9 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         case 'personalCenter':
           openMobileSubPage('personalCenter')
           return
+        case 'autoHideProfileEditButtons':
+          openMobileSettingStack(['personalCenter'], id)
+          return
         case 'nickname':
         case 'nicknameForReply':
           openMobileSettingStack(['nickname'], id)
@@ -1664,6 +1805,11 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       case 'personalCenter':
         setSection('data')
         setDesktopSubPage('personalCenter')
+        return
+      case 'autoHideProfileEditButtons':
+        setSection('data')
+        setDesktopSubPage('personalCenter')
+        setPendingFocusSettingId(id)
         return
       case 'appBackground':
         setSection('data')
@@ -2059,6 +2205,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
           <div className={styles.mobilePageViewport}>
             <div
               ref={mobileMainRef}
+              onPointerDownCapture={() => wakeMobileHeroEditButtons(false)}
               className={clsx(
                 styles.mobileMainPage,
                 l1Presence.visible && styles.mobileMainPagePushed
@@ -2153,9 +2300,12 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <button
                       ref={editBadgeRef}
                       type="button"
+                      tabIndex={mobileHeroEditButtonsHidden ? -1 : undefined}
+                      aria-hidden={mobileHeroEditButtonsHidden || undefined}
                       className={clsx(
                         styles.heroAvatarEditButton,
-                        account.coverDataUrl && styles.heroEditOnCover
+                        account.coverDataUrl && styles.heroEditOnCover,
+                        mobileHeroEditButtonsHidden && styles.heroEditButtonAutoHidden
                       )}
                       aria-label={t('accountChangeAvatar')}
                       onClick={(event) => {
@@ -2163,8 +2313,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                         avatarPicker.openPickerOrMenu()
                       }}
                     >
-                      <span ref={avatarEditParallaxRef} className={styles.heroParallaxLayer}>
-                        <IconEditOutline16 />
+                      <span className={styles.heroEditAutoHideLayer}>
+                        <span ref={avatarEditParallaxRef} className={styles.heroParallaxLayer}>
+                          <IconEditOutline16 />
+                        </span>
                       </span>
                     </button>
                   </div>
@@ -2214,15 +2366,20 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                       <button
                         ref={coverEditRef}
                         type="button"
+                        tabIndex={mobileHeroEditButtonsHidden ? -1 : undefined}
+                        aria-hidden={mobileHeroEditButtonsHidden || undefined}
                         className={clsx(
                           styles.heroCoverEditButton,
-                          account.coverDataUrl && styles.heroEditOnCover
+                          account.coverDataUrl && styles.heroEditOnCover,
+                          mobileHeroEditButtonsHidden && styles.heroEditButtonAutoHidden
                         )}
                         aria-label={t('accountChangeCover')}
                         onClick={coverPicker.openPickerOrMenu}
                       >
-                        <span ref={coverEditParallaxRef} className={styles.heroParallaxLayer}>
-                          <IconEditOutline16 />
+                        <span className={styles.heroEditAutoHideLayer}>
+                          <span ref={coverEditParallaxRef} className={styles.heroParallaxLayer}>
+                            <IconEditOutline16 />
+                          </span>
                         </span>
                       </button>
                     </div>
@@ -2398,6 +2555,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
               ) : null}
               <div ref={mobileSearchBarRef} className={styles.mobileSearchDock}>
                 <div
+                  ref={mobileSearchDockInnerRef}
                   aria-hidden={!showMobileSearchBar || undefined}
                   className={clsx(
                     styles.mobileSearchDockInner,
@@ -2781,6 +2939,13 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                             accountLabel={accountLabel}
                             avatarAriaLabel={t('accountChangeAvatar')}
                             coverAriaLabel={t('accountChangeCover')}
+                            autoHideEditButtons={autoHideProfileEditButtons}
+                            pickerActive={
+                              avatarPicker.menuOpen ||
+                              coverPicker.menuOpen ||
+                              avatarPicker.busy ||
+                              coverPicker.busy
+                            }
                             onEditAvatar={avatarPicker.openPickerOrMenu}
                             onEditCover={coverPicker.openPickerOrMenu}
                           />
@@ -3226,23 +3391,43 @@ const PersonalCenterPage = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const personalCenterEnabled = useSettings((state) => state.personalCenterEnabled)
+  const autoHideProfileEditButtons = useSettings((state) => state.autoHideProfileEditButtons)
   const label = t('settingsPersonalCenter')
   const description = t('settingsPersonalCenterDesc')
+  const autoHideLabel = t('settingsAutoHideProfileEditButtons')
+  const autoHideDescription = t('settingsAutoHideProfileEditButtonsDesc')
 
   if (isMobile) {
     return (
       <div className={clsx(styles.content, styles.mobileLocationContent)}>
         <div className={styles.mobileCard}>
-          <div className={clsx(styles.cell, styles.switchHeader)}>
-            <span className={styles.label}>{label}</span>
+          <div data-setting-id="personalCenter" className={clsx(styles.cell, styles.switchHeader)}>
+            <div className={styles.labelRow}>
+              <span className={styles.label}>{label}</span>
+              <InfoModalButton ariaLabel={label} description={description} />
+            </div>
             <Switch
               checked={personalCenterEnabled}
               ariaLabel={label}
               onChange={setPersonalCenterEnabled}
             />
           </div>
+          <div
+            data-setting-id="autoHideProfileEditButtons"
+            className={clsx(styles.cell, styles.switchHeader)}
+          >
+            <div className={styles.labelRow}>
+              <span className={styles.label}>{autoHideLabel}</span>
+              <InfoModalButton ariaLabel={autoHideLabel} description={autoHideDescription} />
+            </div>
+            <Switch
+              checked={autoHideProfileEditButtons}
+              disabled={!personalCenterEnabled}
+              ariaLabel={autoHideLabel}
+              onChange={setAutoHideProfileEditButtons}
+            />
+          </div>
         </div>
-        <p className={styles.mobileCardHint}>{description}</p>
       </div>
     )
   }
@@ -3250,14 +3435,31 @@ const PersonalCenterPage = () => {
   return (
     <div className={styles.desktopSubScroll}>
       <SettingCell
+        dataSettingId="personalCenter"
         label={label}
         description={description}
+        infoAsModal
         status={null}
         action={
           <Switch
             checked={personalCenterEnabled}
             ariaLabel={label}
             onChange={setPersonalCenterEnabled}
+          />
+        }
+      />
+      <SettingCell
+        dataSettingId="autoHideProfileEditButtons"
+        label={autoHideLabel}
+        description={autoHideDescription}
+        infoAsModal
+        status={null}
+        action={
+          <Switch
+            checked={autoHideProfileEditButtons}
+            disabled={!personalCenterEnabled}
+            ariaLabel={autoHideLabel}
+            onChange={setAutoHideProfileEditButtons}
           />
         }
       />

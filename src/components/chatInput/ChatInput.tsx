@@ -36,12 +36,8 @@ import {
   resolveModeModel,
   useSettings,
 } from '../../services/settings.js'
-import {
-  bindImeSettledVar,
-  computeImeShift,
-  getImeMotionState,
-  subscribeImeMotion,
-} from '../../app/imeMotion.js'
+import { bindImeSettledVar, computeImeShift, getImeMotionState, subscribeImeMotion } from '../../app/imeMotion.js'
+import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { editMessage, sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
@@ -74,6 +70,7 @@ import {
   type ActiveUserEdit,
 } from '../messages/userEditState.js'
 import { ChatModeToggles } from './ChatModeToggles.js'
+import { notifyAttachMotion } from './attachMotion.js'
 import { ChatTextarea } from './ChatTextarea.js'
 import { DraftAttachments } from './DraftAttachments.js'
 import { useAudioInput } from './useAudioInput.js'
@@ -105,6 +102,59 @@ const getAndroidHost = (): AndroidMediaBridge | undefined =>
   (window as Window & { AndroidHost?: AndroidMediaBridge }).AndroidHost
 
 const RECENT_PHOTOS_LIMIT = 10
+const ATTACH_OPEN_DURATION_MS = 310
+const ATTACH_OPEN_DURATION_LOW_MS = 220
+const ATTACH_CLOSE_DURATION_MS = 235
+const ATTACH_CLOSE_DURATION_LOW_MS = 180
+const ATTACH_OPEN_EASING = 'cubic-bezier(0.24, 0.96, 0.36, 1)'
+const ATTACH_CLOSE_EASING = 'cubic-bezier(0.32, 0.76, 0.16, 1)'
+
+type AttachPhase = 'closed' | 'opening' | 'open' | 'closing'
+
+interface DeferredHandle {
+  promise: Promise<void>
+  resolve: () => void
+}
+
+const createDeferred = (): DeferredHandle => {
+  let resolve!: () => void
+  const promise = new Promise<void>((res) => {
+    resolve = res
+  })
+  return { promise, resolve }
+}
+
+const prefersReducedMotion = () =>
+  typeof window !== 'undefined' &&
+  typeof window.matchMedia === 'function' &&
+  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+const readTranslateY = (el: HTMLElement | null): number => {
+  if (!el) {
+    return 0
+  }
+  const transform = getComputedStyle(el).transform
+  if (!transform || transform === 'none') {
+    return 0
+  }
+  try {
+    return new DOMMatrixReadOnly(transform).m42
+  } catch {
+    return 0
+  }
+}
+
+const clearAttachRootStyles = (root: HTMLDivElement | null) => {
+  if (!root) {
+    return
+  }
+  delete root.dataset.attachAnimating
+  root.style.removeProperty('transform')
+  root.style.removeProperty('transition')
+  root.style.removeProperty('will-change')
+  root.style.removeProperty('--attach-open-duration')
+  root.style.removeProperty('--attach-close-duration')
+}
 
 /** 输入框：自适应高度的文本框 + 文件 + 深度思考与智能搜索开关 + 语音输入 + 发送 / 停止 */
 type ChatInputProps = {
@@ -270,8 +320,21 @@ const Input = ({
   const attachPanelInnerRef = useRef<HTMLDivElement>(null)
   const trailingSlotRef = useRef<HTMLDivElement>(null)
   const attachDismissCleanupRef = useRef<(() => void) | null>(null)
+  const attachMotionCleanupRef = useRef<(() => void) | null>(null)
+  const attachPrewarmTimerRef = useRef<number | null>(null)
+  const attachOpenHeightRef = useRef(0)
+  const attachInterruptStartYRef = useRef<number | null>(null)
+  const attachOpenDoneRef = useRef<DeferredHandle | null>(null)
+  const attachFromImeActiveRef = useRef(false)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
-  const [attachDismissMode, setAttachDismissMode] = useState<'idle' | 'to-ime'>('idle')
+  const [attachPhase, setAttachPhase] = useState<AttachPhase>('closed')
+  const attachPhaseRef = useRef<AttachPhase>('closed')
+  attachPhaseRef.current = attachPhase
+  const [attachDismissMode, setAttachDismissMode] = useState<'idle' | 'to-ime' | 'to-ime-overlay'>(
+    'idle'
+  )
+  const attachDismissModeRef = useRef<'idle' | 'to-ime' | 'to-ime-overlay'>('idle')
+  attachDismissModeRef.current = attachDismissMode
   const [inputFocused, setInputFocused] = useState(false)
   const [desktopAttachMenuOpen, setDesktopAttachMenuOpen] = useState(false)
   const [galleryGranted, setGalleryGranted] = useState(
@@ -287,13 +350,74 @@ const Input = ({
     if (!panel || !inner) {
       return
     }
-    // 内容以自然高度排版；展开时只改变外框高度，不逐帧重新计算网格的固有尺寸。
+    // 内容以自然高度排版；仅在非动画态同步固有高度，避免 FLIP 动画期多余样式写入。
     const observer = new ResizeObserver(() => {
-      panel.style.setProperty('--attach-content-height', `${inner.offsetHeight}px`)
+      if (
+        attachPhaseRef.current === 'opening' ||
+        attachPhaseRef.current === 'closing' ||
+        attachFromImeActiveRef.current
+      ) {
+        return
+      }
+      const height = inner.offsetHeight
+      panel.style.setProperty('--attach-content-height', `${height}px`)
+      if (attachPhaseRef.current === 'open' && height > 0) {
+        attachOpenHeightRef.current = height
+      }
     })
     observer.observe(inner, { box: 'border-box' })
     return () => observer.disconnect()
   }, [isMobile])
+
+  const resolveAttachOpenDone = useCallback(() => {
+    const done = attachOpenDoneRef.current
+    if (done) {
+      attachOpenDoneRef.current = null
+      done.resolve()
+    }
+  }, [])
+
+  const clearPrewarmTimer = useCallback(() => {
+    if (attachPrewarmTimerRef.current !== null) {
+      window.clearTimeout(attachPrewarmTimerRef.current)
+      attachPrewarmTimerRef.current = null
+    }
+  }, [])
+
+  const stopAttachMotion = useCallback(
+    (notifyEnd = true) => {
+      clearPrewarmTimer()
+      attachFromImeActiveRef.current = false
+      attachMotionCleanupRef.current?.()
+      attachMotionCleanupRef.current = null
+      attachInterruptStartYRef.current = null
+      clearAttachRootStyles(rootRef.current)
+      resolveAttachOpenDone()
+      if (notifyEnd) {
+        notifyAttachMotion({ phase: 'end' })
+      }
+    },
+    [clearPrewarmTimer, resolveAttachOpenDone]
+  )
+
+  const prewarmAttachMotion = useCallback(() => {
+    if (!isMobile || attachMenuOpen || prefersReducedMotion()) {
+      return
+    }
+    const root = rootRef.current
+    if (!root) {
+      return
+    }
+    root.style.willChange = 'transform'
+    notifyAttachMotion({ phase: 'prewarm' })
+    clearPrewarmTimer()
+    attachPrewarmTimerRef.current = window.setTimeout(() => {
+      attachPrewarmTimerRef.current = null
+      if (attachPhaseRef.current === 'closed') {
+        rootRef.current?.style.removeProperty('will-change')
+      }
+    }, 450)
+  }, [isMobile, attachMenuOpen, clearPrewarmTimer])
 
   const clearAttachToImeStyles = (panel: HTMLDivElement | null) => {
     if (!panel) {
@@ -313,44 +437,561 @@ const Input = ({
     setAttachDismissMode('idle')
   }, [])
 
-  const closeAttachMenu = useCallback(() => {
+  const openAttachMenu = useCallback(() => {
     cancelAttachToIme()
-    setAttachMenuOpen(false)
-  }, [cancelAttachToIme])
+    if (!isMobile || prefersReducedMotion()) {
+      stopAttachMotion(true)
+      setAttachMenuOpen(true)
+      setAttachPhase('open')
+      return
+    }
+    if (attachPhaseRef.current === 'opening' || attachPhaseRef.current === 'open') {
+      return
+    }
+    attachInterruptStartYRef.current =
+      attachPhaseRef.current === 'closing' ? readTranslateY(rootRef.current) : null
+    attachMotionCleanupRef.current?.()
+    attachMotionCleanupRef.current = null
+    resolveAttachOpenDone()
+    attachOpenDoneRef.current = createDeferred()
+    notifyAttachMotion({ phase: 'before-open' })
+    setAttachMenuOpen(true)
+    setAttachPhase('opening')
+  }, [cancelAttachToIme, isMobile, resolveAttachOpenDone, stopAttachMotion])
+
+  const closeAttachMenu = useCallback(
+    (immediate = false) => {
+      cancelAttachToIme()
+      if (immediate || !isMobile || prefersReducedMotion()) {
+        stopAttachMotion(true)
+        setAttachMenuOpen(false)
+        setAttachPhase('closed')
+        return
+      }
+      if (attachPhaseRef.current === 'closed' || attachPhaseRef.current === 'closing') {
+        return
+      }
+      const height = attachPanelRef.current?.offsetHeight || attachOpenHeightRef.current
+      if (height <= 0) {
+        stopAttachMotion(true)
+        setAttachMenuOpen(false)
+        setAttachPhase('closed')
+        return
+      }
+      attachOpenHeightRef.current = height
+      attachInterruptStartYRef.current =
+        attachPhaseRef.current === 'opening' || attachFromImeActiveRef.current
+          ? readTranslateY(rootRef.current)
+          : 0
+      attachFromImeActiveRef.current = false
+      attachMotionCleanupRef.current?.()
+      attachMotionCleanupRef.current = null
+      resolveAttachOpenDone()
+      setAttachMenuOpen(false)
+      setAttachPhase('closing')
+    },
+    [cancelAttachToIme, isMobile, resolveAttachOpenDone, stopAttachMotion]
+  )
+
+  const openAttachFromKeyboard = useCallback(
+    (startShift: number) => {
+      cancelAttachToIme()
+      clearPrewarmTimer()
+      attachMotionCleanupRef.current?.()
+      attachMotionCleanupRef.current = null
+      attachInterruptStartYRef.current = null
+      resolveAttachOpenDone()
+      attachOpenDoneRef.current = createDeferred()
+
+      notifyAttachMotion({ phase: 'from-ime-prepare', height: 0 })
+      flushSync(() => {
+        setAttachMenuOpen(true)
+        setAttachPhase('open')
+      })
+
+      const root = rootRef.current
+      const panel = attachPanelRef.current
+      const inner = attachPanelInnerRef.current
+      const height = inner?.offsetHeight ?? 0
+      if (panel) {
+        panel.style.setProperty('--attach-content-height', `${height}px`)
+      }
+      attachOpenHeightRef.current = height
+      if (!root || !panel || height <= 0 || prefersReducedMotion()) {
+        stopAttachMotion(true)
+        return
+      }
+
+      attachFromImeActiveRef.current = true
+      root.dataset.attachAnimating = 'from-ime'
+      root.style.transition = 'none'
+      root.style.willChange = 'transform'
+      root.style.transform = `translate3d(0, ${height.toFixed(2)}px, 0)`
+      notifyAttachMotion({ phase: 'from-ime-hold', height })
+
+      let effectiveStartShift = startShift
+      let seenProgress = false
+      let lastProgress = 0
+      let settling = false
+      let finished = false
+      let noImeTimer = 0
+      let settleTimer = 0
+      let collapseTimer = 0
+      let unsubscribeIme: (() => void) | null = null
+
+      const cleanupListeners = () => {
+        window.clearTimeout(noImeTimer)
+        window.clearTimeout(settleTimer)
+        unsubscribeIme?.()
+        unsubscribeIme = null
+      }
+
+      const cleanupAll = () => {
+        cleanupListeners()
+        window.clearTimeout(collapseTimer)
+        root.removeEventListener('transitionend', onSettleTransitionEnd)
+      }
+
+      const finish = () => {
+        if (finished) {
+          return
+        }
+        finished = true
+        attachFromImeActiveRef.current = false
+        cleanupAll()
+        clearAttachRootStyles(rootRef.current)
+        resolveAttachOpenDone()
+        notifyAttachMotion({ phase: 'end' })
+        attachMotionCleanupRef.current = null
+      }
+
+      const onSettleTransitionEnd = (event: TransitionEvent) => {
+        if (event.target === root && event.propertyName === 'transform') {
+          finish()
+        }
+      }
+
+      const smoothSettleToZero = (durationMs: number, easing: string) => {
+        if (finished || settling) {
+          return
+        }
+        settling = true
+        cleanupListeners()
+        if (Math.abs(readTranslateY(root)) <= 0.5) {
+          finish()
+          return
+        }
+        void root.offsetHeight
+        root.style.willChange = 'transform'
+        root.style.transition = `transform ${durationMs}ms ${easing}`
+        root.style.transform = 'translate3d(0, 0, 0)'
+        notifyAttachMotion({ phase: 'from-ime-settle', durationMs, easing })
+        root.addEventListener('transitionend', onSettleTransitionEnd)
+        collapseTimer = window.setTimeout(finish, durationMs + 50)
+      }
+
+      unsubscribeIme = subscribeImeMotion((phase, ime) => {
+        if (finished || settling) {
+          return
+        }
+        if (phase === 'prepare') {
+          window.clearTimeout(noImeTimer)
+          return
+        }
+        if (phase === 'start') {
+          window.clearTimeout(noImeTimer)
+          if (ime.shift > effectiveStartShift) {
+            effectiveStartShift = ime.shift
+          }
+          window.clearTimeout(settleTimer)
+          settleTimer = window.setTimeout(
+            () => smoothSettleToZero(160, ATTACH_OPEN_EASING),
+            ime.durationMs + 220
+          )
+          return
+        }
+        if (phase === 'progress') {
+          seenProgress = true
+          window.clearTimeout(noImeTimer)
+          if (ime.shift > effectiveStartShift) {
+            effectiveStartShift = ime.shift
+          }
+          const progress =
+            effectiveStartShift > 0.5
+              ? Math.min(1, Math.max(0, 1 - ime.shift / effectiveStartShift))
+              : 1
+          lastProgress = progress
+          const offset = height * (1 - progress)
+          root.style.transform =
+            offset > 0.05 ? `translate3d(0, ${offset.toFixed(2)}px, 0)` : ''
+          notifyAttachMotion({
+            phase: 'from-ime-progress',
+            progress,
+            shift: ime.shift,
+            startShift: effectiveStartShift,
+          })
+          return
+        }
+        if (phase === 'end') {
+          if (ime.smoothSettle && lastProgress < 0.98) {
+            smoothSettleToZero(180, 'cubic-bezier(0.22, 1, 0.36, 1)')
+            return
+          }
+          if (!seenProgress && ime.settled > 0.5) {
+            smoothSettleToZero(200, ATTACH_OPEN_EASING)
+            return
+          }
+          finish()
+        }
+      })
+
+      noImeTimer = window.setTimeout(() => {
+        if (!finished && !settling) {
+          smoothSettleToZero(220, ATTACH_OPEN_EASING)
+        }
+      }, 320)
+
+      attachMotionCleanupRef.current = () => {
+        finished = true
+        attachFromImeActiveRef.current = false
+        cleanupAll()
+      }
+    },
+    [cancelAttachToIme, clearPrewarmTimer, resolveAttachOpenDone, stopAttachMotion]
+  )
+
+  useLayoutEffect(() => {
+    if (attachPhase !== 'opening' && attachPhase !== 'closing') {
+      return
+    }
+    clearPrewarmTimer()
+    const root = rootRef.current
+    const panel = attachPanelRef.current
+    const inner = attachPanelInnerRef.current
+    if (!root || !panel || !inner) {
+      stopAttachMotion(true)
+      setAttachPhase(attachPhase === 'opening' ? 'open' : 'closed')
+      return
+    }
+
+    if (attachPhase === 'opening') {
+      const height = inner.offsetHeight
+      panel.style.setProperty('--attach-content-height', `${height}px`)
+      attachOpenHeightRef.current = height
+      if (height <= 0 || prefersReducedMotion()) {
+        stopAttachMotion(true)
+        setAttachPhase('open')
+        return
+      }
+      const durationMs = isLowPerfTier() ? ATTACH_OPEN_DURATION_LOW_MS : ATTACH_OPEN_DURATION_MS
+      const startY =
+        attachInterruptStartYRef.current !== null
+          ? Math.min(height, Math.max(0, attachInterruptStartYRef.current))
+          : height
+      attachInterruptStartYRef.current = null
+
+      root.style.setProperty('--attach-open-duration', `${durationMs}ms`)
+      root.style.transition = 'none'
+      root.style.willChange = 'transform'
+      root.style.transform = `translate3d(0, ${startY.toFixed(2)}px, 0)`
+      root.dataset.attachAnimating = 'opening'
+      notifyAttachMotion({
+        phase: 'open-start',
+        height,
+        durationMs,
+        easing: ATTACH_OPEN_EASING,
+      })
+
+      void root.offsetHeight
+      root.style.transition = `transform ${durationMs}ms ${ATTACH_OPEN_EASING}`
+      root.style.transform = 'translate3d(0, 0, 0)'
+
+      let done = false
+      let fallbackTimer = 0
+      const finishOpen = () => {
+        if (done) {
+          return
+        }
+        done = true
+        window.clearTimeout(fallbackTimer)
+        root.removeEventListener('transitionend', onTransitionEnd)
+        attachMotionCleanupRef.current = null
+        stopAttachMotion(true)
+        setAttachPhase('open')
+      }
+      const onTransitionEnd = (event: TransitionEvent) => {
+        if (event.target === root && event.propertyName === 'transform') {
+          finishOpen()
+        }
+      }
+      root.addEventListener('transitionend', onTransitionEnd)
+      fallbackTimer = window.setTimeout(finishOpen, durationMs + 50)
+      attachMotionCleanupRef.current = () => {
+        done = true
+        window.clearTimeout(fallbackTimer)
+        root.removeEventListener('transitionend', onTransitionEnd)
+      }
+      return
+    }
+
+    const height = panel.offsetHeight || attachOpenHeightRef.current
+    if (height <= 0 || prefersReducedMotion()) {
+      stopAttachMotion(true)
+      setAttachPhase('closed')
+      return
+    }
+    const durationMs = isLowPerfTier() ? ATTACH_CLOSE_DURATION_LOW_MS : ATTACH_CLOSE_DURATION_MS
+    const startY = Math.min(height, Math.max(0, attachInterruptStartYRef.current ?? 0))
+    attachInterruptStartYRef.current = null
+
+    root.style.setProperty('--attach-close-duration', `${durationMs}ms`)
+    root.style.transition = 'none'
+    root.style.willChange = 'transform'
+    root.style.transform = `translate3d(0, ${startY.toFixed(2)}px, 0)`
+    root.dataset.attachAnimating = 'closing'
+    notifyAttachMotion({
+      phase: 'close-start',
+      height,
+      durationMs,
+      easing: ATTACH_CLOSE_EASING,
+    })
+
+    void root.offsetHeight
+    root.style.transition = `transform ${durationMs}ms ${ATTACH_CLOSE_EASING}`
+    root.style.transform = `translate3d(0, ${height.toFixed(2)}px, 0)`
+
+    let done = false
+    let fallbackTimer = 0
+    const finishClose = () => {
+      if (done) {
+        return
+      }
+      done = true
+      window.clearTimeout(fallbackTimer)
+      root.removeEventListener('transitionend', onTransitionEnd)
+      attachMotionCleanupRef.current = null
+      flushSync(() => {
+        setAttachPhase('closed')
+      })
+      stopAttachMotion(true)
+    }
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === root && event.propertyName === 'transform') {
+        finishClose()
+      }
+    }
+    root.addEventListener('transitionend', onTransitionEnd)
+    fallbackTimer = window.setTimeout(finishClose, durationMs + 50)
+    attachMotionCleanupRef.current = () => {
+      done = true
+      window.clearTimeout(fallbackTimer)
+      root.removeEventListener('transitionend', onTransitionEnd)
+    }
+  }, [attachPhase, clearPrewarmTimer, stopAttachMotion])
 
   /**
    * 附件菜单打开时点击文本框切输入法：
-   * 内层原地渐隐，外层高度直接由 CSS calc() 与 100dvh / --app-viewport-height 在同一 Layout Pass
-   * 内按比例耦合收拢，彻底消除跨线程动画时差导致的先冲过头/先下坠整屏闪动。
+   * - Android 原生端：瞬间将附件菜单切为脱离文档流的浮层原地淡出，同时以纯 GPU translate3d
+   *   锁定输入框/欢迎区/消息区位置，并按原生 imeMotion 逐帧进度同步消解补偿，零重排零弹跳。
+   * - 普通移动浏览器：外层高度由 CSS calc() 与视口高度在同一 Layout Pass 内耦合收拢。
    */
   const dismissAttachToKeyboard = useCallback(() => {
-    cancelAttachToIme()
-    const panel = attachPanelRef.current
-    const panelHeight = panel?.getBoundingClientRect().height ?? 0
-    if (!panel || panelHeight <= 0) {
-      setAttachMenuOpen(false)
+    if (attachDismissModeRef.current !== 'idle') {
       return
     }
+    const root = rootRef.current
+    const panel = attachPanelRef.current
+    const panelHeight = panel?.getBoundingClientRect().height ?? 0
+    const curY =
+      attachPhaseRef.current === 'opening' ||
+      attachPhaseRef.current === 'closing' ||
+      attachFromImeActiveRef.current
+        ? readTranslateY(root)
+        : 0
+    const visualHeight = Math.max(0, panelHeight - curY)
+
+    if (!root || !panel || visualHeight <= 0.5 || prefersReducedMotion()) {
+      stopAttachMotion(true)
+      setAttachMenuOpen(false)
+      setAttachPhase('closed')
+      return
+    }
+
     const androidHost = getAndroidHost()
     const hasNativeHost = Boolean(androidHost)
-    const getCurrentHeight = () =>
-      hasNativeHost ? window.innerHeight : (window.visualViewport?.height ?? window.innerHeight)
-    const startHeight = getCurrentHeight()
-    const knownImeCss = androidHost?.getKeyboardHeightCss?.() ?? 0
-    const knownShiftCss = computeImeShift(knownImeCss)
-    const expectedRaise =
-      knownShiftCss > panelHeight
-        ? knownShiftCss
-        : Math.max(panelHeight + 48, Math.round(startHeight * 0.36))
-    let ratio = Math.min(0.95, panelHeight / expectedRaise)
 
     if (hasNativeHost) {
-      panel.style.height = `${panelHeight.toFixed(2)}px`
-    } else {
-      panel.style.setProperty('--attach-start-h', `${panelHeight}px`)
-      panel.style.setProperty('--attach-start-vh', `${startHeight}px`)
-      panel.style.setProperty('--attach-ime-ratio', ratio.toFixed(4))
+      clearPrewarmTimer()
+      attachFromImeActiveRef.current = false
+      attachMotionCleanupRef.current?.()
+      attachMotionCleanupRef.current = null
+      attachInterruptStartYRef.current = null
+      resolveAttachOpenDone()
+      attachDismissCleanupRef.current?.()
+      attachDismissCleanupRef.current = null
+
+      panel.style.setProperty('--attach-start-h', `${panelHeight.toFixed(2)}px`)
+      notifyAttachMotion({ phase: 'to-ime-prepare', height: visualHeight })
+
+      flushSync(() => {
+        setAttachDismissMode('to-ime-overlay')
+        setAttachMenuOpen(false)
+        setAttachPhase('closed')
+      })
+
+      root.dataset.attachAnimating = 'to-ime'
+      root.style.transition = 'none'
+      root.style.willChange = 'transform'
+      root.style.transform = `translate3d(0, ${(-visualHeight).toFixed(2)}px, 0)`
+      notifyAttachMotion({ phase: 'to-ime-hold', height: visualHeight })
+
+      let targetShift = Math.max(
+        computeImeShift(androidHost?.getKeyboardHeightCss?.() ?? 0),
+        visualHeight
+      )
+      let seenProgress = false
+      let lastProgress = 0
+      let settling = false
+      let finished = false
+      let noImeTimer = 0
+      let settleTimer = 0
+      let collapseTimer = 0
+      let unsubscribeIme: (() => void) | null = null
+
+      const cleanupListeners = () => {
+        window.clearTimeout(noImeTimer)
+        window.clearTimeout(settleTimer)
+        unsubscribeIme?.()
+        unsubscribeIme = null
+      }
+
+      const cleanupAll = () => {
+        cleanupListeners()
+        window.clearTimeout(collapseTimer)
+        root.removeEventListener('transitionend', onSettleTransitionEnd)
+      }
+
+      const finish = () => {
+        if (finished) {
+          return
+        }
+        finished = true
+        cleanupAll()
+        clearAttachToImeStyles(panel)
+        clearAttachRootStyles(rootRef.current)
+        setAttachDismissMode('idle')
+        notifyAttachMotion({ phase: 'end' })
+        attachDismissCleanupRef.current = null
+      }
+
+      const onSettleTransitionEnd = (event: TransitionEvent) => {
+        if (event.target === root && event.propertyName === 'transform') {
+          finish()
+        }
+      }
+
+      const smoothSettleToZero = (durationMs: number, easing: string) => {
+        if (finished || settling) {
+          return
+        }
+        settling = true
+        cleanupListeners()
+        if (Math.abs(readTranslateY(root)) <= 0.5) {
+          finish()
+          return
+        }
+        void root.offsetHeight
+        root.style.willChange = 'transform'
+        root.style.transition = `transform ${durationMs}ms ${easing}`
+        root.style.transform = 'translate3d(0, 0, 0)'
+        notifyAttachMotion({ phase: 'to-ime-settle', durationMs, easing })
+        root.addEventListener('transitionend', onSettleTransitionEnd)
+        collapseTimer = window.setTimeout(finish, durationMs + 50)
+      }
+
+      unsubscribeIme = subscribeImeMotion((phase, ime) => {
+        if (finished || settling) {
+          return
+        }
+        if (phase === 'prepare') {
+          window.clearTimeout(noImeTimer)
+          return
+        }
+        if (phase === 'start') {
+          if (!ime.opening) {
+            smoothSettleToZero(180, ATTACH_CLOSE_EASING)
+            return
+          }
+          window.clearTimeout(noImeTimer)
+          if (ime.targetRaise > 0) {
+            targetShift = computeImeShift(ime.targetRaise)
+          }
+          window.clearTimeout(settleTimer)
+          settleTimer = window.setTimeout(
+            () => smoothSettleToZero(140, ATTACH_CLOSE_EASING),
+            ime.durationMs + 220
+          )
+          return
+        }
+        if (phase === 'progress') {
+          seenProgress = true
+          window.clearTimeout(noImeTimer)
+          if (targetShift <= 0.5 && ime.shift > 0.5) {
+            targetShift = Math.max(ime.shift, visualHeight)
+          }
+          const progress =
+            targetShift > 0.5 ? Math.min(1, Math.max(0, ime.shift / targetShift)) : 1
+          lastProgress = progress
+          const offset = visualHeight * (1 - progress)
+          root.style.transform =
+            offset > 0.05 ? `translate3d(0, ${(-offset).toFixed(2)}px, 0)` : ''
+          notifyAttachMotion({
+            phase: 'to-ime-progress',
+            progress,
+            shift: ime.shift,
+            targetShift,
+          })
+          return
+        }
+        if (phase === 'end') {
+          if (ime.smoothSettle && lastProgress < 0.98) {
+            smoothSettleToZero(180, 'cubic-bezier(0.22, 1, 0.36, 1)')
+            return
+          }
+          if (!seenProgress && ime.settled <= 0.5) {
+            smoothSettleToZero(180, ATTACH_CLOSE_EASING)
+            return
+          }
+          finish()
+        }
+      })
+
+      noImeTimer = window.setTimeout(() => {
+        if (!finished && !settling) {
+          smoothSettleToZero(200, ATTACH_CLOSE_EASING)
+        }
+      }, 340)
+
+      attachDismissCleanupRef.current = () => {
+        finished = true
+        cleanupAll()
+        clearAttachRootStyles(rootRef.current)
+        notifyAttachMotion({ phase: 'end' })
+      }
+      return
     }
+
+    stopAttachMotion(true)
+    setAttachPhase('closed')
+    cancelAttachToIme()
+    const getCurrentHeight = () => window.visualViewport?.height ?? window.innerHeight
+    const startHeight = getCurrentHeight()
+    const expectedRaise = Math.max(panelHeight + 48, Math.round(startHeight * 0.36))
+    const ratio = Math.min(0.95, panelHeight / expectedRaise)
+
+    panel.style.setProperty('--attach-start-h', `${panelHeight}px`)
+    panel.style.setProperty('--attach-start-vh', `${startHeight}px`)
+    panel.style.setProperty('--attach-ime-ratio', ratio.toFixed(4))
     setAttachDismissMode('to-ime')
     setAttachMenuOpen(false)
 
@@ -359,7 +1000,6 @@ const Input = ({
     let noImeTimer = 0
     let settleTimer = 0
     let collapseTimer = 0
-    let unsubscribeIme: (() => void) | null = null
 
     const finish = () => {
       if (finished) {
@@ -383,8 +1023,6 @@ const Input = ({
     const cleanupListeners = () => {
       window.clearTimeout(noImeTimer)
       window.clearTimeout(settleTimer)
-      unsubscribeIme?.()
-      unsubscribeIme = null
       window.visualViewport?.removeEventListener('resize', onViewportChange)
       window.removeEventListener('resize', onViewportChange)
     }
@@ -424,61 +1062,21 @@ const Input = ({
       }
     }
 
-    if (hasNativeHost) {
-      let seenNativeShift = false
-      unsubscribeIme = subscribeImeMotion((phase, ime) => {
-        if (finished || fallingBack) {
-          return
-        }
-        if (phase === 'start' && ime.opening) {
-          window.clearTimeout(noImeTimer)
-          const targetShift = computeImeShift(ime.targetRaise)
-          if (!seenNativeShift && targetShift > panelHeight) {
-            ratio = Math.min(0.98, panelHeight / targetShift)
-          }
-          window.clearTimeout(settleTimer)
-          settleTimer = window.setTimeout(() => collapseRemaining(100), ime.durationMs + 160)
-          return
-        }
-        if (phase === 'progress') {
-          if (ime.shift > 1) {
-            seenNativeShift = true
-            window.clearTimeout(noImeTimer)
-          }
-          const nextH = Math.max(0, panelHeight - ime.shift * ratio)
-          panel.style.height = `${nextH.toFixed(2)}px`
-          return
-        }
-        if (phase === 'end') {
-          const nextH = Math.max(0, panelHeight - ime.shift * ratio)
-          panel.style.height = `${nextH.toFixed(2)}px`
-          if (nextH <= 2) {
-            finish()
-          } else {
-            collapseRemaining(100)
-          }
-        }
-      })
-    } else {
-      window.visualViewport?.addEventListener('resize', onViewportChange)
-      window.addEventListener('resize', onViewportChange)
-    }
+    window.visualViewport?.addEventListener('resize', onViewportChange)
+    window.addEventListener('resize', onViewportChange)
 
     // 若长时间无软键盘弹起（如外接硬件键盘或桌面模拟器），温和收拢占位高度
-    noImeTimer = window.setTimeout(
-      () => {
-        if (!finished && !fallingBack) {
-          collapseRemaining(160)
-        }
-      },
-      hasNativeHost ? 360 : 180
-    )
+    noImeTimer = window.setTimeout(() => {
+      if (!finished && !fallingBack) {
+        collapseRemaining(160)
+      }
+    }, 180)
 
     attachDismissCleanupRef.current = () => {
       finished = true
       cleanupAll()
     }
-  }, [cancelAttachToIme])
+  }, [cancelAttachToIme, clearPrewarmTimer, resolveAttachOpenDone, stopAttachMotion])
 
   useEffect(() => {
     mountedRef.current = true
@@ -487,14 +1085,20 @@ const Input = ({
     }
   }, [])
 
-  useEffect(() => () => cancelAttachToIme(), [cancelAttachToIme])
+  useEffect(
+    () => () => {
+      cancelAttachToIme()
+      stopAttachMotion(true)
+    },
+    [cancelAttachToIme, stopAttachMotion]
+  )
 
   const editingId = activeEdit?.messageId
   useEffect(() => {
     if (!editingId) {
       return
     }
-    closeAttachMenu()
+    closeAttachMenu(true)
     const textarea = textareaRef.current
     if (textarea) {
       textarea.focus({ preventScroll: true })
@@ -518,16 +1122,8 @@ const Input = ({
       const current = ++revision
       setGalleryGranted(granted)
       // 照片列表先就绪；首次缩略图的解码与纹理上传留到面板展开后。
-      if (photos.length > 0) {
-        const reveal = attachPanelRef.current
-          ?.getAnimations?.()
-          .find(
-            (animation) =>
-              'transitionProperty' in animation && animation.transitionProperty === 'height'
-          )
-        if (reveal) {
-          await reveal.finished.catch(() => {})
-        }
+      if (photos.length > 0 && attachOpenDoneRef.current) {
+        await attachOpenDoneRef.current.promise
       }
       if (current === revision && !document.hidden) {
         setRecentPhotos(photos)
@@ -621,16 +1217,24 @@ const Input = ({
     cancelAttachToIme()
     if (!attachMenuOpen) {
       const ime = getImeMotionState()
+      const keyboardShift = Math.max(ime.shift, ime.settled)
       if (
         document.activeElement === textareaRef.current ||
         ime.opening ||
         ime.raise > 0 ||
+        keyboardShift > 0.5 ||
         document.documentElement.dataset.imeOpen === 'true'
       ) {
         dismissKeyboard()
       }
+      if (isMobile && Boolean(getAndroidHost()) && keyboardShift > 0.5 && !prefersReducedMotion()) {
+        openAttachFromKeyboard(keyboardShift)
+        return
+      }
+      openAttachMenu()
+      return
     }
-    setAttachMenuOpen(!attachMenuOpen)
+    closeAttachMenu()
   }
   const toggleRecentPhoto = async (photo: RecentPhotoItem) => {
     if (useChatStore.getState().importingHistory || !ensureApiKey()) {
@@ -747,7 +1351,7 @@ const Input = ({
       return
     }
     const hadKeyboard = isMobile && isKeyboardOpen()
-    closeAttachMenu()
+    closeAttachMenu(true)
     dismissKeyboard()
     void voice.prepare({ waitForImeHide: hadKeyboard })
   }
@@ -755,6 +1359,7 @@ const Input = ({
   const parallaxPaused =
     inputFocused ||
     attachMenuOpen ||
+    attachPhase !== 'closed' ||
     attachDismissMode !== 'idle' ||
     desktopAttachMenuOpen ||
     voiceActive
@@ -791,7 +1396,7 @@ const Input = ({
       return false
     }
     stopReadAloud()
-    closeAttachMenu()
+    closeAttachMenu(true)
     if (isMobile || currentEdit) {
       textareaRef.current?.blur()
     } else {
@@ -827,7 +1432,7 @@ const Input = ({
     if (onParallaxPauseChange) {
       setInputFocused(true)
     }
-    if (isMobile && attachMenuOpen) {
+    if (isMobile && (attachMenuOpen || attachPhaseRef.current !== 'closed')) {
       dismissAttachToKeyboard()
     }
   }
@@ -872,7 +1477,9 @@ const Input = ({
           icon: <IconPhoneOutline20 />,
           label: t('liveCall'),
           onClick: () => {
+            stopAttachMotion(true)
             setAttachMenuOpen(false)
+            setAttachPhase('closed')
             dismissKeyboard()
             onStartCall(sessionId)
           },
@@ -1058,6 +1665,7 @@ const Input = ({
                 aria-label={attachMenuOpen ? t('collapseAttachments') : t('expandAttachments')}
                 aria-expanded={attachMenuOpen}
                 disabled={importingHistory}
+                onPointerDown={prewarmAttachMotion}
                 onClick={toggleAttachMenu}
               >
                 <IconPlusCircleOutline24 open={attachMenuOpen} />
@@ -1169,14 +1777,19 @@ const Input = ({
           className={clsx(
             styles.attachPanel,
             attachMenuOpen && styles.attachPanelOpen,
-            attachDismissMode === 'to-ime' && styles.attachPanelToIme
+            attachPhase === 'closing' && styles.attachPanelClosing,
+            attachDismissMode === 'to-ime' && styles.attachPanelToIme,
+            attachDismissMode === 'to-ime-overlay' && styles.attachPanelToImeOverlay
           )}
           data-open={attachMenuOpen ? 'true' : undefined}
-          data-attach-to-ime={attachDismissMode === 'to-ime' ? 'true' : undefined}
+          data-attach-closing={attachPhase === 'closing' ? 'true' : undefined}
+          data-attach-to-ime={attachDismissMode !== 'idle' ? 'true' : undefined}
           aria-hidden={!attachMenuOpen}
         >
           <div ref={attachPanelInnerRef} className={styles.attachPanelInner}>
-            {hasNativeGallery && (attachMenuOpen || attachDismissMode !== 'idle') ? (
+            <div className={styles.attachPanelMotion}>
+              {hasNativeGallery &&
+              (attachMenuOpen || attachPhase !== 'closed' || attachDismissMode !== 'idle') ? (
               !galleryGranted ? (
                 <div className={styles.permissionBanner}>
                   <span className={styles.permissionText}>{t('recentPhotosGrant')}</span>
@@ -1323,6 +1936,7 @@ const Input = ({
                 </div>
               </div>
             </div>
+          </div>
           </div>
         </div>
       ) : null}

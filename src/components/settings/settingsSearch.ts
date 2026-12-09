@@ -21,6 +21,7 @@ export type SettingsSearchItemId =
   | 'snapshotExport'
   | 'deleteAllSessions'
   | 'personalCenter'
+  | 'autoHideProfileEditButtons'
   | 'accountAvatar'
   | 'accountCover'
   | 'nickname'
@@ -77,6 +78,7 @@ export interface SettingsSearchContext {
   locationEnabled: boolean
   allowAiLocation: boolean
   personalCenterEnabled: boolean
+  autoHideProfileEditButtons: boolean
   nickname: string
   useNicknameInReply: boolean
   chatParallaxEnabled: boolean
@@ -351,21 +353,41 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
   )
 
   if (beta) {
-    items.push({
-      id: 'personalCenter',
-      title: t('settingsPersonalCenter'),
-      path: personalizationLabel,
-      valueText: onOff(ctx.personalCenterEnabled),
-      keywords: [
-        '个人中心',
-        '个人资料',
-        '账号',
-        '侧边栏账号',
-        'personal center',
-        'profile',
-        'account',
-      ],
-    })
+    items.push(
+      {
+        id: 'personalCenter',
+        title: t('settingsPersonalCenter'),
+        path: personalizationLabel,
+        valueText: onOff(ctx.personalCenterEnabled),
+        keywords: [
+          '个人中心',
+          '个人资料',
+          '账号',
+          '侧边栏账号',
+          'personal center',
+          'profile',
+          'account',
+        ],
+      },
+      {
+        id: 'autoHideProfileEditButtons',
+        title: t('settingsAutoHideProfileEditButtons'),
+        path: joinSettingsPath(personalizationLabel, t('settingsPersonalCenter')),
+        valueText: ctx.personalCenterEnabled ? onOff(ctx.autoHideProfileEditButtons) : undefined,
+        keywords: [
+          '背景头像编辑按钮自动隐藏',
+          '编辑按钮',
+          '自动隐藏',
+          '隐藏编辑按钮',
+          '背景图',
+          '头像',
+          '个人中心',
+          'auto hide',
+          'edit buttons',
+          'hide edit buttons',
+        ],
+      }
+    )
     if (ctx.personalCenterEnabled) {
       items.push(
         {

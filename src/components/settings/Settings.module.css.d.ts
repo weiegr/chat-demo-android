@@ -191,6 +191,8 @@ declare const styles: {
   readonly heroCoverEditButton: string
   readonly desktopHeroCoverEditButton: string
   readonly heroEditOnCover: string
+  readonly heroEditAutoHideLayer: string
+  readonly heroEditButtonAutoHidden: string
   readonly desktopAccountHero: string
   readonly desktopAccountHeroBg: string
   readonly desktopAccountHeroBgParallax: string

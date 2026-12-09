@@ -16,6 +16,7 @@ import { useTranslate } from '../../i18n/index.js'
 import { subscribeDeviceTilt } from '../../services/deviceTilt.js'
 import { setChatMode, useSettings, type ChatMode } from '../../services/settings.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
+import { subscribeAttachMotion } from '../chatInput/attachMotion.js'
 import { useChatSearch } from '../search/chatSearchState.js'
 import { useSettingsDialog } from '../settings/settingsDialogState.js'
 import { useMobileSider } from '../sider/mobileSiderState.js'
@@ -897,6 +898,7 @@ export const Welcome = ({
 
   const containerRef = useRef<HTMLDivElement>(null)
   const heroRef = useRef<HTMLDivElement>(null)
+  const heroAttachRef = useRef<HTMLDivElement>(null)
   const headerParallaxRef = useRef<HTMLDivElement | null>(null)
   const greetingParallaxRef = useRef<HTMLDivElement>(null)
   const modeSwitchParallaxRef = useRef<HTMLDivElement>(null)
@@ -1098,7 +1100,9 @@ export const Welcome = ({
     const cacheMaxHeroLift = () => {
       // 附件面板展开或向键盘收拢期间 hero 已被临时顶高，保持自然态上移余量，避免截断或收起首帧回跳
       if (
-        inputSlot.querySelector('[data-open="true"], [aria-hidden="true"][style*="height"]') &&
+        inputSlot.querySelector(
+          '[data-open="true"], [data-attach-closing="true"], [aria-hidden="true"][style*="height"]'
+        ) &&
         maxHeroLiftRef.current > 0
       ) {
         return
@@ -1194,6 +1198,176 @@ export const Welcome = ({
       hero.style.removeProperty('will-change')
       inputSlot.style.removeProperty('transform')
       inputSlot.style.removeProperty('will-change')
+    }
+  }, [isMobile])
+
+  // 移动端附件面板开合期间，欢迎区以纯 GPU 位移同步跟进，消除弹性布局帧间掉帧
+  useLayoutEffect(() => {
+    const hero = heroRef.current
+    const heroAttach = heroAttachRef.current
+    if (!isMobile || !hero || !heroAttach) {
+      return
+    }
+    let prevHeroTop: number | null = null
+    let lastOpenDelta = 0
+    let fromImeHoldDelta = 0
+    let toImeHoldDelta = 0
+    let prewarmTimer: number | null = null
+
+    const clearPrewarm = () => {
+      if (prewarmTimer !== null) {
+        window.clearTimeout(prewarmTimer)
+        prewarmTimer = null
+      }
+    }
+
+    const clearHeroAttachStyles = () => {
+      clearPrewarm()
+      heroAttach.style.removeProperty('transition')
+      heroAttach.style.removeProperty('transform')
+      heroAttach.style.removeProperty('will-change')
+    }
+
+    const unsubscribe = subscribeAttachMotion((event) => {
+      if (event.phase === 'prewarm') {
+        heroAttach.style.willChange = 'transform'
+        clearPrewarm()
+        prewarmTimer = window.setTimeout(() => {
+          prewarmTimer = null
+          if (!heroAttach.style.transform) {
+            heroAttach.style.removeProperty('will-change')
+          }
+        }, 500)
+        return
+      }
+      if (event.phase === 'before-open') {
+        prevHeroTop = hero.getBoundingClientRect().top
+        return
+      }
+      if (event.phase === 'open-start') {
+        clearPrewarm()
+        const nextTop = hero.getBoundingClientRect().top
+        const delta =
+          prevHeroTop !== null ? Math.max(0, prevHeroTop - nextTop) : event.height * 0.5
+        prevHeroTop = null
+        lastOpenDelta = delta
+        if (delta <= 0.5) {
+          clearHeroAttachStyles()
+          return
+        }
+        heroAttach.style.transition = 'none'
+        heroAttach.style.willChange = 'transform'
+        heroAttach.style.transform = `translate3d(0, ${delta.toFixed(2)}px, 0)`
+        void heroAttach.offsetHeight
+        heroAttach.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+        heroAttach.style.transform = 'translate3d(0, 0, 0)'
+        return
+      }
+      if (event.phase === 'close-start') {
+        clearPrewarm()
+        prevHeroTop = null
+        const drop = lastOpenDelta > 0.5 ? lastOpenDelta : event.height * 0.5
+        if (drop <= 0.5) {
+          clearHeroAttachStyles()
+          return
+        }
+        heroAttach.style.willChange = 'transform'
+        heroAttach.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+        heroAttach.style.transform = `translate3d(0, ${drop.toFixed(2)}px, 0)`
+        return
+      }
+      if (event.phase === 'from-ime-prepare') {
+        clearPrewarm()
+        prevHeroTop = hero.getBoundingClientRect().top
+        return
+      }
+      if (event.phase === 'from-ime-hold') {
+        clearPrewarm()
+        const nextTop = hero.getBoundingClientRect().top
+        fromImeHoldDelta =
+          prevHeroTop !== null ? Math.max(0, prevHeroTop - nextTop) : event.height * 0.5
+        prevHeroTop = null
+        lastOpenDelta = fromImeHoldDelta
+        if (fromImeHoldDelta > 0.5) {
+          heroAttach.style.transition = 'none'
+          heroAttach.style.willChange = 'transform'
+          heroAttach.style.transform = `translate3d(0, ${fromImeHoldDelta.toFixed(2)}px, 0)`
+        } else {
+          clearHeroAttachStyles()
+        }
+        return
+      }
+      if (event.phase === 'from-ime-progress') {
+        if (fromImeHoldDelta <= 0.5) {
+          return
+        }
+        const remain = fromImeHoldDelta * (1 - event.progress)
+        heroAttach.style.transform =
+          remain > 0.05 ? `translate3d(0, ${remain.toFixed(2)}px, 0)` : ''
+        return
+      }
+      if (event.phase === 'from-ime-settle') {
+        if (fromImeHoldDelta <= 0.5) {
+          clearHeroAttachStyles()
+          return
+        }
+        void heroAttach.offsetHeight
+        heroAttach.style.willChange = 'transform'
+        heroAttach.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+        heroAttach.style.transform = 'translate3d(0, 0, 0)'
+        return
+      }
+      if (event.phase === 'to-ime-prepare') {
+        clearPrewarm()
+        prevHeroTop = hero.getBoundingClientRect().top
+        return
+      }
+      if (event.phase === 'to-ime-hold') {
+        clearPrewarm()
+        const nextTop = hero.getBoundingClientRect().top
+        toImeHoldDelta =
+          prevHeroTop !== null ? Math.max(0, nextTop - prevHeroTop) : event.height * 0.5
+        prevHeroTop = null
+        lastOpenDelta = 0
+        if (toImeHoldDelta > 0.5) {
+          heroAttach.style.transition = 'none'
+          heroAttach.style.willChange = 'transform'
+          heroAttach.style.transform = `translate3d(0, ${(-toImeHoldDelta).toFixed(2)}px, 0)`
+        } else {
+          clearHeroAttachStyles()
+        }
+        return
+      }
+      if (event.phase === 'to-ime-progress') {
+        if (toImeHoldDelta <= 0.5) {
+          return
+        }
+        const remain = toImeHoldDelta * (1 - event.progress)
+        heroAttach.style.transform =
+          remain > 0.05 ? `translate3d(0, ${(-remain).toFixed(2)}px, 0)` : ''
+        return
+      }
+      if (event.phase === 'to-ime-settle') {
+        if (toImeHoldDelta <= 0.5) {
+          clearHeroAttachStyles()
+          return
+        }
+        void heroAttach.offsetHeight
+        heroAttach.style.willChange = 'transform'
+        heroAttach.style.transition = `transform ${event.durationMs}ms ${event.easing}`
+        heroAttach.style.transform = 'translate3d(0, 0, 0)'
+        return
+      }
+      prevHeroTop = null
+      lastOpenDelta = 0
+      fromImeHoldDelta = 0
+      toImeHoldDelta = 0
+      clearHeroAttachStyles()
+    })
+
+    return () => {
+      unsubscribe()
+      clearHeroAttachStyles()
     }
   }, [isMobile])
 
@@ -1302,7 +1476,7 @@ export const Welcome = ({
 
       <div className={styles.welcome}>
         <div ref={heroRef} className={styles.hero}>
-          <div className={styles.heroInner}>
+          <div ref={heroAttachRef} className={styles.heroInner}>
             <div ref={greetingParallaxRef} className={styles.greeting}>
               {CHAT_MODE_OPTIONS.map((option, index) => (
                 <span

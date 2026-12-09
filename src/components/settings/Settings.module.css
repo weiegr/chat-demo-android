@@ -2327,6 +2327,26 @@
   filter: drop-shadow(0 1px 4px rgba(0, 0, 0, 0.48));
 }
 
+.heroEditAutoHideLayer {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.heroEditButtonAutoHidden {
+  pointer-events: none !important;
+
+  .heroEditAutoHideLayer {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+}
+
 .mobileHeroCoverImage {
   display: block;
   width: 100%;
@@ -3137,6 +3157,17 @@
     will-change: auto;
   }
 
+  [data-perf-tier='low'] .mobileCard.mobileGlassCard {
+    background-color: var(--settings-card-bg);
+    box-shadow: var(--settings-card-shadow);
+    transition: none;
+  }
+
+  [data-perf-tier='low'] .dialog.dialog[data-animating='true'] .mobileMainPage,
+  [data-perf-tier='low'] .dialog.dialog[data-animating='true'] .mobileSubPage {
+    will-change: auto;
+  }
+
   .mobileSearchCancelButtonVisible {
     opacity: 1;
     transform: scale(1);
@@ -3181,7 +3212,8 @@
   .ttsSheet.ttsSheet,
   .locationSheet.locationSheet,
   .urlSheet.urlSheet,
-  .locationSwitchCell {
+  .locationSwitchCell,
+  .heroEditAutoHideLayer {
     transition: none;
   }
 

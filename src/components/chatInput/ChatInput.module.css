@@ -1,4 +1,5 @@
 .root {
+  position: relative;
   width: 100%;
 }
 
@@ -764,17 +765,29 @@
   margin-inline: -12px;
   pointer-events: none;
   visibility: hidden;
-  transition:
-    height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    visibility 0s linear 0.24s;
 
   &.attachPanelOpen {
     height: var(--attach-content-height, 0px);
     pointer-events: auto;
     visibility: visible;
-    transition:
-      height 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-      visibility 0s linear 0s;
+  }
+
+  &.attachPanelClosing {
+    height: var(--attach-content-height, 0px);
+    pointer-events: none;
+    visibility: visible;
+  }
+
+  &.attachPanelToImeOverlay {
+    position: absolute;
+    top: 100%;
+    right: -12px;
+    left: -12px;
+    z-index: 0;
+    height: var(--attach-start-h, 0px);
+    margin-inline: 0;
+    pointer-events: none;
+    visibility: visible;
   }
 
   &.attachPanelToIme {
@@ -815,6 +828,179 @@
 
   [data-chat-bg='true'] & {
     padding-bottom: 12px;
+  }
+}
+
+.attachPanelMotion {
+  transform-origin: center top;
+}
+
+@keyframes attachMotionIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.96, 1.045);
+    filter: blur(6px);
+  }
+
+  48% {
+    opacity: 1;
+    filter: blur(1.4px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    filter: blur(0px);
+  }
+}
+
+@keyframes attachMotionOut {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+    filter: blur(0px);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.97, 1.03);
+    filter: blur(5px);
+  }
+}
+
+@keyframes attachMotionInLow {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 12px, 0) scale(0.975);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes attachMotionOutLow {
+  0% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  100% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.98);
+  }
+}
+
+@keyframes attachToImeFade {
+  0% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+
+  100% {
+    opacity: 0;
+    filter: blur(4px);
+  }
+}
+
+@keyframes attachToImeFadeLow {
+  0% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes attachFromImeIn {
+  0% {
+    opacity: 0;
+    filter: blur(5px);
+  }
+
+  100% {
+    opacity: 1;
+    filter: blur(0px);
+  }
+}
+
+@keyframes attachFromImeInLow {
+  0% {
+    opacity: 0;
+  }
+
+  100% {
+    opacity: 1;
+  }
+}
+
+.attachPanelToImeOverlay .attachPanelMotion {
+  will-change: opacity, filter;
+  animation: attachToImeFade 140ms ease-out forwards;
+}
+
+[data-perf-tier='low'] .attachPanelToImeOverlay .attachPanelMotion {
+  will-change: opacity;
+  animation: attachToImeFadeLow 120ms ease-out forwards;
+}
+
+.root[data-attach-animating='from-ime'] .attachPanelMotion {
+  will-change: opacity, filter;
+  animation: attachFromImeIn 240ms cubic-bezier(0.24, 0.96, 0.36, 1) both;
+}
+
+[data-perf-tier='low'] .root[data-attach-animating='from-ime'] .attachPanelMotion {
+  will-change: opacity;
+  animation: attachFromImeInLow 180ms cubic-bezier(0.24, 0.96, 0.36, 1) both;
+}
+
+.root[data-attach-animating='opening'] .attachPanelMotion {
+  will-change: transform, opacity, filter;
+  animation: attachMotionIn var(--attach-open-duration, 310ms) cubic-bezier(0.24, 0.96, 0.36, 1) both;
+}
+
+.root[data-attach-animating='closing'] .attachPanelMotion {
+  will-change: transform, opacity, filter;
+  animation: attachMotionOut var(--attach-close-duration, 235ms) cubic-bezier(0.32, 0.76, 0.16, 1) forwards;
+}
+
+[data-perf-tier='low'] .root[data-attach-animating='opening'] .attachPanelMotion {
+  will-change: transform, opacity;
+  animation: attachMotionInLow var(--attach-open-duration, 220ms) cubic-bezier(0.24, 0.96, 0.36, 1) both;
+}
+
+[data-perf-tier='low'] .root[data-attach-animating='closing'] .attachPanelMotion {
+  will-change: transform, opacity;
+  animation: attachMotionOutLow var(--attach-close-duration, 180ms) cubic-bezier(0.32, 0.76, 0.16, 1) forwards;
+}
+
+/* 动画期暂停多卡片 backdrop-filter 以稳住 120Hz 帧预算，静止后自动恢复磨砂透采 */
+.root[data-attach-animating] {
+  [data-chat-bg='true'] & .wrapper,
+  [data-chat-bg='true'] & .permissionBanner,
+  [data-chat-bg='true'] & .attachCard {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  [data-chat-bg='true'] & .wrapper {
+    background: rgba(255, 255, 255, 0.76);
+  }
+
+  [data-ds-dark-theme] [data-chat-bg='true'] & .wrapper {
+    background: rgba(24, 28, 38, 0.78);
+  }
+
+  [data-chat-bg='true'] & .permissionBanner,
+  [data-chat-bg='true'] & .attachCard {
+    background-color: rgba(255, 255, 255, 0.78);
+  }
+
+  [data-ds-dark-theme] [data-chat-bg='true'] & .permissionBanner,
+  [data-ds-dark-theme] [data-chat-bg='true'] & .attachCard {
+    background-color: rgba(24, 28, 38, 0.8);
   }
 }
 
@@ -1111,14 +1297,6 @@
   }
 }
 
-/* 由子项自身承担入场位移与淡入，避免外层创建 Backdrop Root 影响透采 */
-.attachPanel:not(.attachPanelOpen):not(.attachPanelToIme) .permissionBanner,
-.attachPanel:not(.attachPanelOpen):not(.attachPanelToIme) .recentSection,
-.attachPanel:not(.attachPanelOpen):not(.attachPanelToIme) .attachCard {
-  opacity: 0;
-  transform: translateY(14px);
-}
-
 .attachCardIcon {
   display: inline-flex;
   align-items: center;
@@ -1178,6 +1356,7 @@
 @media (prefers-reduced-motion: reduce) {
   .attachPanel,
   .attachPanel.attachPanelOpen,
+  .attachPanel.attachPanelClosing,
   .attachTrailingSlot,
   .attachTrailingInner,
   .attachSwapItem,
@@ -1185,6 +1364,15 @@
   .searchToggleClip,
   .searchLabelText {
     transition: none;
+  }
+
+  .attachPanelMotion {
+    animation: none;
+  }
+
+  .attachPanelToImeOverlay .attachPanelMotion {
+    animation: none;
+    opacity: 0;
   }
 }
 
@@ -1204,11 +1392,6 @@
   background-color: rgba(22, 24, 32, 0.9);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-}
-
-[data-perf-tier='low'] .attachPanel,
-[data-perf-tier='low'] .attachPanel.attachPanelOpen {
-  transition-duration: 0.16s, 0s;
 }
 
 [data-perf-tier='low'] .permissionBanner,
