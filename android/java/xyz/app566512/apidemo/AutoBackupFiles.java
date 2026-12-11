@@ -5,9 +5,14 @@ import android.content.ContentUris;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
 
 import java.io.File;
 import java.io.IOException;
@@ -65,6 +70,58 @@ final class AutoBackupFiles {
     private static long uint32(byte[] bytes, int offset) {
         return (bytes[offset] & 255L) | ((bytes[offset + 1] & 255L) << 8)
                 | ((bytes[offset + 2] & 255L) << 16) | ((bytes[offset + 3] & 255L) << 24);
+    }
+
+    /**
+     * 列出本机已有的自动备份，新的在前，供前端在本地会话库为空时提示可恢复。
+     * 只返回文件名与字节数，不暴露路径。
+     */
+    static String listBackupsJson(Context context) {
+        try {
+            JSONArray result = new JSONArray();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentResolver resolver = context.getContentResolver();
+                String[] columns = {
+                        MediaStore.Downloads.DISPLAY_NAME,
+                        MediaStore.Downloads.SIZE
+                };
+                String selection = MediaStore.Downloads.RELATIVE_PATH + "=? AND "
+                        + MediaStore.Downloads.OWNER_PACKAGE_NAME + "=? AND "
+                        + MediaStore.Downloads.IS_PENDING + "=0";
+                try (Cursor cursor = resolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        columns, selection,
+                        new String[]{RELATIVE_PATH, context.getPackageName()},
+                        MediaStore.Downloads.DATE_ADDED + " DESC")) {
+                    while (cursor != null && cursor.moveToNext()) {
+                        String name = cursor.getString(0);
+                        long size = cursor.getLong(1);
+                        if (isBackupName(name) && size > 0) {
+                            result.put(new JSONObject().put("name", name).put("size", size));
+                        }
+                    }
+                }
+            } else {
+                File directory = backupDirectory(context);
+                File[] files = directory == null ? null : directory.listFiles(
+                        file -> file.isFile() && file.length() > 0 && isBackupName(file.getName()));
+                if (files != null) {
+                    Arrays.sort(files, Comparator.comparingLong(File::lastModified).reversed());
+                    for (File file : files) {
+                        result.put(new JSONObject().put("name", file.getName()).put("size", file.length()));
+                    }
+                }
+            }
+            return result.toString();
+        } catch (RuntimeException | JSONException error) {
+            Log.w("AbyssAutoBackup", "Could not list automatic snapshots");
+            return "[]";
+        }
+    }
+
+    /** 旧系统（Android 9 及以下）没有 MediaStore.Downloads，备份落在应用自己的下载目录。 */
+    static File backupDirectory(Context context) {
+        File downloads = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+        return downloads == null ? null : new File(downloads, SUBDIRECTORY);
     }
 
     static void pruneDownloads(Context context, Uri published) {

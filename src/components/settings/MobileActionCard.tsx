@@ -74,7 +74,11 @@ export const MobileActionCard = ({
         <div className={clsx(styles.description, statusError && styles.error)}>{statusText}</div>
       ) : null}
     </div>
-    {right ? <div className={styles.mobileActionRight}>{right}</div> : null}
+    {right ? (
+      <div className={clsx(styles.mobileActionRight, disabled && styles.mobileActionLabelDisabled)}>
+        {right}
+      </div>
+    ) : null}
     {children}
   </div>
 )

@@ -296,9 +296,14 @@ export const en = {
   settingGroupApp: 'App',
   settingsDebug: 'Debug',
   autoBackupTitle: 'Automatic backups',
+  autoBackupManual: 'Manual backup',
   autoBackupNow: 'Back up now',
-  autoBackupDescription: 'Backs up changes every 24 hours while the app is idle. Missed backups run on reopening. Keeps the 3 most recent backups.',
+  autoBackupDescription: 'When you have conversations, changes are backed up every 24 hours while the app is idle. The 3 most recent ZIP files contain chats and attachments and are not encrypted.',
   autoBackupRestoreHint: 'To restore a backup, choose Import full snapshot in Data management.',
+  restoreBackupNotice:
+    'Local sessions and settings are gone, most likely cleared by the system. {count} local backups found — you can restore.',
+  restoreBackupAction: 'Restore from backup',
+  restoreBackupDismiss: 'Dismiss',
   autoBackupUnavailable: 'Local automatic backups are unavailable in this environment.',
   autoBackupNever: 'No successful backups yet.',
   autoBackupLast: 'Last successful backup · {time}',
@@ -312,6 +317,8 @@ export const en = {
   settingsDebugExporting: 'Exporting logs…',
   settingsDebugExportSaved: 'Logs exported',
   settingsDebugLogLabel: 'Diagnostic logs',
+  settingsDebugLogDescription:
+    'Records only local app events and status codes. Conversations, request payloads, and account details are not included.',
   settingsExportOpenFolder: 'Open folder',
   settingsExportFolderFailed: 'Could not open the folder. Check your file manager.',
   settingsDebugExportStarted: 'Log download started',
@@ -472,7 +479,7 @@ export const en = {
   imageGenerationKeyMissing: 'Set up an API key for {provider} first.',
   imageGenerationFastOnly: 'Switch to Fast mode to generate images.',
   imageGenerationPromptMissing:
-    'Describe the image you want to create, such as “/生成图片 Draw a cat”.',
+    'Describe the image you want to create, such as “/image Draw a cat”.',
   imageGenerationUnknownModel:
     'The image model {model} is unavailable. Check its name and try again.',
   imageGenerationReferenceMissing:
@@ -545,6 +552,7 @@ export const en = {
   snapshotOfficialRequired:
     'This file is a full app snapshot. Use Import full snapshot to restore it.',
   snapshotOutdatedTab: 'Local data was restored in another tab. Reload this page and try again.',
+  snapshotAttachmentRecoveryFailed: 'Some attachments could not be restored. Snapshot creation has paused. Keep your existing backups and check available storage before retrying.',
   snapshotTooLarge: 'The full snapshot exceeds the supported ZIP size or number of entries.',
   historyImport: 'Import history from ZIP',
   historyImportConfirm: 'Import',
@@ -601,6 +609,10 @@ export const en = {
   uploadFileStatusFailed: 'Upload failed',
   uploadRetry: '{message}. Click to retry',
   chatInputPlaceholderChat: 'Enter a message',
+  slashCommands: 'Available commands',
+  slashFastOnly: 'Switch to Fast mode to use drawing commands',
+  slashDisabled: 'Enable drawing tools in Settings to use commands',
+  slashToolDisabled: 'Tool is not enabled in Settings',
   deactivatedThinkTooltip: 'Think before responding to solve reasoning problems',
   thinkingSwitch: 'DeepThink',
   deactivatedSearchTooltip: 'Search the web when necessary',
@@ -788,7 +800,7 @@ export const en = {
     'Fast mode only. Allows /像素画 or /pixel-art commands to invoke the local 64×64 pixel-art drawing tool.',
   settingsToolImageGeneration: 'Cloud image generation',
   settingsToolImageGenerationDesc:
-    'Fast mode only. When image keys or gateways are configured, allows /生成图片 or drawing/editing prompts to plan and generate images.',
+    'Fast mode only. When image keys or gateways are configured, allows /image (or /生成图片) or drawing/editing prompts to plan and generate images.',
   settingsToolWritingLength: 'Exact writing length',
   settingsToolWritingLengthDesc:
     'Fast mode only. Automatically verifies exact letter, character, or word count requirements and revises drafts until matched.',

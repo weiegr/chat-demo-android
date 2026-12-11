@@ -4,6 +4,13 @@ import { createId } from '../../utils/id.js'
 import type { StoredChatBackground } from '../chatBackground.js'
 import { recordDiagnostic } from '../diagnostics.js'
 import type { StoredLiveAvatarSet } from '../liveAvatar.js'
+import {
+  deleteMirroredFiles,
+  queueAttachmentMirror,
+  restoreAttachment,
+  restoreAttachments,
+  syncAttachments,
+} from './attachmentMirror.js'
 import { createMemoryDB } from './memoryDB.js'
 import {
   defaultMemorySource,
@@ -15,6 +22,16 @@ import {
   type MemoryTurn,
 } from './memoryModel.js'
 import { toSessionSummary, type Session, type SessionSummary } from './types.js'
+import {
+  MIRROR_META_REVISION,
+  clearMirroredSessions,
+  hasSessionMirror,
+  listMirroredSessions,
+  mirrorDeleteSessions,
+  mirrorSession,
+  readMirroredSession,
+  writeMirroredMeta,
+} from './mirror.js'
 
 /** IndexedDB 存储结构版本；新增或调整存储、索引时递增。 */
 const DB_VERSION = 14
@@ -61,7 +78,10 @@ export type StoredFile = {
 /** 文件引用留在摘要中，删除会话时通过索引判断原件是否仍被引用。 */
 type StoredSessionSummary = SessionSummary & { fileIds: string[] }
 
-export type SnapshotMeta = { id: 'revision' | 'portableMigration' | 'backupChange'; value: number }
+export type SnapshotMeta = {
+  id: 'revision' | 'portableMigration' | 'backupChange' | 'mirrorRecovery'
+  value: number
+}
 
 export type SnapshotStagingRecord = {
   importId: string
@@ -121,6 +141,9 @@ export const getPortableRevision = () => portableRevision
 
 export const setPortableRevision = (revision: number) => {
   portableRevision = revision
+  if (!usingMemoryStorage) {
+    writeMirroredMeta(MIRROR_META_REVISION, String(revision))
+  }
 }
 
 export const readPortableRevision = async (tx: SnapshotMetaReader) =>
@@ -277,6 +300,7 @@ const openDatabase = async (
   signal: AbortSignal
 ): Promise<IDBPDatabase<ChatDB>> => {
   if (isEphemeralStorage) {
+    recordDiagnostic('storage_memory_mode')
     return createMemoryDB(STORE_NAMES) as unknown as IDBPDatabase<ChatDB>
   }
   const database = await openDB<ChatDB>('chat-demo', DB_VERSION, {
@@ -384,14 +408,40 @@ export const getDB = () => {
       if (isStorageDenied(error)) {
         // 探测通过但实际打开被拒（如无痕模式）：同样退回内存库，避免整页不可用。
         usingMemoryStorage = true
+        recordDiagnostic('storage_memory_mode')
         return createMemoryDB(STORE_NAMES) as unknown as IDBPDatabase<ChatDB>
       }
       resetConnection()
       throw error
     })
     dbPromise = opening
+    void opening.then(() => recordStorageUsage(), () => {})
   }
   return dbPromise
+}
+
+/** 当前是否退化为内存库：此时关闭应用即丢失全部会话，界面需要据此提示。 */
+export const isUsingMemoryStorage = () => usingMemoryStorage
+
+/**
+ * 记录一次本地存储用量。
+ * 原生日志只有 event/status/durationMs 三个数字字段，这里把 MB 数放进 durationMs，
+ * 避免为了一个只读指标再扩展 JS 桥协议。
+ */
+const recordStorageUsage = () => {
+  if (usingMemoryStorage) {
+    return
+  }
+  void navigator.storage
+    ?.estimate?.()
+    .then(({ usage }) => {
+      if (typeof usage === 'number' && usage > 0) {
+        recordDiagnostic('storage_usage', 0, Math.min(86_400_000, usage / (1024 * 1024)))
+      }
+    })
+    .catch(() => {
+      // 配额查询失败不影响业务。
+    })
 }
 
 const readSessionStore = async <Store extends 'sessions' | 'sessionSummaries', Value>(
@@ -479,10 +529,12 @@ export const saveSession = async (
 ): Promise<void> => {
   const revision = getPortableRevision()
   const summary = storedSummary(session)
+  let saved = session
   const managesMemory =
     __BETA__ && (memoryTurn !== undefined || initiallyExcluded) && isMemorySourceSession(session)
   const stores = ['sessions', 'sessionSummaries', 'files', 'snapshotMeta'] as const
-  const tx = (await getDB()).transaction(
+  const database = await getDB()
+  const tx = database.transaction(
     managesMemory ? ([...stores, 'globalMemory', 'memorySources'] as const) : stores,
     'readwrite'
   )
@@ -496,9 +548,8 @@ export const saveSession = async (
         const summaries = tx.objectStore('sessionSummaries')
         // 发送和流式收尾可能持有置顶操作前的会话，使用事务内最新的置顶状态。
         const pinned = (await summaries.get(session.id))?.pinned
-        await tx
-          .objectStore('sessions')
-          .put(pinned === session.pinned ? session : { ...session, pinned })
+        saved = pinned === session.pinned ? session : { ...session, pinned }
+        await tx.objectStore('sessions').put(saved)
         await summaries.put({ ...summary, pinned })
         await markBackupChanged(tx)
         if (!managesMemory) {
@@ -542,6 +593,12 @@ export const saveSession = async (
     })(),
     tx.done,
   ])
+  if (!usingMemoryStorage) {
+    mirrorSession(saved)
+    if (files.length) {
+      void queueAttachmentMirror(database, files.map((file) => file.id))
+    }
+  }
   notifySessionChange(session.id)
 }
 
@@ -552,6 +609,7 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
     ['sessions', 'sessionSummaries', 'snapshotMeta'],
     'readwrite'
   )
+  let updated: Session | undefined
   await Promise.all([
     (async () => {
       try {
@@ -563,6 +621,7 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
           await sessions.put(session)
           await tx.objectStore('sessionSummaries').put(storedSummary(session))
           await markBackupChanged(tx)
+          updated = session
         }
       } catch (error) {
         abortTransaction(tx)
@@ -571,11 +630,15 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
     })(),
     tx.done,
   ])
+  if (updated && !usingMemoryStorage) {
+    mirrorSession(updated)
+  }
   notifySessionChange(id)
 }
 
 export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolean): Promise<void> => {
   const revision = getPortableRevision()
+  const changed: Session[] = []
   const tx = (await getDB()).transaction(
     ['sessions', 'sessionSummaries', 'snapshotMeta'],
     'readwrite'
@@ -586,7 +649,6 @@ export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolea
         await assertPortableRevision(tx, revision)
         const sessions = tx.objectStore('sessions')
         const summaries = tx.objectStore('sessionSummaries')
-        let changed = false
         for (const id of ids) {
           const summary = await summaries.get(id)
           if (!summary) {
@@ -600,11 +662,12 @@ export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolea
             throw new Error(`Session ${id} is missing from local storage`)
           }
           const pinState = pinned || undefined
-          await sessions.put({ ...session, pinned: pinState })
+          const saved = { ...session, pinned: pinState }
+          await sessions.put(saved)
           await summaries.put({ ...summary, pinned: pinState })
-          changed = true
+          changed.push(saved)
         }
-        if (changed) {
+        if (changed.length) {
           await markBackupChanged(tx)
         }
       } catch (error) {
@@ -614,11 +677,15 @@ export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolea
     })(),
     tx.done,
   ])
+  if (!usingMemoryStorage) {
+    changed.forEach(mirrorSession)
+  }
 }
 
 /** 删除会话，仅清理已无会话引用的本地原件；远端文件不删。 */
 export const deleteSessions = async (sessionIds: ReadonlySet<string>): Promise<void> => {
   const revision = getPortableRevision()
+  const removed: string[] = []
   const tx = (await getDB()).transaction(
     ['sessions', 'sessionSummaries', 'files', 'memorySources', 'snapshotMeta'],
     'readwrite'
@@ -643,9 +710,13 @@ export const deleteSessions = async (sessionIds: ReadonlySet<string>): Promise<v
         for (const id of fileIds) {
           if ((await summaries.index('fileIds').count(id)) === 0) {
             await tx.objectStore('files').delete(id)
+            removed.push(id)
           }
         }
         if (sessionIds.size > 0) {
+          if ((await sessions.count()) === 0) {
+            await tx.objectStore('snapshotMeta').put({ id: 'mirrorRecovery', value: 0 })
+          }
           await markBackupChanged(tx)
         }
       } catch (error) {
@@ -655,6 +726,10 @@ export const deleteSessions = async (sessionIds: ReadonlySet<string>): Promise<v
     })(),
     tx.done,
   ])
+  if (!usingMemoryStorage && sessionIds.size) {
+    mirrorDeleteSessions([...sessionIds])
+    deleteMirroredFiles(removed)
+  }
   for (const sessionId of sessionIds) {
     notifySessionChange(sessionId)
   }
@@ -662,7 +737,8 @@ export const deleteSessions = async (sessionIds: ReadonlySet<string>): Promise<v
 
 export const saveFiles = async (files: StoredFile[]): Promise<void> => {
   const revision = getPortableRevision()
-  const tx = (await getDB()).transaction(['files', 'snapshotMeta'], 'readwrite')
+  const database = await getDB()
+  const tx = database.transaction(['files', 'snapshotMeta'], 'readwrite')
   await Promise.all([
     (async () => {
       try {
@@ -679,10 +755,24 @@ export const saveFiles = async (files: StoredFile[]): Promise<void> => {
     })(),
     tx.done,
   ])
+  if (!usingMemoryStorage) {
+    void queueAttachmentMirror(database, files.map((file) => file.id))
+  }
 }
 
-export const loadFile = async (id: string): Promise<Blob | undefined> =>
-  (await (await getDB()).get('files', id))?.blob
+export const loadFile = async (id: string): Promise<Blob | undefined> => {
+  const database = await getDB()
+  const local = await database.get('files', id)
+  if (local || usingMemoryStorage) {
+    return local?.blob
+  }
+  try {
+    return await restoreAttachment(database, id)
+  } catch {
+    recordDiagnostic('mirror_error')
+    return undefined
+  }
+}
 
 /** 删除原件：编辑提问时新加又撤掉的附件，避免留下无人引用的 Blob。 */
 export const deleteFiles = async (ids: readonly string[]): Promise<void> => {
@@ -704,6 +794,9 @@ export const deleteFiles = async (ids: readonly string[]): Promise<void> => {
     })(),
     tx.done,
   ])
+  if (!usingMemoryStorage) {
+    deleteMirroredFiles(ids)
+  }
 }
 
 /** 当前导入写入的批次。提交只接受这些批次，其他页面清理暂存时可检测到缺失。 */
@@ -822,6 +915,7 @@ export const commitStaging = async (
           await Promise.all(batch.files.map(async (file) => files.put(file)))
           await stagedFiles.delete(id)
         }
+        await tx.objectStore('snapshotMeta').put({ id: 'mirrorRecovery', value: 0 })
         await markBackupChanged(tx)
       } catch (error) {
         abortTransaction(tx)
@@ -830,22 +924,165 @@ export const commitStaging = async (
     })(),
     tx.done,
   ])
+  await replaceSessionMirror()
   notifySessionChange(null)
   notifyMemoryChange('profile')
   // 与 getAll 一样按主键返回，更新时间相同的会话在重新启动后仍保持原顺序。
   return summaries.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
 }
 
-/** 本地存储失败不打断对话，只在控制台留痕 */
-export const reportStorageError = (action: string) => (error: unknown) => {
-  recordDiagnostic(
-    action === 'read session' || action === 'read local sessions'
-      ? 'session_read_error'
-      : action === 'save session' || action === 'rename session' ||
-          action === 'pin sessions' || action === 'delete session'
-        ? 'session_write_error'
-        : 'storage_error'
-  )
-  // eslint-disable-next-line no-console
-  console.error(`[storage] ${action} failed`, error)
+/**
+ * 无标记的空库可恢复，mirrorRecovery 为 0 表示用户主动清空或替换，
+ * 1 表示上次只恢复了部分记录，下次启动仍需重试缺失的行。
+ */
+export const rehydrateFromMirror = async (empty: boolean) => {
+  const database = await getDB()
+  if (usingMemoryStorage || !hasSessionMirror()) {
+    return { restored: 0, cleared: false }
+  }
+  const state = await database.get('snapshotMeta', 'mirrorRecovery')
+  if (state?.value === 0 || (!empty && !state)) {
+    return { restored: 0, cleared: empty && state?.value === 0 }
+  }
+  const mirrored = listMirroredSessions()
+  if (mirrored?.size === 0) {
+    return { restored: 0, cleared: false }
+  }
+  // 单独提交重试标记。原生索引暂不可用或回灌事务失败时，即使用户新建了对话也能重试。
+  if (!state) {
+    const start = database.transaction('snapshotMeta', 'readwrite')
+    await Promise.all([
+      start.store.get('mirrorRecovery').then((current) => {
+        if (!current) {
+          return start.store.add({ id: 'mirrorRecovery', value: 1 })
+        }
+        return undefined
+      }),
+      start.done,
+    ])
+  }
+  if (!mirrored) {
+    return { restored: 0, cleared: false }
+  }
+  const tx = database.transaction(['sessions', 'sessionSummaries', 'snapshotMeta'], 'readwrite')
+  let restored = 0
+  let incomplete = false
+  await Promise.all([
+    (async () => {
+      try {
+        const meta = tx.objectStore('snapshotMeta')
+        const sessions = tx.objectStore('sessions')
+        const summaries = tx.objectStore('sessionSummaries')
+        // 读索引期间可能已完成导入或清空。检查正文主键，绝不以缺少摘要为由覆盖正文。
+        if ((await meta.get('mirrorRecovery'))?.value === 0) {
+          return
+        }
+        for (const id of mirrored.keys()) {
+          if ((await summaries.getKey(id)) && (await sessions.getKey(id))) {
+            continue
+          }
+          const local = await sessions.get(id)
+          const session = local ?? readMirroredSession(id)
+          let summary: StoredSessionSummary
+          try {
+            if (!session) {
+              incomplete = true
+              continue
+            }
+            summary = storedSummary(session)
+          } catch {
+            recordDiagnostic('mirror_error')
+            incomplete = true
+            continue
+          }
+          if (!local) {
+            await sessions.add(session)
+          }
+          await summaries.put(summary)
+          restored++
+        }
+        if (!incomplete) {
+          await meta.delete('mirrorRecovery')
+        }
+        if (restored) {
+          await markBackupChanged(tx)
+        }
+      } catch (error) {
+        abortTransaction(tx)
+        throw error
+      }
+    })(),
+    tx.done,
+  ])
+  if (restored) {
+    notifySessionChange(null)
+  }
+  return { restored, cleared: false }
 }
+
+/** 后台只补写，绝不根据一次空读或不完整的恢复结果推断删除。 */
+const syncSessions = async (): Promise<void> => {
+  const mirrored = listMirroredSessions()
+  if (!mirrored) {
+    return
+  }
+  const summaries = await loadSessionSummaries()
+  const database = await getDB()
+  for (const item of summaries) {
+    if (mirrored.get(item.id) === item.updatedAt) {
+      continue
+    }
+    // 每次只保留一条正文。在只读事务释放前过桥，后续删除或修改会在它之后生效。
+    const tx = database.transaction('sessions')
+    await Promise.all([
+      tx.store.get(item.id).then((session) => {
+        if (session) {
+          mirrorSession(session)
+        }
+      }),
+      tx.done,
+    ])
+  }
+}
+
+export const syncMirror = async (): Promise<void> => {
+  if (!hasSessionMirror() || !(await hasPersistentStorage())) {
+    return
+  }
+  const database = await getDB()
+  const report = () => recordDiagnostic('mirror_error')
+  await Promise.all([
+    syncSessions().catch(report),
+    restoreAttachments(database).catch(report),
+    syncAttachments(database).catch(report),
+  ])
+}
+
+/** 替换后即使 ID 相同也不能复用旧正文和附件，视频分片复制不阻塞导入完成。 */
+export const replaceSessionMirror = async () => {
+  if (!hasSessionMirror() || usingMemoryStorage) {
+    return
+  }
+  clearMirroredSessions()
+  deleteMirroredFiles()
+  void getDB().then(syncAttachments).catch(() => recordDiagnostic('mirror_error'))
+  await syncSessions().catch(() => recordDiagnostic('mirror_error'))
+}
+
+/** 本地存储失败不打断对话，只在控制台留痕。elapsedMs 记录失败前耗时，用于区分超时与立即失败。 */
+export const reportStorageError =
+  (action: string, elapsedMs = 0) =>
+  (error: unknown) => {
+    recordDiagnostic(
+      action === 'read session' || action === 'read local sessions'
+        ? 'session_read_error'
+        : action === 'save session' || action === 'rename session' ||
+            action === 'pin sessions' || action === 'delete session'
+          ? 'session_write_error'
+          : 'storage_error',
+      0,
+      elapsedMs
+    )
+    // eslint-disable-next-line no-console
+    console.error(`[storage] ${action} failed`, error)
+  }

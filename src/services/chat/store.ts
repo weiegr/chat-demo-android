@@ -83,6 +83,8 @@ import {
 } from '../settings.js'
 import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
 import * as db from './db.js'
+import { recordDiagnostic } from '../diagnostics.js'
+import { listLocalBackups } from './localBackups.js'
 import {
   clearAllDrafts,
   clearDraft,
@@ -579,6 +581,11 @@ type ChatState = {
   sessionCache: Record<string, Session>
   sessionLoadErrors: Record<string, boolean>
   sessionSaveErrors: Record<string, boolean>
+  /**
+   * 本地会话库为空、但本机仍存有自动备份时，这里记录可恢复的备份数量（0 表示无需提示）。
+   * 典型来源是系统清理工具清掉了 WebView 存储目录。
+   */
+  restoreAvailable: number
   /** null 表示新对话（欢迎页） */
   activeId: string | null
   /** 欢迎页草稿的单会话记忆偏好，发送后归入该会话。 */
@@ -603,6 +610,7 @@ export const useChatStore = create<ChatState>(() => ({
   sessionCache: {},
   sessionLoadErrors: {},
   sessionSaveErrors: {},
+  restoreAvailable: 0,
   activeId: null,
   draftMemoryEnabled: true,
   streaming: {},
@@ -984,6 +992,20 @@ const scheduleSessionPrefetch = (epoch: number) => {
   }
 }
 
+/**
+ * 空库可能是首次启动，也可能是 WebView 存储被清理。只提示确实存在的备份。
+ */
+const reportEmptySessionStore = (epoch: number) => {
+  if (db.isUsingMemoryStorage()) {
+    return
+  }
+  const backups = listLocalBackups()
+  recordDiagnostic('session_store_empty', 0, backups.length)
+  if (backups.length > 0 && epoch === historyEpoch) {
+    set({ restoreAvailable: backups.length })
+  }
+}
+
 export const initChat = (): Promise<void> => {
   if (get().ready) {
     return Promise.resolve()
@@ -994,16 +1016,27 @@ export const initChat = (): Promise<void> => {
   const epoch = historyEpoch
   set({ initError: false })
   initTask = (async () => {
+    const started = performance.now()
     try {
-      const summaries = await db.loadSessionSummaries()
+      let summaries = await db.loadSessionSummaries()
+      const recovery = await db.rehydrateFromMirror(summaries.length === 0).catch(() => {
+        recordDiagnostic('mirror_error')
+        return { restored: 0, cleared: false }
+      })
+      if (recovery.restored > 0) {
+        summaries = await db.loadSessionSummaries()
+      }
       if (epoch === historyEpoch) {
         set({ ready: true, sessions: sortSessions(summaries) })
         scheduleSessionPrefetch(epoch)
       }
+      if (summaries.length === 0 && !recovery.cleared) {
+        reportEmptySessionStore(epoch)
+      }
     } catch (error) {
       if (epoch === historyEpoch) {
         set({ initError: true })
-        db.reportStorageError('read local sessions')(error)
+        db.reportStorageError('read local sessions', performance.now() - started)(error)
       }
     } finally {
       if (epoch === historyEpoch) {
@@ -1028,6 +1061,7 @@ export const ensureSessionLoaded = (id: string): Promise<void> => {
   const load = { promise: Promise.resolve() }
   sessionLoads.set(id, load)
   load.promise = (async () => {
+    const started = performance.now()
     try {
       const stored = await db.loadSession(id)
       if (epoch !== historyEpoch || sessionLoads.get(id) !== load) {
@@ -1066,7 +1100,7 @@ export const ensureSessionLoaded = (id: string): Promise<void> => {
     } catch (error) {
       if (epoch === historyEpoch && sessionLoads.get(id) === load) {
         set((state) => ({ sessionLoadErrors: { ...state.sessionLoadErrors, [id]: true } }))
-        db.reportStorageError('read session')(error)
+        db.reportStorageError('read session', performance.now() - started)(error)
       }
     } finally {
       if (sessionLoads.get(id) === load) {
@@ -1152,6 +1186,8 @@ const installHistory = async (
       rpCompacting: {},
       modeSwitching: {},
       snapshotRestoreCount: get().snapshotRestoreCount + Number(snapshot),
+      // 恢复成功后本地库重新有数据，空库提示必须撤掉。
+      restoreAvailable: 0,
     })
     return summaries.length
   } finally {

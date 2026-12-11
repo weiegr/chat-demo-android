@@ -29,15 +29,16 @@ import { createSpeechOutput, type SpeechOutput } from '../services/speech/pcmPla
 import { MobileHeader } from '../components/session/MobileHeader.js'
 import { RpContextProgress } from '../components/session/RpContextProgress.js'
 import { Welcome } from '../components/session/Welcome.js'
-import { ensureApiKey } from '../components/settings/settingsDialogState.js'
+import { ensureApiKey, openSettingsPage } from '../components/settings/settingsDialogState.js'
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { ImagePreview } from '../components/messages/ImagePreview.js'
 import { closeImagePreview } from '../components/messages/imagePreviewState.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
-import { isEphemeralStorage } from '../services/chat/db.js'
+import { isUsingMemoryStorage } from '../services/chat/db.js'
 import { onUploadNotice } from '../services/attachments.js'
 import { bindSnapshotRefresh } from '../services/chat/snapshot/service.js'
+import { bindMirrorSync } from '../services/chat/mirrorSync.js'
 import { bindAutoBackup } from '../services/chat/autoBackup.js'
 import { Button } from '../components/base/Button.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
@@ -69,6 +70,8 @@ export const App = () => {
   const initError = useChatStore((state) => state.initError)
   const saveError = useChatStore((state) => Object.values(state.sessionSaveErrors).some(Boolean))
   const importingHistory = useChatStore((state) => state.importingHistory)
+  const restoreAvailable = useChatStore((state) => state.sessions.length ? 0 : state.restoreAvailable)
+  const [restoreDismissed, setRestoreDismissed] = useState(false)
   const snapshotRestoreCount = useChatStore((state) => state.snapshotRestoreCount)
   const session = useChatStore((state) =>
     state.activeId !== null && Object.hasOwn(state.sessionCache, state.activeId)
@@ -115,6 +118,10 @@ export const App = () => {
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
   useEffect(bindSnapshotRefresh, [])
+  useEffect(
+    () => (ready && !importingHistory ? bindMirrorSync() : undefined),
+    [ready, importingHistory]
+  )
   useEffect(bindAutoBackup, [])
   useEffect(() => {
     if (snapshotRestoreCount) {
@@ -198,12 +205,12 @@ export const App = () => {
   // 不透明来源（content:// 等）下存储不可用，只在此次会话内有效，打开时说明一次
   const ephemeralNoticeShown = useRef(false)
   useEffect(() => {
-    if (!isEphemeralStorage || ephemeralNoticeShown.current) {
+    if (!isUsingMemoryStorage() || ephemeralNoticeShown.current) {
       return
     }
     ephemeralNoticeShown.current = true
     showToast(t('storageEphemeral'))
-  }, [t])
+  }, [t, ready])
 
   const openLiveCall = useCallback(
     (sourceId: string | null) => {
@@ -273,6 +280,23 @@ export const App = () => {
             >
               {isMobile ? (
                 <div ref={bindSiderShadow} className={styles.mainEdgeShadow} aria-hidden="true" />
+              ) : null}
+              {restoreAvailable > 0 && !restoreDismissed ? (
+                <div className={styles.restoreNotice} role="alert">
+                  <span>{t('restoreBackupNotice', { count: restoreAvailable })}</span>
+                  <div className={styles.restoreNoticeActions}>
+                    <Button
+                      variant="outlined"
+                      size="s"
+                      onClick={() => openSettingsPage('data')}
+                    >
+                      {t('restoreBackupAction')}
+                    </Button>
+                    <Button variant="outlined" size="s" onClick={() => setRestoreDismissed(true)}>
+                      {t('restoreBackupDismiss')}
+                    </Button>
+                  </div>
+                </div>
               ) : null}
               {saveError ? (
                 <div className={styles.saveError} role="alert">

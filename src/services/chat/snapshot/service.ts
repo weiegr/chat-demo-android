@@ -7,6 +7,7 @@ import {
   refreshPortableData,
   waitForPortableWrites,
 } from '../../portableData.js'
+import { restoreAttachments } from '../attachmentMirror.js'
 import { enqueueBackup, saveArchiveExport, saveAutomaticSnapshot, type ExportRecord } from '../backup.js'
 import * as db from '../db.js'
 import { suspendMemoryForSnapshot } from '../globalMemory.js'
@@ -124,6 +125,7 @@ const collectEntries = async (
   }
   await Promise.all([flushSnapshotSessions(), waitForPortableWrites()])
   const database = await db.getDB()
+  await restoreAttachments(database).catch(() => fail('snapshotAttachmentRecoveryFailed'))
   if (stillEligible && !stillEligible()) {
     return null
   }
@@ -223,11 +225,16 @@ export const exportAndSaveSnapshot = (report?: ReportProgress, mode: SnapshotExp
 export const exportAutomaticSnapshot = (
   eligibility: () => number | null | undefined,
   report: ReportProgress,
-  saved: (record: ExportRecord, change: number) => void
+  saved: (record: ExportRecord, change: number) => void,
+  force = false
 ) => enqueueBackup(() =>
   withSnapshotLock(async () => {
     const previous = eligibility()
     if (previous === undefined) {
+      return
+    }
+    // 恢复不完整时保留已有 ZIP，避免用缺少会话的副本参与自动轮换。
+    if (!force && (await (await db.getDB()).get('snapshotMeta', 'mirrorRecovery'))?.value === 1) {
       return
     }
     if (previous !== null) {
@@ -427,6 +434,7 @@ const commitSnapshot = async (stage: StageInfo, expectedRevision: number) => {
           await cursor.delete()
         }
         await tx.objectStore('snapshotMeta').put({ id: 'revision', value: revision })
+        await tx.objectStore('snapshotMeta').put({ id: 'mirrorRecovery', value: 0 })
         await db.markBackupChanged(tx)
       } catch (error) {
         db.abortTransaction(tx)
@@ -465,7 +473,9 @@ export const importSnapshot = (file: File, report?: ReportProgress) =>
           return await installSnapshotHistory(async () => {
             const { summaries, revision } = await commitSnapshot(stage, expectedRevision)
             announceRestore(revision)
+            const mirror = db.replaceSessionMirror()
             await refreshAfterRestore().catch(db.reportStorageError('refresh restored settings'))
+            await mirror
             return summaries
           })
         } finally {

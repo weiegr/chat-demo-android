@@ -9,6 +9,10 @@ type DiagnosticEvent =
   | 'api_network_error'
   | 'api_http_error'
   | 'api_stream_error'
+  | 'session_store_empty'
+  | 'mirror_error'
+  | 'storage_memory_mode'
+  | 'storage_usage'
   | 'log_export'
   | 'log_export_error'
 

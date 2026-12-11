@@ -503,7 +503,7 @@
 .exportDetails {
   display: grid;
   gap: 3px;
-  margin: 6px 0 0;
+  margin: 2px 0 0;
   color: var(--dsw-alias-label-tertiary);
   font-size: 12px;
   line-height: 17px;
@@ -537,9 +537,11 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 767px) {
+@media not all and (min-width: 768px) {
   .exportDetails {
-    margin-inline: 12px;
+    margin: 8px 16px 4px;
+    font-size: 13px;
+    line-height: 19px;
   }
 }
 
@@ -1091,6 +1093,13 @@
     align-items: center;
     flex-shrink: 0;
     pointer-events: none;
+  }
+
+  .mobileActionIcon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--dsw-alias-label-tertiary);
   }
 
   .mobileActionDangerLabel {

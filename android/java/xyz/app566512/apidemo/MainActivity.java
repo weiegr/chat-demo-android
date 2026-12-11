@@ -363,6 +363,10 @@ public class MainActivity extends Activity {
                 Uri uri = request.getUrl();
                 if (uri != null && "https".equals(uri.getScheme()) && APP_HOST.equals(uri.getHost())) {
                     String path = uri.getPath();
+                    if (AttachmentMirror.PATH.equals(path)) {
+                        WebResourceResponse response = AttachmentMirror.get(MainActivity.this).serve(request);
+                        return response != null ? response : notFoundResponse();
+                    }
                     if (PROXY_PATH.equals(path)) {
                         return proxyExternalGet(request, uri);
                     }
@@ -2263,6 +2267,109 @@ public class MainActivity extends Activity {
     }
 
     private class AndroidBridge {
+        /** 会话镜像：IndexedDB 被系统清理后，启动时用它回灌。 */
+        @JavascriptInterface
+        public String mirrorBeginFile(String id, String type, long size) {
+            return AttachmentMirror.get(MainActivity.this).begin(id, type, size);
+        }
+
+        @JavascriptInterface
+        public boolean mirrorAppendFile(String token, String data) {
+            return AttachmentMirror.get(MainActivity.this).append(token, data);
+        }
+
+        @JavascriptInterface
+        public boolean mirrorFinishFile(String token, boolean commit) {
+            return AttachmentMirror.get(MainActivity.this).finish(token, commit);
+        }
+
+        @JavascriptInterface
+        public String mirrorMissingFiles(String ids) {
+            return AttachmentMirror.get(MainActivity.this).missing(ids);
+        }
+
+        @JavascriptInterface
+        public boolean mirrorDeleteFiles(String ids) {
+            return AttachmentMirror.get(MainActivity.this).delete(ids);
+        }
+
+        @JavascriptInterface
+        public boolean mirrorPutSession(String id, long updatedAt, String payload) {
+            try {
+                SessionMirror.get(MainActivity.this).upsert(id, updatedAt, payload);
+                return true;
+            } catch (RuntimeException error) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean mirrorDelete(String payload) {
+            try {
+                SessionMirror.get(MainActivity.this).delete(payload);
+                return true;
+            } catch (Exception error) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public String mirrorListIds() {
+            try {
+                return SessionMirror.get(MainActivity.this).listIds();
+            } catch (Exception error) {
+                return null;
+            }
+        }
+
+        @JavascriptInterface
+        public String mirrorGetSession(String id) {
+            try {
+                return SessionMirror.get(MainActivity.this).getSession(id);
+            } catch (RuntimeException error) {
+                return null;
+            }
+        }
+
+        @JavascriptInterface
+        public String mirrorGetMeta(String key) {
+            try {
+                return SessionMirror.get(MainActivity.this).getMeta(key);
+            } catch (RuntimeException error) {
+                return "";
+            }
+        }
+
+        @JavascriptInterface
+        public boolean mirrorPutMeta(String key, String value) {
+            try {
+                SessionMirror.get(MainActivity.this).putMeta(key, value);
+                return true;
+            } catch (RuntimeException error) {
+                return false;
+            }
+        }
+
+        @JavascriptInterface
+        public boolean mirrorClearSessions() {
+            try {
+                SessionMirror.get(MainActivity.this).clearSessions();
+                return true;
+            } catch (RuntimeException error) {
+                return false;
+            }
+        }
+
+        /** 本地会话库为空时，前端据此提示"可以从本机备份恢复"。返回 JSON 数组字符串。 */
+        @JavascriptInterface
+        public String listAutoBackups() {
+            try {
+                return AutoBackupFiles.listBackupsJson(MainActivity.this);
+            } catch (RuntimeException ignored) {
+                return "[]";
+            }
+        }
+
         @JavascriptInterface
         public void connectApiKeyStorage(String requestId) {
             if (requestId == null || requestId.length() != 36) {

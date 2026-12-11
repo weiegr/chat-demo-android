@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { canSaveAutomaticSnapshot } from './backup.js'
 import { onSessionChange } from './db.js'
+import { readMirroredMeta, writeMirroredMeta } from './mirror.js'
 import { exportAutomaticSnapshot } from './snapshot/service.js'
 import { useChatStore } from './store.js'
 
@@ -17,14 +18,15 @@ type BackupState = {
 
 const readSavedState = (): BackupState | undefined => {
   try {
-    const raw = localStorage.getItem(STATE_KEY)
-    if (raw === null) {
-      return
+    const raw = localStorage.getItem(STATE_KEY) ?? readMirroredMeta(STATE_KEY)
+    if (raw === undefined) {
+      return { enabled: canSaveAutomaticSnapshot() }
     }
     const saved = JSON.parse(raw) as BackupState | null
     if (!saved || typeof saved.enabled !== 'boolean') {
       return
     }
+    // 旧版默认关闭时不会写入记录。已持久化的 false 必须保留。
     const { enabled, last, failed } = saved
     return {
       enabled,
@@ -34,7 +36,7 @@ const readSavedState = (): BackupState | undefined => {
       ...(Number.isFinite(failed?.at) && typeof failed?.reason === 'string' && { failed }),
     }
   } catch {
-    return undefined
+    return
   }
 }
 
@@ -52,14 +54,19 @@ export const useAutoBackup = create<
   bytesWritten: 0,
 }))
 
-const readState = () => readSavedState() ?? useAutoBackup.getState()
+let localWriteFailed = false
+const readState = () => (!localWriteFailed && readSavedState()) || useAutoBackup.getState()
 
 const saveState = ({ enabled, last, failed }: BackupState) => {
   useAutoBackup.setState({ enabled, last, failed })
+  const raw = JSON.stringify({ enabled, last, failed })
+  writeMirroredMeta(STATE_KEY, raw)
   try {
-    localStorage.setItem(STATE_KEY, JSON.stringify({ enabled, last, failed }))
+    localStorage.setItem(STATE_KEY, raw)
+    localWriteFailed = false
   } catch {
     // 应用存储受限时，本次运行仍显示实际备份结果。
+    localWriteFailed = true
   }
 }
 
@@ -87,6 +94,7 @@ const eligibility = (force: boolean): number | null | undefined => {
   const now = Date.now()
   if (
     !state.enabled ||
+    useChatStore.getState().sessions.length === 0 ||
     (state.last && !intervalElapsed(now, state.last.at, BACKUP_INTERVAL_MS)) ||
     (state.failed && !intervalElapsed(now, state.failed.at, RETRY_INTERVAL_MS))
   ) {
@@ -123,7 +131,8 @@ export const runAutoBackup = async (force = false) => {
         saveState({
           enabled: readState().enabled,
           last: { at: record.exportedAt, change, path: record.path ?? record.fileName },
-        })
+        }),
+      force
     )
   } catch (error) {
     saveState({
@@ -150,6 +159,8 @@ export const bindAutoBackup = () => {
   if (!canSaveAutomaticSnapshot()) {
     return
   }
+  // 将旧版开关也迁移到原生存储，WebView 数据清理后继续尊重关闭选择。
+  saveState(readState())
   const check = () => void runAutoBackup()
   const timer = window.setInterval(check, CHECK_INTERVAL_MS)
   const unsubscribeSessions = onSessionChange(check)

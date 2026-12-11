@@ -4262,9 +4262,12 @@ const AutoBackupSettingsPage = ({ disabled }: { disabled: boolean }) => {
   const locale = useSettings((state) => state.locale)
   const backup = useAutoBackup()
   const supported = canSaveAutomaticSnapshot()
-  const chatBusy = useChatStore((state) =>
-    !state.ready || state.importingHistory ||
-    Object.keys(state.streaming).length > 0 || Object.keys(state.modeSwitching).length > 0
+  const chatBusy = useChatStore(
+    (state) =>
+      !state.ready ||
+      state.importingHistory ||
+      Object.keys(state.streaming).length > 0 ||
+      Object.keys(state.modeSwitching).length > 0
   )
   const progress = backup.verifying
     ? t('autoBackupVerifying')
@@ -4273,54 +4276,97 @@ const AutoBackupSettingsPage = ({ disabled }: { disabled: boolean }) => {
       : t('autoBackupPreparing')
   const last = backup.last
   const lastTime = last && new Date(last.at).toLocaleString(locale)
+  const nowDisabled = !supported || disabled || backup.busy || chatBusy
+  const statusText = !supported
+    ? undefined
+    : backup.busy
+      ? progress
+      : lastTime
+        ? t('autoBackupLast', { time: lastTime })
+        : t('autoBackupNever')
+  const errorText =
+    !backup.busy && backup.failed && supported
+      ? backup.failed.reason
+        ? t('autoBackupFailed', { message: backup.failed.reason })
+        : t('autoBackupFailedGeneric')
+      : undefined
+  const detailsNode = supported ? (
+    <ExportDetails kind="backup" path={last?.path} status={statusText} error={errorText}>
+      {!backup.busy && chatBusy ? <div>{t('autoBackupWaitingForIdle')}</div> : null}
+      <div>{t('autoBackupRestoreHint')}</div>
+    </ExportDetails>
+  ) : null
+
+  if (isMobile) {
+    return (
+      <div className={clsx(styles.content, styles.mobileDataContent)}>
+        <div className={styles.mobileActionGroup}>
+          <div className={styles.mobileCard}>
+            <div className={clsx(styles.cell, styles.switchHeader)}>
+              <span className={styles.label}>{t('autoBackupTitle')}</span>
+              <Switch
+                ariaLabel={t('autoBackupTitle')}
+                checked={backup.enabled}
+                disabled={!supported || backup.busy}
+                onChange={setAutoBackupEnabled}
+              />
+            </div>
+          </div>
+          <p className={styles.mobileCardHint}>
+            {t(supported ? 'autoBackupDescription' : 'autoBackupUnavailable')}
+          </p>
+        </div>
+        <div className={styles.mobileActionGroup}>
+          <MobileActionCard
+            dataSettingId="autoBackupNow"
+            label={t('autoBackupNow')}
+            right={
+              <span className={styles.mobileActionIcon}>
+                <IconDownloadOutline16 />
+              </span>
+            }
+            disabled={nowDisabled}
+            onAction={() => void runAutoBackup(true)}
+          />
+          {detailsNode}
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <div className={clsx(styles.content, isMobile && styles.mobileDataContent)}>
-      <div className={isMobile ? styles.mobileCard : undefined}>
-        <SettingCell
-          label={t('autoBackupTitle')}
-          status={null}
-          action={
-            <Switch
-              ariaLabel={t('autoBackupTitle')}
-              checked={backup.enabled}
-              disabled={!supported || backup.busy}
-              onChange={setAutoBackupEnabled}
-            />
-          }
-        />
-        <SettingCell
-          label={t('autoBackupNow')}
-          status={null}
-          action={
-            <Button
-              variant="outlined"
-              size="m"
-              className={styles.cellButton}
-              disabled={!supported || disabled || backup.busy || chatBusy}
-              onClick={() => void runAutoBackup(true)}
-            >
-              {t('autoBackupNow')}
-            </Button>
-          }
-        />
-      </div>
-      <ExportDetails
-        kind="backup"
-        path={last?.path}
-        status={!supported ? undefined : backup.busy ? progress : lastTime
-          ? t('autoBackupLast', { time: lastTime })
-          : t('autoBackupNever')}
-        error={!backup.busy && backup.failed && supported
-          ? backup.failed.reason
-            ? t('autoBackupFailed', { message: backup.failed.reason })
-            : t('autoBackupFailedGeneric')
-          : undefined}
-      >
-        <div>{t(supported ? 'autoBackupDescription' : 'autoBackupUnavailable')}</div>
-        {supported && !backup.busy && chatBusy ? <div>{t('autoBackupWaitingForIdle')}</div> : null}
-        {supported ? <div>{t('autoBackupRestoreHint')}</div> : null}
-      </ExportDetails>
+    <div className={styles.desktopSubScroll}>
+      <SettingCell
+        label={t('autoBackupTitle')}
+        description={t(supported ? 'autoBackupDescription' : 'autoBackupUnavailable')}
+        status={null}
+        action={
+          <Switch
+            ariaLabel={t('autoBackupTitle')}
+            checked={backup.enabled}
+            disabled={!supported || backup.busy}
+            onChange={setAutoBackupEnabled}
+          />
+        }
+      />
+      <SettingCell
+        dataSettingId="autoBackupNow"
+        label={t('autoBackupManual')}
+        status={null}
+        action={
+          <Button
+            variant="outlined"
+            size="m"
+            className={styles.cellButton}
+            disabled={nowDisabled}
+            onClick={() => void runAutoBackup(true)}
+          >
+            <IconDownloadOutline16 />
+            {t('autoBackupNow')}
+          </Button>
+        }
+      />
+      {detailsNode}
     </div>
   )
 }

@@ -64,6 +64,10 @@ final class DiagnosticLog {
             case "api_network_error":
             case "api_http_error":
             case "api_stream_error":
+            case "session_store_empty":
+            case "mirror_error":
+            case "storage_memory_mode":
+            case "storage_usage":
             case "log_export":
             case "log_export_error":
                 record(event, "webview", status, durationMs, 0);

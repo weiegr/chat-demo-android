@@ -50,8 +50,14 @@ declare const styles: {
   readonly mobileActionHit: string
   readonly mobileActionBody: string
   readonly mobileActionRight: string
+  readonly mobileActionIcon: string
   readonly mobileActionDangerLabel: string
   readonly mobileActionLabelDisabled: string
+  readonly exportDetails: string
+  readonly exportStatus: string
+  readonly exportError: string
+  readonly exportPathRow: string
+  readonly exportPath: string
   readonly mobileGroupTitle: string
   readonly mobileGroup: string
   readonly mobileCard: string

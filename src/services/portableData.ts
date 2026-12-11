@@ -1,5 +1,13 @@
 import { openDB } from 'idb'
 import {
+  MIRROR_META_PREFERENCES,
+  MIRROR_META_REVISION,
+  hasSessionMirror,
+  readMirroredMeta,
+  writeMirroredMeta,
+} from './chat/mirror.js'
+import { recordDiagnostic } from './diagnostics.js'
+import {
   abortTransaction,
   assertPortableRevision,
   getDB,
@@ -204,6 +212,13 @@ const readLegacyPreference = (key: PortableKey): string | null => {
 
 let preferences: Record<string, string> | undefined
 
+const cachePreferences = (values: Record<string, string>) => {
+  preferences = values
+  if (hasSessionMirror()) {
+    writeMirroredMeta(MIRROR_META_PREFERENCES, JSON.stringify(values))
+  }
+}
+
 export const readPortablePreference = (key: PortableKey): string | null =>
   preferences === undefined ? readLegacyPreference(key) : (preferences[key] ?? null)
 
@@ -298,7 +313,7 @@ export const writePortablePreference = (key: PortableKey, value: string | null):
         tx.done,
       ])
       if (revision === getPortableRevision()) {
-        preferences = next
+        cachePreferences(next)
       }
     })()
   )
@@ -362,7 +377,7 @@ export const writePortableMedia = (change: PortableMediaChange, revision: number
         tx.done,
       ])
       if (next !== undefined && preferences !== undefined && revision === getPortableRevision()) {
-        preferences = next
+        cachePreferences(next)
       }
     })()
   )
@@ -411,9 +426,23 @@ const migratePortableData = async (): Promise<void> => {
   if (await database.get('snapshotMeta', 'portableMigration')) {
     return
   }
+  // 只在首次迁移时读取镜像。旧版 localStorage 可能仍有过时设置，不能覆盖镜像中的删除。
+  const raw = readMirroredMeta(MIRROR_META_PREFERENCES)
+  let mirrored: Record<string, unknown> | undefined
+  if (raw) {
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (isRecord(parsed)) {
+        mirrored = parsed
+      }
+    } catch {
+      recordDiagnostic('mirror_error')
+    }
+  }
+  const revision = mirrored ? Number(readMirroredMeta(MIRROR_META_REVISION)) : 0
   const values: Record<string, string> = {}
   for (const key of Object.keys(validators) as PortableKey[]) {
-    const value = readLegacyPreference(key)
+    const value = mirrored ? mirrored[key] : readLegacyPreference(key)
     try {
       if (validPreference(key, value)) {
         values[key] = value
@@ -462,6 +491,9 @@ const migratePortableData = async (): Promise<void> => {
         await tx
           .objectStore('portablePreferences')
           .add({ id: 'preferences', values: validSelections })
+        if (Number.isSafeInteger(revision) && revision > 0 && !(await meta.get('revision'))) {
+          await meta.add({ id: 'revision', value: revision })
+        }
         await meta.add({ id: 'portableMigration', value: PORTABLE_MIGRATION_VERSION })
       } catch (error) {
         abortTransaction(tx)
@@ -503,7 +535,7 @@ export const refreshPortableData = async (
     readPortableRevision(tx),
     tx.done,
   ])
-  preferences = stored?.values ?? {}
+  cachePreferences(stored?.values ?? {})
   setPortableRevision(revision)
   settings.refreshPortableSettings()
   account.refreshPortableAccount()

@@ -325,7 +325,17 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
       id: 'autoBackup',
       title: t('autoBackupTitle'),
       path: dataLabel,
-      keywords: ['自动备份', '本地备份', '快照', 'automatic backup', 'local backup'],
+      keywords: [
+        '自动备份',
+        '立即备份',
+        '手动备份',
+        '本地备份',
+        '快照',
+        'automatic backup',
+        'back up now',
+        'manual backup',
+        'local backup',
+      ],
     },
     {
       id: 'snapshotExport',

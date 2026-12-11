@@ -9,7 +9,9 @@ import {
 } from '../../services/chat/backup.js'
 import { readWebDiagnosticLog, recordDiagnostic } from '../../services/diagnostics.js'
 import { Button } from '../base/Button.js'
+import { IconDownloadOutline16 } from '../base/icons.js'
 import { ExportDetails } from './ExportDetails.js'
+import { MobileActionCard } from './MobileActionCard.js'
 import styles from './Settings.module.css'
 
 let latestLogExport: ExportRecord | undefined
@@ -43,36 +45,56 @@ export const DebugSettingsPage = () => {
     }
   }
 
-  return (
-    <div className={clsx(styles.content, isMobile && styles.mobileDataContent)}>
-      <div className={isMobile ? styles.mobileCard : undefined}>
-        <div className={clsx(styles.cell, styles.row)}>
-          <div className={styles.text}>
-            <span className={styles.label}>{t('settingsDebugLogLabel')}</span>
-          </div>
-          <Button
-            variant="outlined"
-            size="m"
-            className={styles.cellButton}
+  const exportPath = last?.path ?? last?.fileName
+  const statusText = busy
+    ? t('settingsDebugExporting')
+    : last && !failed
+      ? t(last.path ? 'settingsDebugExportSaved' : 'settingsDebugExportStarted')
+      : undefined
+  const errorText = failed ? t('settingsDebugExportFailed') : undefined
+
+  if (isMobile) {
+    return (
+      <div className={clsx(styles.content, styles.mobileDataContent)}>
+        <div className={styles.mobileActionGroup}>
+          <MobileActionCard
+            dataSettingId="debugLog"
+            label={t('settingsDebugExport')}
+            right={
+              <span className={styles.mobileActionIcon}>
+                <IconDownloadOutline16 />
+              </span>
+            }
             disabled={busy}
-            onClick={() => void exportLog()}
-          >
-            {t('settingsDebugExport')}
-          </Button>
+            onAction={() => void exportLog()}
+          />
+          <ExportDetails kind="log" path={exportPath} status={statusText} error={errorText}>
+            <div>{t('settingsDebugLogDescription')}</div>
+          </ExportDetails>
         </div>
       </div>
-      <ExportDetails
-        kind="log"
-        path={last?.path ?? last?.fileName}
-        status={
-          busy
-            ? t('settingsDebugExporting')
-            : last && !failed
-              ? t(last.path ? 'settingsDebugExportSaved' : 'settingsDebugExportStarted')
-              : undefined
-        }
-        error={failed ? t('settingsDebugExportFailed') : undefined}
-      />
+    )
+  }
+
+  return (
+    <div className={styles.desktopSubScroll}>
+      <div data-setting-id="debugLog" className={clsx(styles.cell, styles.row)}>
+        <div className={styles.text}>
+          <span className={styles.label}>{t('settingsDebugLogLabel')}</span>
+          <div className={styles.description}>{t('settingsDebugLogDescription')}</div>
+        </div>
+        <Button
+          variant="outlined"
+          size="m"
+          className={styles.cellButton}
+          disabled={busy}
+          onClick={() => void exportLog()}
+        >
+          <IconDownloadOutline16 />
+          {t('settingsDebugExport')}
+        </Button>
+      </div>
+      <ExportDetails kind="log" path={exportPath} status={statusText} error={errorText} />
     </div>
   )
 }
