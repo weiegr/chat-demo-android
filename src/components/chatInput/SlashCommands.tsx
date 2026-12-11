@@ -45,10 +45,12 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
   const locale = useSettings((state) => state.locale)
   const pixel = useSettings((state) => state.toolDrawImageEnabled)
   const image = useSettings((state) => state.toolImageGenerationEnabled)
+  const length = useSettings((state) => state.toolWritingLengthEnabled)
   const keys = useImageKeys()
   const settings = useImageGateway()
   const pixelCommand = locale === 'en-US' ? '/pixel-art' : '/像素画'
   const imageCommand = locale === 'en-US' ? '/image' : '/生成图片'
+  const lengthCommand = locale === 'en-US' ? '/length' : '/字数'
   const prefix = (query ?? '').toLowerCase().replace('/pixelart', '/pixel-art')
   const offerImages = Boolean(query) && mode === 'fast' && image && imageCommand.startsWith(prefix)
 
@@ -85,6 +87,7 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
       }
     }
   }
+  commands.push({ text: lengthCommand, enabled: length })
   return commands.filter((item) => item.text.toLowerCase().startsWith(prefix))
 }
 

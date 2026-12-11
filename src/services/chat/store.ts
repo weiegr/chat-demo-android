@@ -154,7 +154,7 @@ import {
   type UserMessage,
 } from './types.js'
 import { buildReplyView } from './view.js'
-import { buildWritingLengthPrompt, resolveWritingLength } from './writingLength.js'
+import { buildWritingLengthPrompt, hasWritingLengthCommand, resolveWritingLength } from './writingLength.js'
 import { verifyWritingLength } from './writingLengthRepair.js'
 
 /** 保留最近打开的详情；当前会话、生成中及尚未成功保存的会话不淘汰。 */
@@ -2983,6 +2983,18 @@ const streamReply = async (
     !request.prefix
       ? resolveWritingLength(request.question.content, request.question.writingLength)
       : undefined
+  // 写了命令却没给数字时不逼用户重发，只提示格式；本轮按普通回复处理。
+  if (
+    isFastModel &&
+    settingsSnapshot.toolWritingLengthEnabled &&
+    !request.live &&
+    !request.prefix &&
+    !writingLength &&
+    request.question.writingLength === undefined &&
+    hasWritingLengthCommand(request.question.content)
+  ) {
+    showToast({ key: 'writingLengthTargetMissing' })
+  }
   const rpTurn: RpTurn | undefined = __BETA__ && isRpMode ? { summaryAttempted: false } : undefined
   const requestEpoch = historyEpoch
   const turnStartedAt = new Date()

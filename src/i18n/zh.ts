@@ -87,6 +87,7 @@ export const zh = {
   writingLengthRevising: '正在返工（{attempt}/{limit}）· 实测 {actual}，目标 {amount}',
   writingLengthVerified: '已校验 · {amount}',
   writingLengthStopped: '精准长度写作已停止',
+  writingLengthTargetMissing: '请在命令后写明目标长度，例如「/字数 800 写一篇短文」。',
   writingLengthMismatch: '正文未通过长度校验（目标 {target}，实测 {actual}）。可重新生成。',
   writingLengthIncomplete: '实测长度已达标，但正文生成未完成。可重新生成。',
   changeApiKey: '更换 API Key',
@@ -764,7 +765,7 @@ export const zh = {
     '仅快速模式生效。配置生图密钥或网关后，允许通过 /生成图片 或画图/改图描述自动规划并生成图片。',
   settingsToolWritingLength: '写作精准长度',
   settingsToolWritingLengthDesc:
-    '仅快速模式生效。检测到明确字数、字符数或单词数写作要求时，自动核验长度并在不达标时返工修正。',
+    '仅快速模式生效。用「/字数 800」这类命令明确指定正文长度，应用会核验并在不达标时返工修正；不再从普通描述里自动推断字数要求。',
   settingsToolRenderHtml: '渲染界面美化（HTML）',
   settingsToolRenderHtmlDesc:
     '所有对话模式生效。开启后，AI 回复中未被 Markdown 代码块包裹的原始 HTML（如美化卡片、状态栏、样式标签等）将在对话中直接渲染，而不是显示源码；代码块中的 HTML 不受影响。默认关闭。',
