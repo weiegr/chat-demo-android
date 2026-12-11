@@ -5,7 +5,7 @@
 基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) 开发的 **Android WebView 应用与静态聊天前端（API demo）**。无需应用后端，应用内页面直接请求配置的 DeepSeek API 服务。
 
 - **应用名称**：`API demo`
-- **当前版本**：`3.3.3`
+- **当前版本**：`3.4.0`
 - **Android 包名**：`xyz.app566512.apidemo`
 - **系统要求**：Android 8.0+（`minSdkVersion 26`，`targetSdkVersion 34`）
 - **签名方式**：免 Gradle 构建，自动使用本地 `~/.android/debug.keystore` 签名，输出 `dist-apk/abyss.apk`

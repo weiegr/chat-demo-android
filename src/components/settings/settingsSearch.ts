@@ -19,6 +19,7 @@ export type SettingsSearchItemId =
   | 'snapshotImport'
   | 'exportAll'
   | 'snapshotExport'
+  | 'autoBackup'
   | 'deleteAllSessions'
   | 'personalCenter'
   | 'autoHideProfileEditButtons'
@@ -56,6 +57,7 @@ export type SettingsSearchItemId =
   | 'toolWritingLength'
   | 'toolRenderHtml'
   | 'locale'
+  | 'debug'
   | 'theme'
   | 'location'
   | 'locationManual'
@@ -318,6 +320,12 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         'backup',
         'download',
       ],
+    },
+    {
+      id: 'autoBackup',
+      title: t('autoBackupTitle'),
+      path: dataLabel,
+      keywords: ['自动备份', '本地备份', '快照', 'automatic backup', 'local backup'],
     },
     {
       id: 'snapshotExport',
@@ -845,6 +853,12 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         'render html',
         'ui styling',
       ],
+    },
+    {
+      id: 'debug',
+      title: t('settingsDebug'),
+      path: appGroupLabel,
+      keywords: ['调试', '日志', '导出日志', '诊断', 'debug', 'diagnostic', 'export logs'],
     },
     {
       id: 'locale',

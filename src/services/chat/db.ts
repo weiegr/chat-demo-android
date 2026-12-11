@@ -2,6 +2,7 @@ import { openDB, type DBSchema, type IDBPDatabase, type IDBPObjectStore } from '
 import { waitForAbortable, withAbortDeadline } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import type { StoredChatBackground } from '../chatBackground.js'
+import { recordDiagnostic } from '../diagnostics.js'
 import type { StoredLiveAvatarSet } from '../liveAvatar.js'
 import { createMemoryDB } from './memoryDB.js'
 import {
@@ -60,7 +61,7 @@ export type StoredFile = {
 /** 文件引用留在摘要中，删除会话时通过索引判断原件是否仍被引用。 */
 type StoredSessionSummary = SessionSummary & { fileIds: string[] }
 
-export type SnapshotMeta = { id: 'revision' | 'portableMigration'; value: number }
+export type SnapshotMeta = { id: 'revision' | 'portableMigration' | 'backupChange'; value: number }
 
 export type SnapshotStagingRecord = {
   importId: string
@@ -124,6 +125,28 @@ export const setPortableRevision = (revision: number) => {
 
 export const readPortableRevision = async (tx: SnapshotMetaReader) =>
   (await tx.objectStore('snapshotMeta').get('revision'))?.value ?? 0
+
+type BackupChangeReader = {
+  objectStore(name: 'snapshotMeta'): {
+    get(key: 'backupChange'): Promise<SnapshotMeta | undefined>
+  }
+}
+
+type BackupChangeWriter = {
+  objectStore(name: 'snapshotMeta'): {
+    get(key: 'backupChange'): Promise<SnapshotMeta | undefined>
+    put(record: SnapshotMeta): Promise<SnapshotMeta['id']>
+  }
+}
+
+export const readBackupChange = async (tx: BackupChangeReader) =>
+  (await tx.objectStore('snapshotMeta').get('backupChange'))?.value ?? 0
+
+/** 与被备份数据在同一事务提交，快照记录实际捕获的变更序号。 */
+export const markBackupChanged = async (tx: BackupChangeWriter) => {
+  const value = (await readBackupChange(tx)) + 1
+  await tx.objectStore('snapshotMeta').put({ id: 'backupChange', value })
+}
 
 /** Stale tabs and tasks started before a replacement cannot overwrite restored data. */
 export const assertPortableRevision = async (
@@ -477,6 +500,7 @@ export const saveSession = async (
           .objectStore('sessions')
           .put(pinned === session.pinned ? session : { ...session, pinned })
         await summaries.put({ ...summary, pinned })
+        await markBackupChanged(tx)
         if (!managesMemory) {
           return
         }
@@ -538,6 +562,7 @@ export const renameSession = async (id: string, title: string): Promise<void> =>
           session.title = title
           await sessions.put(session)
           await tx.objectStore('sessionSummaries').put(storedSummary(session))
+          await markBackupChanged(tx)
         }
       } catch (error) {
         abortTransaction(tx)
@@ -561,6 +586,7 @@ export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolea
         await assertPortableRevision(tx, revision)
         const sessions = tx.objectStore('sessions')
         const summaries = tx.objectStore('sessionSummaries')
+        let changed = false
         for (const id of ids) {
           const summary = await summaries.get(id)
           if (!summary) {
@@ -576,6 +602,10 @@ export const setSessionsPinned = async (ids: ReadonlySet<string>, pinned: boolea
           const pinState = pinned || undefined
           await sessions.put({ ...session, pinned: pinState })
           await summaries.put({ ...summary, pinned: pinState })
+          changed = true
+        }
+        if (changed) {
+          await markBackupChanged(tx)
         }
       } catch (error) {
         abortTransaction(tx)
@@ -615,6 +645,9 @@ export const deleteSessions = async (sessionIds: ReadonlySet<string>): Promise<v
             await tx.objectStore('files').delete(id)
           }
         }
+        if (sessionIds.size > 0) {
+          await markBackupChanged(tx)
+        }
       } catch (error) {
         abortTransaction(tx)
         throw error
@@ -636,6 +669,9 @@ export const saveFiles = async (files: StoredFile[]): Promise<void> => {
         await assertPortableRevision(tx, revision)
         const target = tx.objectStore('files')
         await Promise.all(files.map((file) => target.put(file)))
+        if (files.length > 0) {
+          await markBackupChanged(tx)
+        }
       } catch (error) {
         abortTransaction(tx)
         throw error
@@ -660,6 +696,7 @@ export const deleteFiles = async (ids: readonly string[]): Promise<void> => {
       try {
         await assertPortableRevision(tx, revision)
         await Promise.all(ids.map((id) => tx.objectStore('files').delete(id)))
+        await markBackupChanged(tx)
       } catch (error) {
         abortTransaction(tx)
         throw error
@@ -785,6 +822,7 @@ export const commitStaging = async (
           await Promise.all(batch.files.map(async (file) => files.put(file)))
           await stagedFiles.delete(id)
         }
+        await markBackupChanged(tx)
       } catch (error) {
         abortTransaction(tx)
         throw error
@@ -800,6 +838,14 @@ export const commitStaging = async (
 
 /** 本地存储失败不打断对话，只在控制台留痕 */
 export const reportStorageError = (action: string) => (error: unknown) => {
+  recordDiagnostic(
+    action === 'read session' || action === 'read local sessions'
+      ? 'session_read_error'
+      : action === 'save session' || action === 'rename session' ||
+          action === 'pin sessions' || action === 'delete session'
+        ? 'session_write_error'
+        : 'storage_error'
+  )
   // eslint-disable-next-line no-console
   console.error(`[storage] ${action} failed`, error)
 }

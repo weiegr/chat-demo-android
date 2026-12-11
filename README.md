@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 An **Android WebView app and static chat client (`API demo`)** built on top of [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo). No application backend is required: the embedded web app connects directly to the configured DeepSeek API service.
 
 - **App Name**: `API demo`
-- **Current Version**: `3.3.3`
+- **Current Version**: `3.4.0`
 - **Android Package Name**: `xyz.app566512.apidemo`
 - **Minimum / Target SDK**: Android 8.0+ (`minSdkVersion 26`, `targetSdkVersion 34`)
 - **Signing**: Gradle-free build using `~/.android/debug.keystore`, outputting `dist-apk/abyss.apk`

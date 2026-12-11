@@ -38,6 +38,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
 import android.provider.MediaStore;
+import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.util.Base64;
 import android.util.Log;
@@ -77,6 +78,7 @@ import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -100,8 +102,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedOutputStream;
 
 public class MainActivity extends Activity {
+    private DiagnosticLog diagnosticLog;
     private static final String APP_HOST = "appassets.androidplatform.net";
     private static final String APP_ORIGIN = "https://" + APP_HOST;
     private static final String APP_PAGE = APP_ORIGIN + "/index.html";
@@ -142,13 +147,21 @@ public class MainActivity extends Activity {
         final Uri mediaUri;
         final File targetFile;
         final OutputStream outputStream;
+        final CRC32 autoBackupCrc;
+        long bytesWritten;
 
         ActiveExportSession(int requestId, String safeName, Uri mediaUri, File targetFile, OutputStream outputStream) {
+            this(requestId, safeName, mediaUri, targetFile, outputStream, false);
+        }
+
+        ActiveExportSession(int requestId, String safeName, Uri mediaUri, File targetFile,
+                OutputStream outputStream, boolean autoBackup) {
             this.requestId = requestId;
             this.safeName = safeName;
             this.mediaUri = mediaUri;
             this.targetFile = targetFile;
-            this.outputStream = outputStream;
+            this.autoBackupCrc = autoBackup ? new CRC32() : null;
+            this.outputStream = autoBackup ? new CheckedOutputStream(outputStream, autoBackupCrc) : outputStream;
         }
     }
 
@@ -301,6 +314,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        diagnosticLog = new DiagnosticLog(this);
+        diagnosticLog.recordNativeEvent("activity_start", Build.VERSION.SDK_INT);
 
         lastDispatchedSystemFontScale = readSystemFontScale();
         lastKnownImeRaiseCss = getSharedPreferences(PREF_IME_LAYOUT, MODE_PRIVATE)
@@ -405,6 +420,8 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                diagnosticLog.recordNativeEvent(
+                        detail != null && detail.didCrash() ? "webview_crash" : "webview_terminated", 0);
                 Log.e("ApiDemoWebView", "WebView render process gone, didCrash="
                         + (detail != null && detail.didCrash()));
                 if (view == webView) {
@@ -2550,6 +2567,12 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private ActiveExportSession openExportSession(int requestId, String rawFileName, String rawMimeType) throws IOException {
+        return openExportSession(requestId, rawFileName, rawMimeType, false);
+    }
+
+    @SuppressWarnings("deprecation")
+    private ActiveExportSession openExportSession(int requestId, String rawFileName, String rawMimeType,
+            boolean autoBackup) throws IOException {
         String safeName = sanitizeDownloadName(rawFileName);
         String safeMime = (rawMimeType == null || rawMimeType.trim().isEmpty())
                 ? "application/zip"
@@ -2559,7 +2582,8 @@ public class MainActivity extends Activity {
             ContentValues values = new ContentValues();
             values.put(MediaStore.Downloads.DISPLAY_NAME, safeName);
             values.put(MediaStore.Downloads.MIME_TYPE, safeMime);
-            values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+            values.put(MediaStore.Downloads.RELATIVE_PATH,
+                    autoBackup ? AutoBackupFiles.RELATIVE_PATH : Environment.DIRECTORY_DOWNLOADS);
             values.put(MediaStore.Downloads.IS_PENDING, 1);
 
             Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
@@ -2576,7 +2600,8 @@ public class MainActivity extends Activity {
                         safeName,
                         uri,
                         null,
-                        new BufferedOutputStream(rawOut, 65536)
+                        new BufferedOutputStream(rawOut, 65536),
+                        autoBackup
                 );
             } catch (Throwable t) {
                 try {
@@ -2587,6 +2612,25 @@ public class MainActivity extends Activity {
                     throw (IOException) t;
                 }
                 throw new IOException(t.getMessage() != null ? t.getMessage() : "无法打开下载输出流", t);
+            }
+        }
+
+        if (autoBackup) {
+            File downloads = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            if (downloads == null) {
+                throw new IOException("自动备份目录不可用");
+            }
+            File directory = new File(downloads, AutoBackupFiles.SUBDIRECTORY);
+            if (!directory.isDirectory() && !directory.mkdirs()) {
+                throw new IOException("无法创建自动备份目录");
+            }
+            File temporary = File.createTempFile("abyss-auto-", ".part", directory);
+            try {
+                return new ActiveExportSession(requestId, safeName, null, temporary,
+                        new BufferedOutputStream(new FileOutputStream(temporary), 65536), true);
+            } catch (IOException | RuntimeException error) {
+                temporary.delete();
+                throw error;
             }
         }
 
@@ -2602,10 +2646,10 @@ public class MainActivity extends Activity {
         try {
             targetFile = resolveUniqueDownloadFile(targetDir, safeName);
             rawOut = new FileOutputStream(targetFile);
-        } catch (SecurityException se) {
+        } catch (SecurityException | IOException unavailable) {
             File appDir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (appDir == null || (!appDir.exists() && !appDir.mkdirs())) {
-                throw new IOException("没有下载目录写入权限", se);
+                throw new IOException("没有下载目录写入权限", unavailable);
             }
             targetFile = resolveUniqueDownloadFile(appDir, safeName);
             rawOut = new FileOutputStream(targetFile);
@@ -2632,18 +2676,33 @@ public class MainActivity extends Activity {
             throw new IOException(t.getMessage() != null ? t.getMessage() : "写入文件失败", t);
         }
 
+        boolean autoBackup = session.autoBackupCrc != null;
+        if (autoBackup) {
+            try (InputStream input = session.mediaUri != null
+                    ? getContentResolver().openInputStream(session.mediaUri)
+                    : new FileInputStream(session.targetFile)) {
+                AutoBackupFiles.verify(input, session.bytesWritten, session.autoBackupCrc.getValue());
+            }
+        }
         if (session.mediaUri != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 ContentValues ready = new ContentValues();
                 ready.put(MediaStore.Downloads.IS_PENDING, 0);
-                getContentResolver().update(session.mediaUri, ready, null, null);
+                int updated = getContentResolver().update(session.mediaUri, ready, null, null);
+                if (autoBackup && updated != 1) {
+                    throw new IOException("无法发布自动备份");
+                }
             } catch (Throwable t) {
                 cleanupExportSession(session, true);
                 throw new IOException(t.getMessage() != null ? t.getMessage() : "提交下载文件失败", t);
             }
 
             String actualName = session.safeName;
-            String actualPath = Environment.DIRECTORY_DOWNLOADS + "/" + session.safeName;
+            if (autoBackup) {
+                AutoBackupFiles.pruneDownloads(MainActivity.this, session.mediaUri);
+            }
+            String actualPath = (autoBackup ? AutoBackupFiles.RELATIVE_PATH
+                    : Environment.DIRECTORY_DOWNLOADS + "/") + session.safeName;
             String[] projection = {
                     MediaStore.Downloads.DISPLAY_NAME,
                     MediaStore.Downloads.RELATIVE_PATH,
@@ -2677,6 +2736,14 @@ public class MainActivity extends Activity {
         }
 
         if (session.targetFile != null) {
+            if (autoBackup) {
+                File finalFile = resolveUniqueDownloadFile(session.targetFile.getParentFile(), session.safeName);
+                if (!session.targetFile.renameTo(finalFile)) {
+                    throw new IOException("无法发布自动备份");
+                }
+                AutoBackupFiles.pruneDirectory(finalFile);
+                return new String[]{finalFile.getName(), finalFile.getAbsolutePath()};
+            }
             return new String[]{session.targetFile.getName(), session.targetFile.getAbsolutePath()};
         }
         return new String[]{session.safeName, Environment.DIRECTORY_DOWNLOADS + "/" + session.safeName};
@@ -2706,6 +2773,35 @@ public class MainActivity extends Activity {
 
     private void dispatchExportJson(final JSONObject payload) {
         dispatchCustomEventJson("android-export-result", payload);
+    }
+
+    private void exportDiagnosticFile(int requestId, String fileName) {
+        ActiveExportSession output = null;
+        JSONObject result = new JSONObject();
+        try {
+            result.put("requestId", requestId);
+            output = openExportSession(requestId, fileName, "application/x-ndjson");
+            diagnosticLog.writeTo(output.outputStream);
+            String[] saved = finalizeExportSession(output);
+            result.put("fileName", saved[0]);
+            result.put("path", saved[1]);
+            result.put("ok", true);
+        } catch (IOException | JSONException | RuntimeException error) {
+            cleanupExportSession(output, true);
+            sendDiagnosticExportFailure(requestId);
+            return;
+        }
+        dispatchExportJson(result);
+    }
+
+    private void sendDiagnosticExportFailure(int requestId) {
+        JSONObject result = new JSONObject();
+        try {
+            result.put("requestId", requestId);
+            result.put("ok", false);
+        } catch (JSONException ignored) {
+        }
+        dispatchExportJson(result);
     }
 
     private void dispatchExportStep(int requestId, int seq, boolean ok, String message) {
@@ -2751,6 +2847,19 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void beginExportFile(final int requestId, final String fileName, final String mimeType) {
+            beginExport(requestId, fileName, mimeType, false);
+        }
+
+        @JavascriptInterface
+        public void beginAutoSnapshotExport(int requestId, String fileName) {
+            if (!AutoBackupFiles.isBackupName(fileName)) {
+                dispatchExportStep(requestId, 0, false, "自动备份文件名无效");
+                return;
+            }
+            beginExport(requestId, fileName, "application/zip", true);
+        }
+
+        private void beginExport(int requestId, String fileName, String mimeType, boolean autoBackup) {
             if (mediaExecutor.isShutdown()) {
                 dispatchExportStep(requestId, 0, false, "应用正在退出");
                 return;
@@ -2760,7 +2869,7 @@ public class MainActivity extends Activity {
                     ActiveExportSession previous = activeExports.remove(requestId);
                     cleanupExportSession(previous, true);
                     try {
-                        ActiveExportSession session = openExportSession(requestId, fileName, mimeType);
+                        ActiveExportSession session = openExportSession(requestId, fileName, mimeType, autoBackup);
                         activeExports.put(requestId, session);
                         dispatchExportStep(requestId, 0, true, null);
                     } catch (Throwable t) {
@@ -2790,6 +2899,7 @@ public class MainActivity extends Activity {
                             byte[] bytes = Base64.decode(base64Chunk, Base64.DEFAULT);
                             if (bytes.length > 0) {
                                 session.outputStream.write(bytes);
+                                session.bytesWritten += bytes.length;
                             }
                         }
                         dispatchExportStep(requestId, seq, true, null);
@@ -2895,6 +3005,55 @@ public class MainActivity extends Activity {
                 }
                 dispatchExportJson(payload);
             }
+        }
+
+        @JavascriptInterface
+        public void appendDiagnosticEvent(String event, int status, int durationMs) {
+            diagnosticLog.recordWebEvent(event, status, durationMs);
+        }
+
+        @JavascriptInterface
+        public void exportDiagnosticLog(int requestId, String fileName) {
+            if (fileName == null || !fileName.matches("abyss-log-[0-9T-]{19}\\.jsonl")
+                    || !DiagnosticLog.enqueue(() -> exportDiagnosticFile(requestId, fileName))) {
+                sendDiagnosticExportFailure(requestId);
+            }
+        }
+
+        @JavascriptInterface
+        @SuppressWarnings("deprecation")
+        public boolean openSavedExportFolder(String kind, String exportedPath) {
+            boolean backup = "backup".equals(kind);
+            if (!backup && !"log".equals(kind)) {
+                return false;
+            }
+            String relativeDirectory = backup
+                    ? Environment.DIRECTORY_DOWNLOADS + "/" + AutoBackupFiles.SUBDIRECTORY
+                    : Environment.DIRECTORY_DOWNLOADS;
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                File downloads = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+                if (downloads != null && (backup || (exportedPath != null
+                        && exportedPath.startsWith(downloads.getAbsolutePath() + File.separator)))) {
+                    File directory = backup ? new File(downloads, AutoBackupFiles.SUBDIRECTORY) : downloads;
+                    String root = Environment.getExternalStorageDirectory().getAbsolutePath() + File.separator;
+                    String absoluteDirectory = directory.getAbsolutePath();
+                    if (absoluteDirectory.startsWith(root)) {
+                        relativeDirectory = absoluteDirectory.substring(root.length());
+                    }
+                }
+            }
+            Uri folder = DocumentsContract.buildDocumentUri(
+                    "com.android.externalstorage.documents", "primary:" + relativeDirectory);
+            Intent browse = new Intent(Intent.ACTION_VIEW);
+            browse.setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR);
+            if (tryStartActivity(browse)) {
+                return true;
+            }
+            Intent picker = new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("*/*")
+                    .putExtra(DocumentsContract.EXTRA_INITIAL_URI, folder);
+            return tryStartActivity(picker) || openDownloadsFolder();
         }
 
         @JavascriptInterface

@@ -19,6 +19,7 @@ export const MobileHeader = ({
   onTakePhoto,
   onTitleClick,
   onModeClick,
+  modePickerOpen = false,
   modeSwitchDisabled = false,
   memorySession,
   parallaxRef,
@@ -28,6 +29,7 @@ export const MobileHeader = ({
   onTakePhoto?: () => void
   onTitleClick?: () => void
   onModeClick?: () => void
+  modePickerOpen?: boolean
   modeSwitchDisabled?: boolean
   memorySession?: Session | null
   parallaxRef?: MutableRefObject<HTMLDivElement | null>
@@ -74,6 +76,7 @@ export const MobileHeader = ({
               onClick={onModeClick}
               disabled={!onModeClick || modeSwitchDisabled}
               aria-haspopup="dialog"
+              aria-expanded={modePickerOpen}
             >
               <span className={styles.modeIcon} aria-hidden="true">
                 {modeMeta.icon}

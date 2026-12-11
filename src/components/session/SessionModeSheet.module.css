@@ -1,0 +1,121 @@
+.root {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  overflow: hidden;
+  padding: calc(var(--session-header-height, 60px) + 12px) 16px 64px;
+}
+
+@media not all and (min-width: 768px) {
+  .root {
+    padding: calc(var(--session-header-height, calc(52px + var(--safe-top))) + 12px) 16px
+      calc(56px + var(--safe-bottom));
+  }
+}
+
+.rootHidden {
+  pointer-events: none;
+}
+
+.rootVisible {
+  pointer-events: auto;
+}
+
+/* 进退场动画容器，与内部动态视差层完全解耦 */
+.motion {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+  max-width: 440px;
+  transform-origin: center top;
+  will-change: transform, opacity;
+}
+
+.motionHidden {
+  opacity: 0;
+  transform: translate3d(0, -96px, 0) scale(0.92);
+  pointer-events: none;
+  transition:
+    opacity 0.2s ease-out,
+    transform 0.26s cubic-bezier(0.4, 0, 1, 1);
+}
+
+.motionVisible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+  transition:
+    opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 100%;
+}
+
+/* 三条标题共用同一网格槽位自然撑开最大高度，样式与新对话页 .greeting 一致 */
+.titleStage {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  margin-bottom: 22px;
+  font-size: 24px;
+  line-height: 32px;
+  font-weight: 600;
+  text-align: center;
+  color: var(--dsw-alias-label-primary);
+}
+
+.titleText {
+  grid-area: 1 / 1;
+  opacity: 0;
+  visibility: hidden;
+}
+
+.stageAnimating .titleText {
+  will-change: transform, opacity;
+}
+
+@media (max-width: 439px) {
+  .titleStage {
+    font-size: 20px;
+    line-height: 28px;
+    font-weight: 600;
+  }
+}
+
+@media not all and (min-width: 768px) {
+  .titleStage {
+    font-size: 21px;
+    line-height: 29px;
+    font-weight: 600;
+    margin-bottom: 20px;
+  }
+}
+
+.switchParallax {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+.hintParallax {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motionHidden,
+  .motionVisible {
+    transition: none;
+  }
+}

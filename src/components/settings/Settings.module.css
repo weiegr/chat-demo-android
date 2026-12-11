@@ -363,7 +363,7 @@
 .inlineActionIcon {
   display: inline-flex;
   align-items: center;
-  transform: translateY(-2px);
+  transform: translateY(-2.5px);
 }
 
 .uploadButton {
@@ -498,6 +498,49 @@
   line-height: 18px;
   color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
+}
+
+.exportDetails {
+  display: grid;
+  gap: 3px;
+  margin: 6px 0 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 12px;
+  line-height: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exportDetails:empty {
+  display: none;
+}
+
+.exportStatus {
+  display: grid;
+  gap: 3px;
+  overflow-wrap: anywhere;
+}
+
+.exportError {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.exportPathRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 1px 10px;
+}
+
+.exportPath {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 767px) {
+  .exportDetails {
+    margin-inline: 12px;
+  }
 }
 
 .error {

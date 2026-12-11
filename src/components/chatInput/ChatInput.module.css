@@ -772,10 +772,21 @@
     visibility: visible;
   }
 
-  &.attachPanelClosing {
+  &.attachPanelFloating {
+    position: absolute;
+    top: 100%;
+    right: -12px;
+    left: -12px;
+    z-index: 1;
     height: var(--attach-content-height, 0px);
+    margin-inline: 0;
     pointer-events: none;
     visibility: visible;
+    background-color: var(--dsw-alias-bg-base);
+
+    [data-chat-bg='true'] & {
+      background-color: transparent;
+    }
   }
 
   &.attachPanelToImeOverlay {
@@ -946,12 +957,60 @@
   animation: attachToImeFadeLow 120ms ease-out forwards;
 }
 
+.root[data-attach-animating='opening'],
+.root[data-attach-animating='closing'],
+.root[data-attach-animating='from-ime'] {
+  isolation: isolate;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 -12px 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      var(--dsw-alias-bg-base) 28px,
+      var(--dsw-alias-bg-base) 100%
+    );
+
+    [data-chat-bg='true'] & {
+      display: none;
+    }
+  }
+}
+
 .root[data-attach-animating='from-ime'] .attachPanelMotion {
   will-change: opacity, filter;
   animation: attachFromImeIn 240ms cubic-bezier(0.24, 0.96, 0.36, 1) both;
 }
 
-[data-perf-tier='low'] .root[data-attach-animating='from-ime'] .attachPanelMotion {
+[data-perf-tier='low'] .root[data-attach-animating='opening'],
+.root[data-attach-animating='closing'],
+.root[data-attach-animating='from-ime'] {
+  isolation: isolate;
+
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0 -12px 0;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      transparent 0%,
+      var(--dsw-alias-bg-base) 28px,
+      var(--dsw-alias-bg-base) 100%
+    );
+
+    [data-chat-bg='true'] & {
+      display: none;
+    }
+  }
+}
+
+.root[data-attach-animating='from-ime'] .attachPanelMotion {
   will-change: opacity;
   animation: attachFromImeInLow 180ms cubic-bezier(0.24, 0.96, 0.36, 1) both;
 }
@@ -1356,7 +1415,7 @@
 @media (prefers-reduced-motion: reduce) {
   .attachPanel,
   .attachPanel.attachPanelOpen,
-  .attachPanel.attachPanelClosing,
+  .attachPanel.attachPanelFloating,
   .attachTrailingSlot,
   .attachTrailingInner,
   .attachSwapItem,

@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from 'react'
+import { recordDiagnostic } from '../services/diagnostics.js'
 
 interface ErrorBoundaryState {
   error: Error | null
@@ -15,6 +16,10 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
     return {
       error: error instanceof Error ? error : new Error(String(error)),
     }
+  }
+
+  override componentDidCatch() {
+    recordDiagnostic('render_error')
   }
 
   override render() {

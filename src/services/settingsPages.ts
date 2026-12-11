@@ -24,6 +24,7 @@ export type SettingsPage =
   | 'memoryFile'
   | 'importSessions'
   | 'exportInfo'
+  | 'autoBackup'
 
 const ALL_PAGES = new Set<string>([
   'general',
@@ -47,10 +48,12 @@ const ALL_PAGES = new Set<string>([
   'memoryFile',
   'importSessions',
   'exportInfo',
+  'autoBackup',
 ])
 
 /** 移动端「数据管理」分组下的入口；其余个性化/对话/应用设置都在「通用」 */
 const MOBILE_DATA_PAGES = new Set<SettingsPage>([
+  'autoBackup',
   'apiKey',
   'imageModels',
   'globalMemory',
@@ -61,6 +64,7 @@ const MOBILE_DATA_PAGES = new Set<SettingsPage>([
 
 /** 桌面端「数据管理」分组下的入口；个性化与背景在桌面端也放在数据管理 */
 const DESKTOP_DATA_PAGES = new Set<SettingsPage>([
+  'autoBackup',
   'personalCenter',
   'nickname',
   'appBackground',
@@ -106,6 +110,8 @@ export const mobileSettingsPath = (page: SettingsPage): SettingsPage[] => {
       return __BETA__ ? ['globalMemory', 'memoryFile'] : ['data', 'globalMemory', 'memoryFile']
     case 'chatBackground':
       return ['appBackground', 'chatBackground']
+    case 'autoBackup':
+      return __BETA__ ? ['autoBackup'] : ['data', 'autoBackup']
     default:
       return [page]
   }
@@ -114,6 +120,7 @@ export const mobileSettingsPath = (page: SettingsPage): SettingsPage[] => {
 /** 桌面端真正有独立子页的入口；其余只需切到对应分组 */
 export const desktopSettingsPage = (page: SettingsPage): SettingsPage | null => {
   switch (page) {
+    case 'autoBackup':
     case 'apiKey':
     case 'imageModels':
     case 'personalCenter':

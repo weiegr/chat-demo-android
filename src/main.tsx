@@ -8,10 +8,12 @@ import { setupPerfTier } from './app/perfTier.js'
 import { reportStorageError } from './services/chat/db.js'
 import { initChat } from './services/chat/store.js'
 import { initChatBackgrounds } from './services/chatBackground.js'
+import { startDiagnostics } from './services/diagnostics.js'
 import { initPortableData } from './services/portableData.js'
 import './app/theme.css'
 import './app/global.css'
 
+startDiagnostics()
 setupPerfTier()
 setupTheme()
 setupFontScale()

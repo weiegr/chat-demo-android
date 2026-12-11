@@ -10,6 +10,8 @@ import {
   type ReactNode,
 } from 'react'
 import { create } from 'zustand'
+import { DebugSettingsPage } from './DebugSettingsPage.js'
+import { ExportDetails } from './ExportDetails.js'
 import {
   IconChevronRightOutline14,
   IconCloseOutline16,
@@ -27,6 +29,7 @@ import {
 import {
   BackupError,
   canOpenExportFolder,
+  canSaveAutomaticSnapshot,
   clearHistory,
   exportAndSaveHistory,
   getLastExportRecord,
@@ -38,6 +41,7 @@ import {
   type HistoryImportProgress,
   type HistoryUrlImportProgress,
 } from '../../services/chat/backup.js'
+import { runAutoBackup, setAutoBackupEnabled, useAutoBackup } from '../../services/chat/autoBackup.js'
 import type { SnapshotExportMode, SnapshotProgress } from '../../services/chat/snapshot/service.js'
 import { formatSize } from '../../services/attachments.js'
 import { useFontScale } from '../../app/fontScale.js'
@@ -124,6 +128,8 @@ import styles from './Settings.module.css'
 
 type MobileRootSubPage =
   | 'data'
+  | 'autoBackup'
+  | 'debug'
   | 'apiKey'
   | 'personalCenter'
   | 'nickname'
@@ -141,9 +147,11 @@ type MobileRootSubPage =
   | 'systemPrompt'
   | 'globalMemory'
 type MemoryPage = 'globalMemory' | 'memoryFile'
-type MobileL2SubPage = MemoryPage | 'chatBackground' | 'imageModels'
+type MobileL2SubPage = MemoryPage | 'chatBackground' | 'imageModels' | 'autoBackup'
 type DesktopSubPage =
   | MemoryPage
+  | 'debug'
+  | 'autoBackup'
   | 'apiKey'
   | 'imageModels'
   | 'personalCenter'
@@ -510,6 +518,8 @@ const readSafeTop = () => {
 
 const MOBILE_SUB_TITLE_KEY: Record<MobileSubPage, TranslationKey> = {
   data: 'settingDialogAsideDataOptionLabel',
+  debug: 'settingsDebug',
+  autoBackup: 'autoBackupTitle',
   apiKey: 'apiKeyLabel',
   imageModels: 'imageGenerationSettings',
   personalCenter: 'settingsPersonalCenter',
@@ -1090,12 +1100,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const historyDelete = useHistoryDelete()
   const snapshot = useSnapshotActions()
   const replacingHistory = useChatStore((state) => state.importingHistory)
-  const historyBusy =
+  const automaticBackupBusy = useAutoBackup((state) => state.busy)
+  const manualHistoryBusy =
     historyImport.busy ||
     historyUrlImport.busy ||
     historyDelete.busy ||
     snapshot.busy ||
     replacingHistory
+  const historyBusy = manualHistoryBusy || automaticBackupBusy
   const hasL1 = isMobile && mobileStack.length >= 1
   const hasL2 = isMobile && mobileStack.length >= 2
   const hasL3 = isMobile && mobileStack.length >= 3
@@ -1715,6 +1727,12 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         case 'toolRenderHtml':
           openMobileSettingStack(['tools'], id)
           return
+        case 'debug':
+          openMobileSettingStack(['debug'])
+          return
+        case 'autoBackup':
+          openMobileSettingStack(__BETA__ ? ['autoBackup'] : ['data', 'autoBackup'])
+          return
         case 'location':
         case 'locationManual':
         case 'aiLocation':
@@ -1725,6 +1743,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
 
     setSearchQuery('')
     switch (id) {
+      case 'debug':
+        setSection('general')
+        setDesktopSubPage('debug')
+        return
+      case 'autoBackup':
+        setSection('data')
+        setDesktopSubPage('autoBackup')
+        return
       case 'theme':
       case 'locale':
       case 'ttsVoice':
@@ -1979,6 +2005,20 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       </div>
     )
 
+  const mobileDebugEntry = (
+    <button
+      type="button"
+      data-setting-id="debug"
+      className={styles.mobileNavRow}
+      onClick={() => openMobileSubPage('debug')}
+    >
+      <span className={styles.label}>{t('settingsDebug')}</span>
+      <span className={styles.mobileNavRight}>
+        <IconChevronRightOutline14 />
+      </span>
+    </button>
+  )
+
   const renderBetaMobileGroups = (glassDataCard: boolean) => (
     <>
       <div className={styles.mobileGroupTitle}>{t('settingDialogAsideDataOptionLabel')}</div>
@@ -2016,6 +2056,13 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
             </span>
           }
           onAction={() => openMobileSubPage('exportInfo')}
+        />
+        <MobileActionCard
+          embedded
+          dataSettingId="autoBackup"
+          label={t('autoBackupTitle')}
+          right={<IconChevronRightOutline14 />}
+          onAction={() => openMobileSubPage('autoBackup')}
         />
       </div>
       <div className={styles.mobileGroupTitle}>{t('settingsPersonalization')}</div>
@@ -2131,6 +2178,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         <MobileLocaleSetting openTrigger={localeTrigger} />
         <MobileThemeSetting openTrigger={themeTrigger} />
         <MobileLocationNavRow onOpen={() => openMobileSubPage('location')} />
+        {mobileDebugEntry}
       </div>
       {APP_VERSION ? <div className={styles.version}>{`v${APP_VERSION}`}</div> : null}
     </>
@@ -2442,6 +2490,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <MobileLocaleSetting openTrigger={localeTrigger} />
                     <MobileThemeSetting openTrigger={themeTrigger} />
                     <MobileLocationNavRow onOpen={() => openMobileSubPage('location')} />
+                    {mobileDebugEntry}
                   </div>
                   <div className={styles.mobileGroupTitle}>{t('settingGroupChat')}</div>
                   <div className={styles.mobileCard}>
@@ -2647,6 +2696,15 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
                     <SnapshotAction kind="export32" snapshot={snapshot} disabled={historyBusy} />
+                    <MobileActionCard
+                      dataSettingId="autoBackup"
+                      label={t('autoBackupTitle')}
+                      right={<IconChevronRightOutline14 />}
+                      onAction={() => {
+                        setRenderedL2('autoBackup')
+                        setMobileStack(['data', 'autoBackup'])
+                      }}
+                    />
                     {__BETA__ ? (
                       <MobileActionCard
                         label={t('globalMemory')}
@@ -2668,6 +2726,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   </div>
                 ) : renderedL1 === 'apiKey' ? (
                   renderApiKeyPage()
+                ) : renderedL1 === 'debug' ? (
+                  <DebugSettingsPage />
+                ) : renderedL1 === 'autoBackup' ? (
+                  <AutoBackupSettingsPage disabled={manualHistoryBusy} />
                 ) : renderedL1 === 'personalCenter' ? (
                   <PersonalCenterPage />
                 ) : renderedL1 === 'nickname' ? (
@@ -2741,6 +2803,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <ChatBackgroundPage />
                 ) : renderedL2 === 'imageModels' ? (
                   <ImageModelsPage />
+                ) : renderedL2 === 'autoBackup' ? (
+                  <AutoBackupSettingsPage disabled={manualHistoryBusy} />
                 ) : (
                   <GlobalMemoryPage disabled={historyBusy} onOpenFile={openMobileMemoryFile} />
                 )}
@@ -2892,6 +2956,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <ChatToolsPage />
                 ) : desktopSubPage === 'apiKey' ? (
                   renderApiKeyPage()
+                ) : desktopSubPage === 'debug' ? (
+                  <DebugSettingsPage />
+                ) : desktopSubPage === 'autoBackup' ? (
+                  <AutoBackupSettingsPage disabled={manualHistoryBusy} />
                 ) : desktopSubPage === 'imageModels' ? (
                   <ImageModelsPage />
                 ) : (
@@ -2910,6 +2978,21 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <AiLocationSetting />
                     <SystemPromptSetting />
                     <VideoSettings />
+                    <SettingCell
+                      dataSettingId="debug"
+                      label={t('settingsDebug')}
+                      status={null}
+                      action={
+                        <Button
+                          variant="outlined"
+                          size="m"
+                          className={styles.cellButton}
+                          onClick={() => setDesktopSubPage('debug')}
+                        >
+                          {t('memoryManage')}
+                        </Button>
+                      }
+                    />
                     <SettingCell
                       dataSettingId="chatTools"
                       label={t('settingsTools')}
@@ -3065,6 +3148,21 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
                     <SnapshotAction kind="export32" snapshot={snapshot} disabled={historyBusy} />
+                    <SettingCell
+                      dataSettingId="autoBackup"
+                      label={t('autoBackupTitle')}
+                      status={null}
+                      action={
+                        <Button
+                          variant="outlined"
+                          size="m"
+                          className={styles.cellButton}
+                          onClick={() => setDesktopSubPage('autoBackup')}
+                        >
+                          {t('memoryManage')}
+                        </Button>
+                      }
+                    />
                     {__BETA__ ? (
                       <SettingCell
                         dataSettingId="globalMemory"
@@ -4158,6 +4256,75 @@ const SettingCell = ({
   )
 }
 
+const AutoBackupSettingsPage = ({ disabled }: { disabled: boolean }) => {
+  const t = useTranslate()
+  const isMobile = useIsMobile()
+  const locale = useSettings((state) => state.locale)
+  const backup = useAutoBackup()
+  const supported = canSaveAutomaticSnapshot()
+  const chatBusy = useChatStore((state) =>
+    !state.ready || state.importingHistory ||
+    Object.keys(state.streaming).length > 0 || Object.keys(state.modeSwitching).length > 0
+  )
+  const progress = backup.verifying
+    ? t('autoBackupVerifying')
+    : backup.bytesWritten > 0
+      ? t('autoBackupWriting', { size: formatSize(backup.bytesWritten) })
+      : t('autoBackupPreparing')
+  const last = backup.last
+  const lastTime = last && new Date(last.at).toLocaleString(locale)
+
+  return (
+    <div className={clsx(styles.content, isMobile && styles.mobileDataContent)}>
+      <div className={isMobile ? styles.mobileCard : undefined}>
+        <SettingCell
+          label={t('autoBackupTitle')}
+          status={null}
+          action={
+            <Switch
+              ariaLabel={t('autoBackupTitle')}
+              checked={backup.enabled}
+              disabled={!supported || backup.busy}
+              onChange={setAutoBackupEnabled}
+            />
+          }
+        />
+        <SettingCell
+          label={t('autoBackupNow')}
+          status={null}
+          action={
+            <Button
+              variant="outlined"
+              size="m"
+              className={styles.cellButton}
+              disabled={!supported || disabled || backup.busy || chatBusy}
+              onClick={() => void runAutoBackup(true)}
+            >
+              {t('autoBackupNow')}
+            </Button>
+          }
+        />
+      </div>
+      <ExportDetails
+        kind="backup"
+        path={last?.path}
+        status={!supported ? undefined : backup.busy ? progress : lastTime
+          ? t('autoBackupLast', { time: lastTime })
+          : t('autoBackupNever')}
+        error={!backup.busy && backup.failed && supported
+          ? backup.failed.reason
+            ? t('autoBackupFailed', { message: backup.failed.reason })
+            : t('autoBackupFailedGeneric')
+          : undefined}
+      >
+        <div>{t(supported ? 'autoBackupDescription' : 'autoBackupUnavailable')}</div>
+        {supported && !backup.busy && chatBusy ? <div>{t('autoBackupWaitingForIdle')}</div> : null}
+        {supported ? <div>{t('autoBackupRestoreHint')}</div> : null}
+      </ExportDetails>
+    </div>
+  )
+}
+
 const formatFileImportStatus = (progress: HistoryImportProgress): Status => {
   if (progress.stage === 'preparing') {
     return { key: 'historyImportingPreparing' }
@@ -4658,6 +4825,7 @@ const reportSnapshotProgress = (key: SnapshotStatusKey) => {
     let status: Status
     switch (progress.stage) {
       case 'preparing':
+      case 'verifying':
         return
       case 'reading':
         if (lastPercent === progress.percent) {

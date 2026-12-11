@@ -45,7 +45,7 @@ declare const styles: {
   readonly plusButton: string
   readonly attachPanel: string
   readonly attachPanelOpen: string
-  readonly attachPanelClosing: string
+  readonly attachPanelFloating: string
   readonly attachPanelToIme: string
   readonly attachPanelToImeOverlay: string
   readonly attachPanelInner: string

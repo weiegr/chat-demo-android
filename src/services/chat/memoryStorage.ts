@@ -5,6 +5,7 @@ import {
   getDB,
   getPortableRevision,
   hasPersistentStorage,
+  markBackupChanged,
   notifyMemoryChange,
 } from './db.js'
 import {
@@ -64,6 +65,7 @@ export const updateMemorySettings = async (change: { enabled: boolean } | 'delet
           )
         }
         await settings.put(profile)
+        await markBackupChanged(tx)
         return profile
       } catch (error) {
         abortTransaction(tx)
@@ -113,6 +115,7 @@ export const setSessionMemoryEnabled = async (sessionId: string, enabled: boolea
           publicId: enabled && source.active ? createId() : undefined,
         }
         await sources.put(next)
+        await markBackupChanged(tx)
         changed = true
         return next
       } catch (error) {
@@ -309,8 +312,11 @@ type WorkResult = {
 export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = {}) => {
   const needsSessions = Boolean(result.auto || result.rebuild)
   const database = await getDB()
-  const fullTx = needsSessions ? database.transaction(memoryStores, 'readwrite') : undefined
-  const tx = fullTx ?? database.transaction(['globalMemory', 'memorySources'] as const, 'readwrite')
+  const fullTx = needsSessions
+    ? database.transaction([...memoryStores, 'snapshotMeta'] as const, 'readwrite')
+    : undefined
+  const tx = fullTx ??
+    database.transaction(['globalMemory', 'memorySources', 'snapshotMeta'] as const, 'readwrite')
   const settings = tx.objectStore('globalMemory')
   const sources = tx.objectStore('memorySources')
   const sessions = fullTx?.objectStore('sessions')
@@ -427,6 +433,9 @@ export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = 
             ? { markdown: generated.markdown, updatedAt: Date.now() }
             : {}),
         })
+        if (valid && (result.auto || result.rebuild || generated)) {
+          await markBackupChanged(tx)
+        }
       } catch (error) {
         abortTransaction(tx)
         throw error

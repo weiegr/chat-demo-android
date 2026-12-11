@@ -7,7 +7,7 @@ import {
   refreshPortableData,
   waitForPortableWrites,
 } from '../../portableData.js'
-import { enqueueBackup, saveArchiveExport } from '../backup.js'
+import { enqueueBackup, saveArchiveExport, saveAutomaticSnapshot, type ExportRecord } from '../backup.js'
 import * as db from '../db.js'
 import { suspendMemoryForSnapshot } from '../globalMemory.js'
 import { fail } from '../history/errors.js'
@@ -31,6 +31,7 @@ export type SnapshotProgress =
   | { stage: 'reading'; bytesRead: number; percent: number; sessionCount: number }
   | { stage: 'saving'; sessionCount: number }
   | { stage: 'writing'; bytesWritten: number }
+  | { stage: 'verifying' }
 
 type ReportProgress = (progress: SnapshotProgress) => void
 
@@ -115,9 +116,18 @@ const collectStore = async <T extends { id: string }>(
   }
 }
 
-const collectEntries = async (date: Date, mode: SnapshotExportMode) => {
+const collectEntries = async (
+  date: Date, mode: SnapshotExportMode, stillEligible?: () => boolean
+) => {
+  if (stillEligible && !stillEligible()) {
+    return null
+  }
   await Promise.all([flushSnapshotSessions(), waitForPortableWrites()])
-  const tx = (await db.getDB()).transaction(
+  const database = await db.getDB()
+  if (stillEligible && !stillEligible()) {
+    return null
+  }
+  const tx = database.transaction(
     [...portableStores, 'snapshotMeta'] as const,
     'readonly'
   )
@@ -128,7 +138,7 @@ const collectEntries = async (date: Date, mode: SnapshotExportMode) => {
       entries.push(entry)
     }
   }
-  await Promise.all([
+  const [change] = await Promise.all([
     (async () => {
       checkRevision(await db.readPortableRevision(tx), db.getPortableRevision())
       add({
@@ -150,48 +160,88 @@ const collectEntries = async (date: Date, mode: SnapshotExportMode) => {
       await collectStore(tx.objectStore('customAvatarSets'), (avatar) =>
         add({ kind: 'avatar', avatar })
       )
+      return db.readBackupChange(tx)
     })(),
     tx.done,
   ])
   entries.push(snapshotFooter(index))
-  return entries
+  return { entries, change }
+}
+
+const saveSnapshot = async (
+  report: ReportProgress | undefined, mode: SnapshotExportMode, stillEligible?: () => boolean
+) => {
+  report?.({ stage: 'preparing' })
+  await checkStorage()
+  const date = new Date()
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()]
+    .map((value) => String(value).padStart(2, '0'))
+    .join('')
+  const suffix = mode === 'compatible32' ? '-compat-3.2' : ''
+  const name = `abyss-snapshot-${stillEligible ? 'auto-' : ''}${formatDate(date)}-${time}${suffix}.zip`
+  const collected = await collectEntries(date, mode, stillEligible)
+  if (!collected) {
+    return null
+  }
+  const { entries, change } = collected
+  let bytesWritten = 0
+  const onWrite = (bytes: number) => {
+    bytesWritten += bytes
+    report?.({ stage: 'writing', bytesWritten })
+  }
+  const write: Parameters<typeof saveArchiveExport>[1] = (sink) =>
+    writeArchiveToSink(entries, async (chunk) => {
+      await sink(chunk)
+      onWrite(chunk.byteLength)
+    })
+  try {
+    const record = stillEligible
+      ? await saveAutomaticSnapshot(name, async (sink) => {
+          await write(sink)
+          report?.({ stage: 'verifying' })
+        })
+      : await saveArchiveExport(name, write, () => writeArchive(entries, onWrite))
+    return { record, change }
+  } catch (error) {
+    if (error instanceof ArchiveLimitError) {
+      fail('snapshotTooLarge')
+    }
+    throw error
+  }
 }
 
 export const exportAndSaveSnapshot = (report?: ReportProgress, mode: SnapshotExportMode = 'full') =>
-  enqueueBackup(() =>
-    withSnapshotLock(async () => {
-      report?.({ stage: 'preparing' })
-      await checkStorage()
-      const date = new Date()
-      const time = [date.getHours(), date.getMinutes(), date.getSeconds()]
-        .map((value) => String(value).padStart(2, '0'))
-        .join('')
-      const suffix = mode === 'compatible32' ? '-compat-3.2' : ''
-      const name = `abyss-snapshot-${formatDate(date)}-${time}${suffix}.zip`
-      const entries = await collectEntries(date, mode)
-      let bytesWritten = 0
-      const onWrite = (bytes: number) => {
-        bytesWritten += bytes
-        report?.({ stage: 'writing', bytesWritten })
+  enqueueBackup(() => withSnapshotLock(async () => {
+    const result = await saveSnapshot(report, mode)
+    if (!result) {
+      throw new Error('Could not collect snapshot')
+    }
+    return result.record
+  }))
+
+/** eligibility 返回 undefined 表示暂缓，null 表示立即保存一份。 */
+export const exportAutomaticSnapshot = (
+  eligibility: () => number | null | undefined,
+  report: ReportProgress,
+  saved: (record: ExportRecord, change: number) => void
+) => enqueueBackup(() =>
+  withSnapshotLock(async () => {
+    const previous = eligibility()
+    if (previous === undefined) {
+      return
+    }
+    if (previous !== null) {
+      const change = await (await db.getDB()).get('snapshotMeta', 'backupChange')
+      if ((change?.value ?? 0) === previous || eligibility() !== previous) {
+        return
       }
-      try {
-        return await saveArchiveExport(
-          name,
-          (sink) =>
-            writeArchiveToSink(entries, async (chunk) => {
-              await sink(chunk)
-              onWrite(chunk.byteLength)
-            }),
-          () => writeArchive(entries, onWrite)
-        )
-      } catch (error) {
-        if (error instanceof ArchiveLimitError) {
-          fail('snapshotTooLarge')
-        }
-        throw error
-      }
-    })
-  )
+    }
+    const result = await saveSnapshot(report, 'full', () => eligibility() === previous)
+    if (result) {
+      saved(result.record, result.change)
+    }
+  })
+)
 
 type StageInfo = {
   id: string
@@ -377,6 +427,7 @@ const commitSnapshot = async (stage: StageInfo, expectedRevision: number) => {
           await cursor.delete()
         }
         await tx.objectStore('snapshotMeta').put({ id: 'revision', value: revision })
+        await db.markBackupChanged(tx)
       } catch (error) {
         db.abortTransaction(tx)
         throw error

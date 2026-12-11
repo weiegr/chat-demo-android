@@ -13,6 +13,7 @@ export interface ChatModeMeta {
   value: ChatMode
   labelKey: TranslationKey
   titleKey: TranslationKey
+  switchTitleKey: TranslationKey
   hintKey: TranslationKey
   icon: ReactNode
   outlineIcon: ReactNode
@@ -23,6 +24,7 @@ export const CHAT_MODE_OPTIONS: readonly ChatModeMeta[] = [
     value: 'fast',
     labelKey: 'chatModeFast',
     titleKey: 'welcomeModeTitleFast',
+    switchTitleKey: 'sessionModeSwitchTitleFast',
     hintKey: 'chatModeFastHint',
     icon: <IconBoltFill16 />,
     outlineIcon: <IconBoltOutline16 />,
@@ -31,6 +33,7 @@ export const CHAT_MODE_OPTIONS: readonly ChatModeMeta[] = [
     value: 'expert',
     labelKey: 'chatModeExpert',
     titleKey: 'welcomeModeTitleExpert',
+    switchTitleKey: 'sessionModeSwitchTitleExpert',
     hintKey: 'chatModeExpertHint',
     icon: <IconDiamondFill16 />,
     outlineIcon: <IconDiamondOutline16 />,
@@ -39,6 +42,7 @@ export const CHAT_MODE_OPTIONS: readonly ChatModeMeta[] = [
     value: 'rp',
     labelKey: 'chatModeRp',
     titleKey: 'welcomeModeTitleRp',
+    switchTitleKey: 'sessionModeSwitchTitleRp',
     hintKey: 'chatModeRpHint',
     icon: <IconDocumentOutline16 />,
     outlineIcon: <IconDocumentOutline16 />,

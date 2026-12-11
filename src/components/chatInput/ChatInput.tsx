@@ -70,7 +70,7 @@ import {
   type ActiveUserEdit,
 } from '../messages/userEditState.js'
 import { ChatModeToggles } from './ChatModeToggles.js'
-import { notifyAttachMotion } from './attachMotion.js'
+import { notifyAttachMotion, readElementTranslateY } from './attachMotion.js'
 import { ChatTextarea } from './ChatTextarea.js'
 import { DraftAttachments } from './DraftAttachments.js'
 import { useAudioInput } from './useAudioInput.js'
@@ -109,7 +109,7 @@ const ATTACH_CLOSE_DURATION_LOW_MS = 180
 const ATTACH_OPEN_EASING = 'cubic-bezier(0.24, 0.96, 0.36, 1)'
 const ATTACH_CLOSE_EASING = 'cubic-bezier(0.32, 0.76, 0.16, 1)'
 
-type AttachPhase = 'closed' | 'opening' | 'open' | 'closing'
+type AttachPhase = 'closed' | 'opening' | 'open' | 'closing' | 'from-ime'
 
 interface DeferredHandle {
   promise: Promise<void>
@@ -128,21 +128,6 @@ const prefersReducedMotion = () =>
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
-const readTranslateY = (el: HTMLElement | null): number => {
-  if (!el) {
-    return 0
-  }
-  const transform = getComputedStyle(el).transform
-  if (!transform || transform === 'none') {
-    return 0
-  }
-  try {
-    return new DOMMatrixReadOnly(transform).m42
-  } catch {
-    return 0
-  }
-}
 
 const clearAttachRootStyles = (root: HTMLDivElement | null) => {
   if (!root) {
@@ -329,7 +314,7 @@ const Input = ({
   const attachMotionCleanupRef = useRef<(() => void) | null>(null)
   const attachPrewarmTimerRef = useRef<number | null>(null)
   const attachOpenHeightRef = useRef(0)
-  const attachInterruptStartYRef = useRef<number | null>(null)
+  const attachInterruptStartLiftRef = useRef<number | null>(null)
   const attachOpenDoneRef = useRef<DeferredHandle | null>(null)
   const attachFromImeActiveRef = useRef(false)
   const [attachMenuOpen, setAttachMenuOpen] = useState(false)
@@ -361,6 +346,7 @@ const Input = ({
       if (
         attachPhaseRef.current === 'opening' ||
         attachPhaseRef.current === 'closing' ||
+        attachPhaseRef.current === 'from-ime' ||
         attachFromImeActiveRef.current
       ) {
         return
@@ -391,16 +377,16 @@ const Input = ({
   }, [])
 
   const stopAttachMotion = useCallback(
-    (notifyEnd = true) => {
+    (notifyEnd = true, settledOpen = false) => {
       clearPrewarmTimer()
       attachFromImeActiveRef.current = false
       attachMotionCleanupRef.current?.()
       attachMotionCleanupRef.current = null
-      attachInterruptStartYRef.current = null
+      attachInterruptStartLiftRef.current = null
       clearAttachRootStyles(rootRef.current)
       resolveAttachOpenDone()
       if (notifyEnd) {
-        notifyAttachMotion({ phase: 'end' })
+        notifyAttachMotion({ phase: 'end', settledOpen })
       }
     },
     [clearPrewarmTimer, resolveAttachOpenDone]
@@ -446,7 +432,7 @@ const Input = ({
   const openAttachMenu = useCallback(() => {
     cancelAttachToIme()
     if (!isMobile || prefersReducedMotion()) {
-      stopAttachMotion(true)
+      stopAttachMotion(true, true)
       setAttachMenuOpen(true)
       setAttachPhase('open')
       return
@@ -454,13 +440,14 @@ const Input = ({
     if (attachPhaseRef.current === 'opening' || attachPhaseRef.current === 'open') {
       return
     }
-    attachInterruptStartYRef.current =
-      attachPhaseRef.current === 'closing' ? readTranslateY(rootRef.current) : null
+    const wasClosing = attachPhaseRef.current === 'closing'
+    const startLift = wasClosing ? Math.max(0, -readElementTranslateY(rootRef.current)) : 0
     attachMotionCleanupRef.current?.()
     attachMotionCleanupRef.current = null
+    attachInterruptStartLiftRef.current = startLift
     resolveAttachOpenDone()
     attachOpenDoneRef.current = createDeferred()
-    notifyAttachMotion({ phase: 'before-open' })
+    notifyAttachMotion({ phase: 'before-open', interrupted: wasClosing })
     setAttachMenuOpen(true)
     setAttachPhase('opening')
   }, [cancelAttachToIme, isMobile, resolveAttachOpenDone, stopAttachMotion])
@@ -469,7 +456,7 @@ const Input = ({
     (immediate = false) => {
       cancelAttachToIme()
       if (immediate || !isMobile || prefersReducedMotion()) {
-        stopAttachMotion(true)
+        stopAttachMotion(true, false)
         setAttachMenuOpen(false)
         setAttachPhase('closed')
         return
@@ -477,22 +464,28 @@ const Input = ({
       if (attachPhaseRef.current === 'closed' || attachPhaseRef.current === 'closing') {
         return
       }
+      const wasSettledOpen = attachPhaseRef.current === 'open'
       const height = attachPanelRef.current?.offsetHeight || attachOpenHeightRef.current
       if (height <= 0) {
-        stopAttachMotion(true)
+        stopAttachMotion(true, false)
         setAttachMenuOpen(false)
         setAttachPhase('closed')
         return
       }
       attachOpenHeightRef.current = height
-      attachInterruptStartYRef.current =
-        attachPhaseRef.current === 'opening' || attachFromImeActiveRef.current
-          ? readTranslateY(rootRef.current)
-          : 0
+      const startLift = wasSettledOpen
+        ? height
+        : Math.max(0, -readElementTranslateY(rootRef.current))
       attachFromImeActiveRef.current = false
       attachMotionCleanupRef.current?.()
       attachMotionCleanupRef.current = null
+      attachInterruptStartLiftRef.current = startLift
       resolveAttachOpenDone()
+      notifyAttachMotion({
+        phase: 'before-close',
+        height,
+        interrupted: !wasSettledOpen,
+      })
       setAttachMenuOpen(false)
       setAttachPhase('closing')
     },
@@ -505,14 +498,14 @@ const Input = ({
       clearPrewarmTimer()
       attachMotionCleanupRef.current?.()
       attachMotionCleanupRef.current = null
-      attachInterruptStartYRef.current = null
+      attachInterruptStartLiftRef.current = null
       resolveAttachOpenDone()
       attachOpenDoneRef.current = createDeferred()
 
       notifyAttachMotion({ phase: 'from-ime-prepare', height: 0 })
       flushSync(() => {
         setAttachMenuOpen(true)
-        setAttachPhase('open')
+        setAttachPhase('from-ime')
       })
 
       const root = rootRef.current
@@ -524,7 +517,8 @@ const Input = ({
       }
       attachOpenHeightRef.current = height
       if (!root || !panel || height <= 0 || prefersReducedMotion()) {
-        stopAttachMotion(true)
+        setAttachPhase('open')
+        stopAttachMotion(true, true)
         return
       }
 
@@ -532,7 +526,7 @@ const Input = ({
       root.dataset.attachAnimating = 'from-ime'
       root.style.transition = 'none'
       root.style.willChange = 'transform'
-      root.style.transform = `translate3d(0, ${height.toFixed(2)}px, 0)`
+      root.style.transform = 'translate3d(0, 0, 0)'
       notifyAttachMotion({ phase: 'from-ime-hold', height })
 
       let effectiveStartShift = startShift
@@ -565,9 +559,12 @@ const Input = ({
         finished = true
         attachFromImeActiveRef.current = false
         cleanupAll()
+        flushSync(() => {
+          setAttachPhase('open')
+        })
         clearAttachRootStyles(rootRef.current)
         resolveAttachOpenDone()
-        notifyAttachMotion({ phase: 'end' })
+        notifyAttachMotion({ phase: 'end', settledOpen: true })
         attachMotionCleanupRef.current = null
       }
 
@@ -577,21 +574,21 @@ const Input = ({
         }
       }
 
-      const smoothSettleToZero = (durationMs: number, easing: string) => {
+      const smoothSettleToOpen = (durationMs: number, easing: string) => {
         if (finished || settling) {
           return
         }
         settling = true
         cleanupListeners()
-        if (Math.abs(readTranslateY(root)) <= 0.5) {
+        if (Math.abs(readElementTranslateY(root) + height) <= 0.5) {
           finish()
           return
         }
         void root.offsetHeight
         root.style.willChange = 'transform'
         root.style.transition = `transform ${durationMs}ms ${easing}`
-        root.style.transform = 'translate3d(0, 0, 0)'
-        notifyAttachMotion({ phase: 'from-ime-settle', durationMs, easing })
+        root.style.transform = `translate3d(0, ${(-height).toFixed(2)}px, 0)`
+        notifyAttachMotion({ phase: 'from-ime-settle', height, durationMs, easing })
         root.addEventListener('transitionend', onSettleTransitionEnd)
         collapseTimer = window.setTimeout(finish, durationMs + 50)
       }
@@ -611,7 +608,7 @@ const Input = ({
           }
           window.clearTimeout(settleTimer)
           settleTimer = window.setTimeout(
-            () => smoothSettleToZero(160, ATTACH_OPEN_EASING),
+            () => smoothSettleToOpen(160, ATTACH_OPEN_EASING),
             ime.durationMs + 220
           )
           return
@@ -627,9 +624,9 @@ const Input = ({
               ? Math.min(1, Math.max(0, 1 - ime.shift / effectiveStartShift))
               : 1
           lastProgress = progress
-          const offset = height * (1 - progress)
+          const lift = height * progress
           root.style.transform =
-            offset > 0.05 ? `translate3d(0, ${offset.toFixed(2)}px, 0)` : ''
+            lift > 0.05 ? `translate3d(0, ${(-lift).toFixed(2)}px, 0)` : ''
           notifyAttachMotion({
             phase: 'from-ime-progress',
             progress,
@@ -640,11 +637,11 @@ const Input = ({
         }
         if (phase === 'end') {
           if (ime.smoothSettle && lastProgress < 0.98) {
-            smoothSettleToZero(180, 'cubic-bezier(0.22, 1, 0.36, 1)')
+            smoothSettleToOpen(180, 'cubic-bezier(0.22, 1, 0.36, 1)')
             return
           }
           if (!seenProgress && ime.settled > 0.5) {
-            smoothSettleToZero(200, ATTACH_OPEN_EASING)
+            smoothSettleToOpen(200, ATTACH_OPEN_EASING)
             return
           }
           finish()
@@ -653,7 +650,7 @@ const Input = ({
 
       noImeTimer = window.setTimeout(() => {
         if (!finished && !settling) {
-          smoothSettleToZero(220, ATTACH_OPEN_EASING)
+          smoothSettleToOpen(220, ATTACH_OPEN_EASING)
         }
       }, 320)
 
@@ -675,8 +672,9 @@ const Input = ({
     const panel = attachPanelRef.current
     const inner = attachPanelInnerRef.current
     if (!root || !panel || !inner) {
-      stopAttachMotion(true)
-      setAttachPhase(attachPhase === 'opening' ? 'open' : 'closed')
+      const opening = attachPhase === 'opening'
+      setAttachPhase(opening ? 'open' : 'closed')
+      stopAttachMotion(true, opening)
       return
     }
 
@@ -685,32 +683,30 @@ const Input = ({
       panel.style.setProperty('--attach-content-height', `${height}px`)
       attachOpenHeightRef.current = height
       if (height <= 0 || prefersReducedMotion()) {
-        stopAttachMotion(true)
         setAttachPhase('open')
+        stopAttachMotion(true, true)
         return
       }
       const durationMs = isLowPerfTier() ? ATTACH_OPEN_DURATION_LOW_MS : ATTACH_OPEN_DURATION_MS
-      const startY =
-        attachInterruptStartYRef.current !== null
-          ? Math.min(height, Math.max(0, attachInterruptStartYRef.current))
-          : height
-      attachInterruptStartYRef.current = null
+      const startLift = Math.min(height, Math.max(0, attachInterruptStartLiftRef.current ?? 0))
+      attachInterruptStartLiftRef.current = null
 
       root.style.setProperty('--attach-open-duration', `${durationMs}ms`)
       root.style.transition = 'none'
       root.style.willChange = 'transform'
-      root.style.transform = `translate3d(0, ${startY.toFixed(2)}px, 0)`
+      root.style.transform = `translate3d(0, ${(-startLift).toFixed(2)}px, 0)`
       root.dataset.attachAnimating = 'opening'
       notifyAttachMotion({
         phase: 'open-start',
         height,
+        startLift,
         durationMs,
         easing: ATTACH_OPEN_EASING,
       })
 
       void root.offsetHeight
       root.style.transition = `transform ${durationMs}ms ${ATTACH_OPEN_EASING}`
-      root.style.transform = 'translate3d(0, 0, 0)'
+      root.style.transform = `translate3d(0, ${(-height).toFixed(2)}px, 0)`
 
       let done = false
       let fallbackTimer = 0
@@ -722,8 +718,10 @@ const Input = ({
         window.clearTimeout(fallbackTimer)
         root.removeEventListener('transitionend', onTransitionEnd)
         attachMotionCleanupRef.current = null
-        stopAttachMotion(true)
-        setAttachPhase('open')
+        flushSync(() => {
+          setAttachPhase('open')
+        })
+        stopAttachMotion(true, true)
       }
       const onTransitionEnd = (event: TransitionEvent) => {
         if (event.target === root && event.propertyName === 'transform') {
@@ -742,29 +740,30 @@ const Input = ({
 
     const height = panel.offsetHeight || attachOpenHeightRef.current
     if (height <= 0 || prefersReducedMotion()) {
-      stopAttachMotion(true)
       setAttachPhase('closed')
+      stopAttachMotion(true, false)
       return
     }
     const durationMs = isLowPerfTier() ? ATTACH_CLOSE_DURATION_LOW_MS : ATTACH_CLOSE_DURATION_MS
-    const startY = Math.min(height, Math.max(0, attachInterruptStartYRef.current ?? 0))
-    attachInterruptStartYRef.current = null
+    const startLift = Math.min(height, Math.max(0, attachInterruptStartLiftRef.current ?? height))
+    attachInterruptStartLiftRef.current = null
 
     root.style.setProperty('--attach-close-duration', `${durationMs}ms`)
     root.style.transition = 'none'
     root.style.willChange = 'transform'
-    root.style.transform = `translate3d(0, ${startY.toFixed(2)}px, 0)`
+    root.style.transform = `translate3d(0, ${(-startLift).toFixed(2)}px, 0)`
     root.dataset.attachAnimating = 'closing'
     notifyAttachMotion({
       phase: 'close-start',
       height,
+      startLift,
       durationMs,
       easing: ATTACH_CLOSE_EASING,
     })
 
     void root.offsetHeight
     root.style.transition = `transform ${durationMs}ms ${ATTACH_CLOSE_EASING}`
-    root.style.transform = `translate3d(0, ${height.toFixed(2)}px, 0)`
+    root.style.transform = 'translate3d(0, 0, 0)'
 
     let done = false
     let fallbackTimer = 0
@@ -779,7 +778,7 @@ const Input = ({
       flushSync(() => {
         setAttachPhase('closed')
       })
-      stopAttachMotion(true)
+      stopAttachMotion(true, false)
     }
     const onTransitionEnd = (event: TransitionEvent) => {
       if (event.target === root && event.propertyName === 'transform') {
@@ -808,16 +807,17 @@ const Input = ({
     const root = rootRef.current
     const panel = attachPanelRef.current
     const panelHeight = panel?.getBoundingClientRect().height ?? 0
-    const curY =
+    const fromFloating =
       attachPhaseRef.current === 'opening' ||
       attachPhaseRef.current === 'closing' ||
+      attachPhaseRef.current === 'from-ime' ||
       attachFromImeActiveRef.current
-        ? readTranslateY(root)
-        : 0
-    const visualHeight = Math.max(0, panelHeight - curY)
+    const visualHeight = fromFloating
+      ? Math.max(0, -readElementTranslateY(root))
+      : panelHeight
 
     if (!root || !panel || visualHeight <= 0.5 || prefersReducedMotion()) {
-      stopAttachMotion(true)
+      stopAttachMotion(true, false)
       setAttachMenuOpen(false)
       setAttachPhase('closed')
       return
@@ -831,13 +831,13 @@ const Input = ({
       attachFromImeActiveRef.current = false
       attachMotionCleanupRef.current?.()
       attachMotionCleanupRef.current = null
-      attachInterruptStartYRef.current = null
+      attachInterruptStartLiftRef.current = null
       resolveAttachOpenDone()
       attachDismissCleanupRef.current?.()
       attachDismissCleanupRef.current = null
 
       panel.style.setProperty('--attach-start-h', `${panelHeight.toFixed(2)}px`)
-      notifyAttachMotion({ phase: 'to-ime-prepare', height: visualHeight })
+      notifyAttachMotion({ phase: 'to-ime-prepare', height: visualHeight, fromFloating })
 
       flushSync(() => {
         setAttachDismissMode('to-ime-overlay')
@@ -849,7 +849,7 @@ const Input = ({
       root.style.transition = 'none'
       root.style.willChange = 'transform'
       root.style.transform = `translate3d(0, ${(-visualHeight).toFixed(2)}px, 0)`
-      notifyAttachMotion({ phase: 'to-ime-hold', height: visualHeight })
+      notifyAttachMotion({ phase: 'to-ime-hold', height: visualHeight, fromFloating })
 
       let targetShift = Math.max(
         computeImeShift(androidHost?.getKeyboardHeightCss?.() ?? 0),
@@ -886,7 +886,7 @@ const Input = ({
         clearAttachToImeStyles(panel)
         clearAttachRootStyles(rootRef.current)
         setAttachDismissMode('idle')
-        notifyAttachMotion({ phase: 'end' })
+        notifyAttachMotion({ phase: 'end', settledOpen: false })
         attachDismissCleanupRef.current = null
       }
 
@@ -902,7 +902,7 @@ const Input = ({
         }
         settling = true
         cleanupListeners()
-        if (Math.abs(readTranslateY(root)) <= 0.5) {
+        if (Math.abs(readElementTranslateY(root)) <= 0.5) {
           finish()
           return
         }
@@ -1785,10 +1785,15 @@ const Input = ({
           ref={attachPanelRef}
           className={clsx(
             styles.attachPanel,
-            attachMenuOpen && styles.attachPanelOpen,
-            attachPhase === 'closing' && styles.attachPanelClosing,
-            attachDismissMode === 'to-ime' && styles.attachPanelToIme,
-            attachDismissMode === 'to-ime-overlay' && styles.attachPanelToImeOverlay
+            attachDismissMode === 'to-ime-overlay'
+              ? styles.attachPanelToImeOverlay
+              : attachDismissMode === 'to-ime'
+                ? styles.attachPanelToIme
+                : attachPhase === 'opening' ||
+                    attachPhase === 'closing' ||
+                    attachPhase === 'from-ime'
+                  ? styles.attachPanelFloating
+                  : attachMenuOpen && attachPhase === 'open' && styles.attachPanelOpen
           )}
           data-open={attachMenuOpen ? 'true' : undefined}
           data-attach-closing={attachPhase === 'closing' ? 'true' : undefined}

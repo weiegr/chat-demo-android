@@ -103,11 +103,14 @@ const saveLastExportRecord = (record: ExportRecord) => {
 interface AndroidExportBridge {
   supportsChunkedExport?: () => boolean
   beginExportFile?: (requestId: number, fileName: string, mimeType: string) => void
+  beginAutoSnapshotExport?: (requestId: number, fileName: string) => void
   writeExportChunk?: (requestId: number, seq: number, base64Chunk: string) => void
   finishExportFile?: (requestId: number) => void
   abortExportFile?: (requestId: number) => void
   saveExportFile?: (requestId: number, base64: string, fileName: string, mimeType: string) => void
+  exportDiagnosticLog?: (requestId: number, fileName: string) => void
   openDownloadsFolder?: () => boolean
+  openSavedExportFolder?: (kind: ExportFolderKind, path: string) => boolean
 }
 
 type AndroidChunkedExportBridge = Required<
@@ -194,7 +197,8 @@ const waitExportStep = (requestId: number, seq: number, trigger: () => void): Pr
 const waitExportFinish = (
   requestId: number,
   name: string,
-  trigger: () => void
+  trigger: () => void,
+  timeoutMs = 60_000
 ): Promise<{ fileName: string; path: string }> =>
   new Promise((resolve, reject) => {
     const cleanup = () => {
@@ -216,7 +220,7 @@ const waitExportFinish = (
     const timer = setTimeout(() => {
       cleanup()
       reject(new Error('Export timed out'))
-    }, 60_000)
+    }, timeoutMs)
 
     window.addEventListener('android-export-result', onResult)
     try {
@@ -227,6 +231,17 @@ const waitExportFinish = (
     }
   })
 
+export const saveNativeDiagnosticLog = (name: string): Promise<ExportRecord> | undefined => {
+  const bridge = getAndroidExportBridge()
+  if (!bridge?.exportDiagnosticLog) {
+    return undefined
+  }
+  const requestId = nextExportRequestId++
+  return waitExportFinish(requestId, name, () => bridge.exportDiagnosticLog?.(requestId, name)).then(
+    (saved) => ({ ...saved, exportedAt: Date.now(), isAndroid: true })
+  )
+}
+
 type ArchiveSink = (chunk: Uint8Array) => Promise<void> | void
 type StreamExport = (sink: ArchiveSink) => Promise<void>
 
@@ -234,13 +249,22 @@ const exportStreamToAndroid = async (
   bridge: AndroidChunkedExportBridge,
   name: string,
   write: StreamExport,
-  mimeType: string
+  mimeType: string,
+  automaticSnapshot = false
 ): Promise<{ fileName: string; path: string }> => {
   const requestId = nextExportRequestId++
   let seq = 1
   try {
     await waitExportStep(requestId, 0, () => {
-      bridge.beginExportFile(requestId, name, mimeType)
+      if (automaticSnapshot) {
+        const host = getAndroidExportBridge()
+        if (!host?.beginAutoSnapshotExport) {
+          throw new Error('Local auto backup is unavailable')
+        }
+        host.beginAutoSnapshotExport(requestId, name)
+      } else {
+        bridge.beginExportFile(requestId, name, mimeType)
+      }
     })
     await write(async (chunk) => {
       if (chunk.byteLength === 0) {
@@ -252,9 +276,9 @@ const exportStreamToAndroid = async (
         bridge.writeExportChunk(requestId, currentSeq, base64Chunk)
       })
     })
-    return await waitExportFinish(requestId, name, () => {
-      bridge.finishExportFile(requestId)
-    })
+    return await waitExportFinish(
+      requestId, name, () => bridge.finishExportFile(requestId), automaticSnapshot ? 300_000 : 60_000
+    )
   } catch (error) {
     try {
       bridge.abortExportFile(requestId)
@@ -263,6 +287,23 @@ const exportStreamToAndroid = async (
     }
     throw error
   }
+}
+
+export const canSaveAutomaticSnapshot = () => {
+  const bridge = getAndroidExportBridge()
+  return Boolean(bridge?.beginAutoSnapshotExport && hasChunkedAndroidExport(bridge))
+}
+
+export const saveAutomaticSnapshot = async (
+  name: string,
+  write: StreamExport
+): Promise<ExportRecord> => {
+  const bridge = getAndroidExportBridge()
+  if (!bridge?.beginAutoSnapshotExport || !hasChunkedAndroidExport(bridge)) {
+    throw new Error('Local auto backup is unavailable')
+  }
+  const saved = await exportStreamToAndroid(bridge, name, write, 'application/zip', true)
+  return { ...saved, exportedAt: Date.now(), isAndroid: true }
 }
 
 const blobToBase64 = (blob: Blob): Promise<string> =>
@@ -403,6 +444,22 @@ export const canOpenExportFolder = (): boolean =>
 export const openExportFolder = (): boolean => {
   try {
     return Boolean(getAndroidExportBridge()?.openDownloadsFolder?.())
+  } catch {
+    return false
+  }
+}
+
+export type ExportFolderKind = 'backup' | 'log'
+
+export const canOpenSavedExportFolder = (): boolean =>
+  Boolean(getAndroidExportBridge()?.openSavedExportFolder) || canOpenExportFolder()
+
+export const openSavedExportFolder = (kind: ExportFolderKind, path: string): boolean => {
+  try {
+    const bridge = getAndroidExportBridge()
+    return bridge?.openSavedExportFolder
+      ? bridge.openSavedExportFolder(kind, path)
+      : openExportFolder()
   } catch {
     return false
   }

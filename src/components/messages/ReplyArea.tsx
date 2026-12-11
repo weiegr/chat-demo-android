@@ -54,7 +54,11 @@ import {
 import { Markdown } from '../markdown/Markdown.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
-import { useReportThinkStuck } from './scrollContext.js'
+import {
+  useBeginThinkTransition,
+  useReportThinkStuck,
+  type ThinkTransitionHandle,
+} from './scrollContext.js'
 import styles from './ReplyArea.module.css'
 import './thinking.markdown.css'
 
@@ -88,57 +92,54 @@ const prefersReducedMotion = () =>
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-/** 随实际收起高度向上回滚，让吸顶标题自然回到原文位置。 */
-const followCollapseScroll = (
-  scroller: HTMLElement,
-  container: HTMLElement,
-  initialHeight: number,
-  offset: number
-) => {
-  const initialTop = scroller.scrollTop
-  const distance = Math.min(initialTop, offset)
-  let active = true
-  const sync = (height: number) => {
-    const remaining = Math.min(1, height / initialHeight)
-    const top = initialTop - distance * (1 - remaining)
-    // 滚动范围缩小时浏览器可能已经回收到更靠上的位置。
-    if (scroller.scrollTop > top + 0.5) {
-      scroller.scrollTop = top
-    }
+/** 清理展开/收起过渡期间写入的外盒尺寸、裁剪与内容位移内联样式 */
+const resetCollapseInlineStyles = (container: HTMLElement | null, steps: HTMLElement | null) => {
+  if (container) {
+    container.style.removeProperty('height')
+    container.style.removeProperty('overflow')
   }
-  const observer = new ResizeObserver(([entry]) => sync(entry.contentRect.height))
-  const cancel = () => {
-    active = false
-    observer.disconnect()
-    scroller.removeEventListener('wheel', cancel)
-    scroller.removeEventListener('touchmove', cancel)
+  if (steps) {
+    steps.style.removeProperty('transform')
   }
-  scroller.addEventListener('wheel', cancel, { passive: true })
-  scroller.addEventListener('touchmove', cancel, { passive: true })
-  observer.observe(container)
-  return {
-    cancel,
-    finish: () => {
-      if (active) {
-        sync(0)
-        cancel()
-      }
-    },
+}
+
+/** 计算标题底边下方到滚动容器底边的可视高度，用于展开/收起时跳过屏外长段 */
+const getVisibleExpandSlot = (scroller: HTMLElement | null, titleElement: HTMLElement | null) => {
+  if (!scroller) {
+    return typeof window !== 'undefined' ? window.innerHeight : 800
   }
+  const scrollerBottom = scroller.getBoundingClientRect().bottom
+  const topEdge = titleElement
+    ? titleElement.getBoundingClientRect().bottom
+    : scroller.getBoundingClientRect().top
+  return Math.max(0, scrollerBottom - topEdge)
+}
+
+interface StickyPairState {
+  topPassed: boolean | null
+  areaVisible: boolean | null
+  lastStuck: boolean | null
+  sentinel: Element
+  area: Element
+  onChange: (stuck: boolean) => void
 }
 
 interface StickyObserverBucket {
   observer: IntersectionObserver
-  callbacks: Map<Element, (stuck: boolean) => void>
+  callbacks: Map<Element, (entry: IntersectionObserverEntry) => void>
 }
 
 const stickyObserverPools = new WeakMap<HTMLElement, Map<number, StickyObserverBucket>>()
 
-/** 按滚动容器与吸顶偏移池化复用 IntersectionObserver，避免长对话创建几十个独立观察器 */
+/**
+ * 按滚动容器与吸顶偏移池化复用 IntersectionObserver：
+ * 同时观测 sentinel 与 area，确保已整块滚出视口上方的历史思考链及时解除 stuck 状态。
+ */
 const observeStickySentinel = (
   scroller: HTMLElement,
   inset: number,
   sentinel: Element,
+  area: Element,
   onChange: (stuck: boolean) => void
 ) => {
   const key = Math.round(inset)
@@ -149,16 +150,14 @@ const observeStickySentinel = (
   }
   let bucket = byInset.get(key)
   if (!bucket) {
-    const callbacks = new Map<Element, (stuck: boolean) => void>()
+    const callbacks = new Map<Element, (entry: IntersectionObserverEntry) => void>()
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
           const callback = callbacks.get(entry.target)
-          if (!callback) {
-            continue
+          if (callback) {
+            callback(entry)
           }
-          const rootTop = entry.rootBounds?.top ?? 0
-          callback(!entry.isIntersecting && entry.boundingClientRect.top <= rootTop)
         }
       },
       { root: scroller, rootMargin: `${-key}px 0px 0px`, threshold: [0, 1] }
@@ -166,8 +165,50 @@ const observeStickySentinel = (
     bucket = { observer, callbacks }
     byInset.set(key, bucket)
   }
-  bucket.callbacks.set(sentinel, onChange)
+
+  const pair: StickyPairState = {
+    topPassed: null,
+    areaVisible: null,
+    lastStuck: null,
+    sentinel,
+    area,
+    onChange,
+  }
+
+  const emitIfChanged = () => {
+    const next = Boolean(pair.topPassed && pair.areaVisible)
+    if (pair.lastStuck !== next) {
+      pair.lastStuck = next
+      pair.onChange(next)
+    }
+  }
+
+  const handleSentinel = (entry: IntersectionObserverEntry) => {
+    const scrollerRect = entry.rootBounds ?? scroller.getBoundingClientRect()
+    const rootTop = entry.rootBounds ? entry.rootBounds.top : scrollerRect.top + key
+    pair.topPassed = !entry.isIntersecting && entry.boundingClientRect.top <= rootTop
+    if (pair.areaVisible === null) {
+      const areaRect = pair.area.getBoundingClientRect()
+      pair.areaVisible = areaRect.bottom > rootTop && areaRect.top < scrollerRect.bottom
+    }
+    emitIfChanged()
+  }
+
+  const handleArea = (entry: IntersectionObserverEntry) => {
+    pair.areaVisible = entry.isIntersecting
+    if (pair.topPassed === null) {
+      const scrollerRect = entry.rootBounds ?? scroller.getBoundingClientRect()
+      const rootTop = entry.rootBounds ? entry.rootBounds.top : scrollerRect.top + key
+      pair.topPassed = pair.sentinel.getBoundingClientRect().top <= rootTop
+    }
+    emitIfChanged()
+  }
+
+  bucket.callbacks.set(sentinel, handleSentinel)
+  bucket.callbacks.set(area, handleArea)
   bucket.observer.observe(sentinel)
+  bucket.observer.observe(area)
+
   return () => {
     const currentByInset = stickyObserverPools.get(scroller)
     const currentBucket = currentByInset?.get(key)
@@ -175,7 +216,9 @@ const observeStickySentinel = (
       return
     }
     currentBucket.observer.unobserve(sentinel)
+    currentBucket.observer.unobserve(area)
     currentBucket.callbacks.delete(sentinel)
+    currentBucket.callbacks.delete(area)
     if (currentBucket.callbacks.size === 0) {
       currentBucket.observer.disconnect()
       currentByInset?.delete(key)
@@ -225,6 +268,7 @@ export const ReplyArea = memo(function ReplyArea({
   const hasChatBg = useActiveChatBackgroundUrl() !== null
   const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
   const reportThinkStuck = useReportThinkStuck()
+  const beginThinkTransition = useBeginThinkTransition()
 
   const hasContent = view.steps.length > 0 || Boolean(message.thinking && streaming)
   // 未记录请求开关时，按是否有思考内容显示标题。
@@ -248,6 +292,8 @@ export const ReplyArea = memo(function ReplyArea({
   const stepsContainerRef = useRef<HTMLDivElement>(null)
   const stepsRef = useRef<HTMLDivElement>(null)
   const stuckRef = useRef(false)
+  const collapsingRef = useRef(false)
+  const applyStuckRef = useRef<((next: boolean) => void) | null>(null)
   const displayModeRef = useRef(displayMode)
   displayModeRef.current = displayMode
   const userInteractedRef = useRef(false)
@@ -256,6 +302,7 @@ export const ReplyArea = memo(function ReplyArea({
   const prevHasTitleRef = useRef(hasTitle)
   const cancelCollapseRef = useRef<(() => void) | null>(null)
   const pendingExpandRef = useRef<'expanded' | 'preview' | null>(null)
+  const pendingMotionRef = useRef<ThinkTransitionHandle | null>(null)
   const touchStartRef = useRef<{ x: number; y: number } | null>(null)
   const touchMovedRef = useRef(false)
   const previewTouchStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -271,13 +318,30 @@ export const ReplyArea = memo(function ReplyArea({
   const activeSticky =
     hasContent && hasTitle && (isExpanded || (animating && !isPreview && !keepPreviewFade))
 
-  const applyMode = (nextMode: ThinkDisplayMode, animate: boolean) => {
+  const applyMode = (nextMode: ThinkDisplayMode, animate: boolean, userInitiated = false) => {
     const steps = stepsRef.current
+    const container = stepsContainerRef.current
+    const shouldDetachBottom = userInitiated && !(streaming && !hasResponse)
+
+    // 分支 1：从 collapsed 首次挂载展开（steps 尚未挂载）
     if (nextMode !== 'collapsed' && !steps) {
       cancelCollapseRef.current?.()
       cancelCollapseRef.current = null
+      pendingMotionRef.current?.end()
+      pendingMotionRef.current = null
       setKeepPreviewFade(false)
-      pendingExpandRef.current = animate && !prefersReducedMotion() ? nextMode : null
+      if (userInitiated) {
+        pendingMotionRef.current = beginThinkTransition({ detachBottom: shouldDetachBottom })
+      }
+      if (animate && !prefersReducedMotion() && container) {
+        // 挂载前先锁住 0px 与裁剪，避免首次 commit 短暂撑开全高引发闪跳
+        container.style.height = '0px'
+        container.style.overflow = 'hidden'
+        pendingExpandRef.current = nextMode
+      } else {
+        resetCollapseInlineStyles(container, null)
+        pendingExpandRef.current = null
+      }
       setAnimating(false)
       setDisplayMode(nextMode)
       return
@@ -286,9 +350,11 @@ export const ReplyArea = memo(function ReplyArea({
       return
     }
     pendingExpandRef.current = null
+    pendingMotionRef.current?.end()
+    pendingMotionRef.current = null
+
     const prevMode = displayModeRef.current
     const collapsing = nextMode === 'collapsed'
-    const container = stepsContainerRef.current
     if (nextMode === 'expanded' && container) {
       delete container.dataset.overflowTop
     }
@@ -300,8 +366,13 @@ export const ReplyArea = memo(function ReplyArea({
       if (Math.abs(targetHeight - currentHeight) <= 1) {
         cancelCollapseRef.current?.()
         cancelCollapseRef.current = null
+        resetCollapseInlineStyles(container, steps)
         container.scrollTop = 0
         delete container.dataset.overflowTop
+        if (userInitiated) {
+          const motion = beginThinkTransition({ detachBottom: shouldDetachBottom })
+          motion.end()
+        }
         setAnimating(false)
         setDisplayMode('expanded')
         return
@@ -310,83 +381,225 @@ export const ReplyArea = memo(function ReplyArea({
 
     const area = areaRef.current
     const titleElement = titleRef.current
-    const scroller = animate && collapsing ? findScrollContainer(area) : null
-    let scrollOffset = 0
-    if (area && titleElement && scroller) {
-      // 贴底时由列表随内容高度回收滚动距离。
-      const atBottom = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1
-      if (!atBottom) {
-        const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
-        scrollOffset =
-          scroller.getBoundingClientRect().top + inset - area.getBoundingClientRect().top
-      }
-    }
+    const scroller = findScrollContainer(area)
+
+    // 先在取消旧动画前读取当前实际渲染高度与透明度，以便连续点击时平滑反向衔接
     const currentHeight = container ? container.getBoundingClientRect().height : 0
-    const targetHeight = collapsing
-      ? 0
-      : nextMode === 'expanded' && steps
-        ? steps.offsetHeight
-        : currentHeight
-    const collapseHeight = nextMode === 'expanded' ? targetHeight : currentHeight
-    const skipLowPerfLongCollapse = isLowPerfTier() && collapseHeight > 480
+    const opacity = container ? getComputedStyle(container).opacity : '1'
+    cancelCollapseRef.current?.()
+    cancelCollapseRef.current = null
+
+    if (collapsing) {
+      const wasStuck = stuckRef.current
+      const inset = titleElement ? Number.parseFloat(getComputedStyle(titleElement).top) || 0 : 0
+      const topLimit = scroller ? scroller.getBoundingClientRect().top + inset : 0
+      const scrollOffset = area && scroller ? topLimit - area.getBoundingClientRect().top : 0
+      const initialScrollTop = scroller ? scroller.scrollTop : 0
+      const distToBottom = scroller
+        ? Math.max(0, scroller.scrollHeight - scroller.clientHeight - initialScrollTop)
+        : 0
+      const trimTop =
+        scroller && scrollOffset > 0.5
+          ? Math.max(0, Math.min(initialScrollTop, scrollOffset, currentHeight))
+          : 0
+      const remainingHeight = Math.max(0, currentHeight - trimTop)
+      const visibleSlot = getVisibleExpandSlot(scroller, titleElement)
+      const trimBottom =
+        prevMode !== 'preview' && scroller
+          ? Math.max(0, Math.min(remainingHeight - visibleSlot, distToBottom))
+          : 0
+      const startHeight = Math.max(0, remainingHeight - trimBottom)
+      const motion =
+        animate || userInitiated ? beginThinkTransition({ detachBottom: shouldDetachBottom }) : null
+      const skipAnimation =
+        !animate ||
+        startHeight <= 0.5 ||
+        (isLowPerfTier() && startHeight > 480) ||
+        !container ||
+        !steps ||
+        prefersReducedMotion() ||
+        typeof container.animate !== 'function'
+
+      if (skipAnimation) {
+        resetCollapseInlineStyles(container, steps)
+        collapsingRef.current = false
+        if (container) {
+          container.scrollTop = 0
+          delete container.dataset.overflowTop
+        }
+        if ((animate || userInitiated) && scroller && scrollOffset > 0.5) {
+          scroller.scrollTop = Math.max(0, initialScrollTop - scrollOffset)
+          motion?.syncScroll()
+          if (area && area.getBoundingClientRect().top >= topLimit - 0.5) {
+            applyStuckRef.current?.(false)
+          }
+        }
+        if (hasChatBg && wasStuck && startHeight <= 0.5 && animate && !prefersReducedMotion()) {
+          // 留出 180ms 让 topFrost 平滑退回后再撤掉标题吸顶层级，避免被模糊层半路遮住
+          const timer = window.setTimeout(() => {
+            if (cancelCollapseRef.current === cancel) {
+              cancelCollapseRef.current = null
+              setKeepPreviewFade(false)
+              motion?.end()
+              setAnimating(false)
+            }
+          }, 180)
+          const cancel = () => {
+            window.clearTimeout(timer)
+            motion?.end()
+          }
+          cancelCollapseRef.current = cancel
+          setAnimating(true)
+        } else {
+          setKeepPreviewFade(false)
+          motion?.end()
+          setAnimating(false)
+        }
+        setDisplayMode('collapsed')
+        return
+      }
+
+      const rawDuration = Math.round(Math.min(260, Math.max(150, 120 + startHeight * 0.2)))
+      const duration = hasChatBg && wasStuck ? Math.max(180, rawDuration) : rawDuration
+      collapsingRef.current = true
+      if (titleElement?.style.opacity) {
+        titleElement.style.removeProperty('opacity')
+      }
+      const animation = container.animate(
+        [
+          { height: `${startHeight}px`, opacity },
+          { height: '0px', opacity: 0 },
+        ],
+        {
+          duration,
+          easing: 'cubic-bezier(0.4, 0, 0.2, 1)',
+          fill: 'both',
+        }
+      )
+      container.style.overflow = 'hidden'
+      // 同步裁掉已滚出顶栏的上方段并一次性回位 scrollTop，屏幕上可见像素零跳变
+      if (trimTop > 0.5 && scroller) {
+        steps.style.transform = `translate3d(0, ${-trimTop}px, 0)`
+        scroller.scrollTop = Math.max(0, initialScrollTop - trimTop)
+        motion?.syncScroll()
+        if (area && area.getBoundingClientRect().top >= topLimit - 0.5) {
+          applyStuckRef.current?.(false)
+        }
+      }
+      const cancel = () => {
+        collapsingRef.current = false
+        resetCollapseInlineStyles(container, steps)
+        animation.cancel()
+        motion?.end()
+      }
+      cancelCollapseRef.current = cancel
+      animation.onfinish = () => {
+        if (cancelCollapseRef.current === cancel) {
+          cancelCollapseRef.current = null
+          collapsingRef.current = false
+          resetCollapseInlineStyles(container, steps)
+          animation.cancel()
+          setKeepPreviewFade(false)
+          delete container.dataset.overflowTop
+          motion?.end()
+          setAnimating(false)
+        }
+      }
+      setAnimating(true)
+      setDisplayMode('collapsed')
+      return
+    }
+
+    // 分支 3：steps 已挂载在 DOM 中的展开（如 preview -> expanded 或收起中途反悔展开）
+    const fullHeight = steps ? steps.offsetHeight : currentHeight
+    const skipLowPerfLongExpand = isLowPerfTier() && fullHeight > 480
+    const motion =
+      animate || userInitiated ? beginThinkTransition({ detachBottom: shouldDetachBottom }) : null
+
     if (
       animate &&
       nextMode !== 'preview' &&
-      !skipLowPerfLongCollapse &&
+      !skipLowPerfLongExpand &&
       container &&
       steps &&
       !prefersReducedMotion() &&
       typeof container.animate === 'function'
     ) {
-      // 从当前渲染高度开始，连续点击时可沿当前进度反向播放。
-      const opacity = getComputedStyle(container).opacity
-      cancelCollapseRef.current?.()
-      const scrollMotion =
-        scroller && scrollOffset > 0.5 && currentHeight > 0
-          ? followCollapseScroll(scroller, container, currentHeight, scrollOffset)
-          : null
+      if (scroller && area && titleElement) {
+        const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
+        const topLimit = scroller.getBoundingClientRect().top + inset
+        const areaTop = area.getBoundingClientRect().top
+        if (areaTop < topLimit - 0.5) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop - (topLimit - areaTop))
+          motion?.syncScroll()
+        }
+      }
+      const preserveFullForPreview = prevMode === 'preview' && container.scrollTop > 0
+      const visibleSlot = getVisibleExpandSlot(scroller, titleElement)
+      const animTargetHeight = preserveFullForPreview
+        ? fullHeight
+        : Math.min(fullHeight, Math.max(currentHeight, visibleSlot, 240))
+      const capped = animTargetHeight < fullHeight - 0.5
+      container.style.overflow = 'hidden'
       const animation = container.animate(
         [
           { height: `${currentHeight}px`, opacity },
-          { height: `${targetHeight}px`, opacity: collapsing ? 0 : 1 },
+          { height: `${animTargetHeight}px`, opacity: 1 },
         ],
         {
-          duration: collapsing ? 260 : 220,
-          easing: collapsing ? 'cubic-bezier(0.4, 0, 0.2, 1)' : 'cubic-bezier(0.22, 1, 0.36, 1)',
+          duration: 220,
+          easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
           fill: 'backwards',
         }
       )
+      const finishOnUserScroll = () => animation.finish()
+      if (capped && scroller) {
+        scroller.addEventListener('wheel', finishOnUserScroll, { passive: true, once: true })
+        scroller.addEventListener('touchmove', finishOnUserScroll, { passive: true, once: true })
+      }
+      const detachScrollFinish = () => {
+        if (capped && scroller) {
+          scroller.removeEventListener('wheel', finishOnUserScroll)
+          scroller.removeEventListener('touchmove', finishOnUserScroll)
+        }
+      }
       const cancel = () => {
-        scrollMotion?.cancel()
+        detachScrollFinish()
+        resetCollapseInlineStyles(container, steps)
         animation.cancel()
+        motion?.end()
       }
       cancelCollapseRef.current = cancel
       animation.onfinish = () => {
         if (cancelCollapseRef.current === cancel) {
-          scrollMotion?.finish()
           cancelCollapseRef.current = null
+          detachScrollFinish()
+          resetCollapseInlineStyles(container, steps)
           setKeepPreviewFade(false)
-          if (container) {
-            delete container.dataset.overflowTop
-            if (!collapsing) {
-              container.scrollTop = 0
-            }
-          }
+          delete container.dataset.overflowTop
+          container.scrollTop = 0
+          motion?.end()
           setAnimating(false)
         }
       }
       setAnimating(true)
     } else {
-      cancelCollapseRef.current?.()
-      cancelCollapseRef.current = null
+      resetCollapseInlineStyles(container, steps)
       setKeepPreviewFade(false)
       if (container && nextMode !== 'preview') {
         container.scrollTop = 0
         delete container.dataset.overflowTop
       }
-      if (collapsing && scroller && scrollOffset > 0.5) {
-        scroller.scrollTop = Math.max(0, scroller.scrollTop - scrollOffset)
+      if (userInitiated && scroller && area && titleElement) {
+        const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
+        const topLimit = scroller.getBoundingClientRect().top + inset
+        const areaTop = area.getBoundingClientRect().top
+        if (areaTop < topLimit - 0.5) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop - (topLimit - areaTop))
+          motion?.syncScroll()
+        }
       }
+      motion?.end()
       setAnimating(false)
     }
     setDisplayMode(nextMode)
@@ -394,19 +607,40 @@ export const ReplyArea = memo(function ReplyArea({
 
   useLayoutEffect(() => {
     const pending = pendingExpandRef.current
-    if (!pending || pending !== displayMode) {
-      return
-    }
+    const motion = pendingMotionRef.current
     pendingExpandRef.current = null
+    pendingMotionRef.current = null
     const container = stepsContainerRef.current
     const steps = stepsRef.current
+    const area = areaRef.current
+    const titleElement = titleRef.current
+    const scroller = findScrollContainer(area)
+
+    if (!pending || pending !== displayMode) {
+      resetCollapseInlineStyles(container, steps)
+      if (motion && scroller && area && titleElement) {
+        const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
+        const topLimit = scroller.getBoundingClientRect().top + inset
+        const areaTop = area.getBoundingClientRect().top
+        if (areaTop < topLimit - 0.5) {
+          scroller.scrollTop = Math.max(0, scroller.scrollTop - (topLimit - areaTop))
+          motion.syncScroll()
+        }
+      }
+      motion?.end()
+      return
+    }
     if (!container || !steps || prefersReducedMotion() || typeof container.animate !== 'function') {
+      resetCollapseInlineStyles(container, steps)
+      motion?.end()
       return
     }
     if (pending === 'preview') {
+      resetCollapseInlineStyles(container, steps)
       syncPreviewContainerScroll(container)
       const targetHeight = container.getBoundingClientRect().height
       if (targetHeight <= 0) {
+        motion?.end()
         return
       }
       cancelCollapseRef.current?.()
@@ -423,12 +657,14 @@ export const ReplyArea = memo(function ReplyArea({
       )
       const cancel = () => {
         animation.cancel()
+        motion?.end()
       }
       cancelCollapseRef.current = cancel
       animation.onfinish = () => {
         if (cancelCollapseRef.current === cancel) {
           cancelCollapseRef.current = null
           syncPreviewContainerScroll(container)
+          motion?.end()
           setAnimating(false)
         }
       }
@@ -437,15 +673,31 @@ export const ReplyArea = memo(function ReplyArea({
     }
     container.scrollTop = 0
     delete container.dataset.overflowTop
-    const targetHeight = steps.offsetHeight
-    if (targetHeight <= 0 || (isLowPerfTier() && targetHeight > 480)) {
+    const fullHeight = steps.offsetHeight
+    if (scroller && area && titleElement) {
+      const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
+      const topLimit = scroller.getBoundingClientRect().top + inset
+      const areaTop = area.getBoundingClientRect().top
+      if (areaTop < topLimit - 0.5) {
+        scroller.scrollTop = Math.max(0, scroller.scrollTop - (topLimit - areaTop))
+        motion?.syncScroll()
+      }
+    }
+    if (fullHeight <= 0 || (isLowPerfTier() && fullHeight > 480)) {
+      resetCollapseInlineStyles(container, steps)
+      motion?.end()
       return
     }
+    const visibleSlot = getVisibleExpandSlot(scroller, titleElement)
+    const animTargetHeight = Math.min(fullHeight, Math.max(visibleSlot, 240))
+    const capped = animTargetHeight < fullHeight - 0.5
     cancelCollapseRef.current?.()
+    container.style.removeProperty('height')
+    container.style.overflow = 'hidden'
     const animation = container.animate(
       [
         { height: '0px', opacity: 0 },
-        { height: `${targetHeight}px`, opacity: 1 },
+        { height: `${animTargetHeight}px`, opacity: 1 },
       ],
       {
         duration: 220,
@@ -453,13 +705,30 @@ export const ReplyArea = memo(function ReplyArea({
         fill: 'backwards',
       }
     )
+    const finishOnUserScroll = () => animation.finish()
+    if (capped && scroller) {
+      scroller.addEventListener('wheel', finishOnUserScroll, { passive: true, once: true })
+      scroller.addEventListener('touchmove', finishOnUserScroll, { passive: true, once: true })
+    }
+    const detachScrollFinish = () => {
+      if (capped && scroller) {
+        scroller.removeEventListener('wheel', finishOnUserScroll)
+        scroller.removeEventListener('touchmove', finishOnUserScroll)
+      }
+    }
     const cancel = () => {
+      detachScrollFinish()
+      resetCollapseInlineStyles(container, steps)
       animation.cancel()
+      motion?.end()
     }
     cancelCollapseRef.current = cancel
     animation.onfinish = () => {
       if (cancelCollapseRef.current === cancel) {
         cancelCollapseRef.current = null
+        detachScrollFinish()
+        resetCollapseInlineStyles(container, steps)
+        motion?.end()
         setAnimating(false)
       }
     }
@@ -546,7 +815,14 @@ export const ReplyArea = memo(function ReplyArea({
     syncPreviewContainerScroll(stepsContainerRef.current)
   }, [isPreview, animating, view.steps])
 
-  useEffect(() => () => cancelCollapseRef.current?.(), [])
+  useEffect(
+    () => () => {
+      cancelCollapseRef.current?.()
+      pendingMotionRef.current?.end()
+      pendingMotionRef.current = null
+    },
+    []
+  )
 
   useEffect(() => {
     let fadeListening = false
@@ -558,6 +834,12 @@ export const ReplyArea = memo(function ReplyArea({
     const syncExitFade = () => {
       fadeRaf = null
       if (!activeScroller || !activeFadeTitle) {
+        return
+      }
+      if (collapsingRef.current) {
+        if (activeFadeTitle.style.opacity) {
+          activeFadeTitle.style.removeProperty('opacity')
+        }
         return
       }
       const topLimit = activeScroller.getBoundingClientRect().top + activeInset
@@ -621,16 +903,23 @@ export const ReplyArea = memo(function ReplyArea({
       reportThinkStuck(message.id, next)
     }
 
+    applyStuckRef.current = applyStuck
+
     if (!activeSticky) {
       applyStuck(false)
-      return
+      return () => {
+        applyStuckRef.current = null
+      }
     }
     const sentinel = sentinelRef.current
+    const area = areaRef.current
     const titleElement = titleRef.current
-    const scroller = findScrollContainer(areaRef.current)
-    if (!sentinel || !scroller || !titleElement) {
+    const scroller = findScrollContainer(area)
+    if (!sentinel || !area || !scroller || !titleElement) {
       applyStuck(false)
-      return
+      return () => {
+        applyStuckRef.current = null
+      }
     }
     const inset = Number.parseFloat(getComputedStyle(titleElement).top) || 0
     activeScroller = scroller
@@ -639,8 +928,9 @@ export const ReplyArea = memo(function ReplyArea({
     if ((!hasChatBg || inset <= 0) && titleElement.style.opacity) {
       titleElement.style.removeProperty('opacity')
     }
-    const unobserve = observeStickySentinel(scroller, inset, sentinel, applyStuck)
+    const unobserve = observeStickySentinel(scroller, inset, sentinel, area, applyStuck)
     return () => {
+      applyStuckRef.current = null
       unobserve()
       detachExitFade()
       if (titleElement.style.opacity) {
@@ -661,7 +951,7 @@ export const ReplyArea = memo(function ReplyArea({
       return
     }
     userInteractedRef.current = true
-    applyMode(isExpanded ? 'collapsed' : 'expanded', true)
+    applyMode(isExpanded ? 'collapsed' : 'expanded', true, true)
   }
 
   const handlePreviewClick = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -680,7 +970,7 @@ export const ReplyArea = memo(function ReplyArea({
       return
     }
     userInteractedRef.current = true
-    applyMode('expanded', true)
+    applyMode('expanded', true, true)
   }
 
   return (

@@ -38,6 +38,7 @@ import { showToast } from '../components/base/toastState.js'
 import { isEphemeralStorage } from '../services/chat/db.js'
 import { onUploadNotice } from '../services/attachments.js'
 import { bindSnapshotRefresh } from '../services/chat/snapshot/service.js'
+import { bindAutoBackup } from '../services/chat/autoBackup.js'
 import { Button } from '../components/base/Button.js'
 import { stopReadAloud } from '../services/speech/readAloud.js'
 import { CollapsedSider } from '../components/sider/CollapsedSider.js'
@@ -114,6 +115,7 @@ export const App = () => {
   useEffect(() => onUploadNotice(showToast), [])
   useEffect(bindChatPersistence, [])
   useEffect(bindSnapshotRefresh, [])
+  useEffect(bindAutoBackup, [])
   useEffect(() => {
     if (snapshotRestoreCount) {
       setLiveCall(null)
@@ -342,6 +344,7 @@ export const App = () => {
                     session={session}
                     streaming={streaming}
                     siderCollapsed={siderCollapsed}
+                    bgParallaxRef={chatBgParallaxRef}
                     onStartCall={openLiveCall}
                   />
                 ) : (

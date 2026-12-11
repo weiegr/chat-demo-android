@@ -7,6 +7,7 @@ import {
   hasPersistentStorage,
   readPortableRevision,
   reportStorageError,
+  markBackupChanged,
   setPortableRevision,
   type ChatDB,
   type SnapshotMeta,
@@ -285,6 +286,9 @@ export const writePortablePreference = (key: PortableKey, value: string | null):
                 : value
             const values = withPreference(current, key, selected)
             await store.put({ id: 'preferences', values })
+            if ((current[key] ?? null) !== selected) {
+              await markBackupChanged(tx)
+            }
             return values
           } catch (error) {
             abortTransaction(tx)
@@ -343,6 +347,7 @@ export const writePortableMedia = (change: PortableMediaChange, revision: number
                 selected = record.id
               }
             }
+            await markBackupChanged(tx)
             if (selected === undefined) {
               return undefined
             }
