@@ -4,6 +4,7 @@ declare const styles: {
   readonly inputSlot: string
   readonly inputParallax: string
   readonly modeSwitchParallax: string
+  readonly modeHints: string
   readonly hero: string
   readonly heroInner: string
   readonly heroAnimating: string

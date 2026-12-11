@@ -152,6 +152,21 @@ export const imageGatewayMode = (
 ): ImageConnectionMode =>
   settings.modes[provider] ?? (settings.gateways[provider] ? 'gateway' : 'official')
 
+export const resolveActiveGateways = (settings: GatewaySettings) => {
+  const providers = BUILTIN_IMAGE_PROVIDERS.filter(
+    (provider) => settings.gateways[provider] && imageGatewayMode(provider, settings) === 'gateway'
+  )
+  const { defaultProvider } = settings
+  // 唯一启用的网关可直接使用，多个网关才需要指定默认值。
+  const preferred =
+    defaultProvider && providers.includes(defaultProvider)
+      ? defaultProvider
+      : providers.length === 1
+        ? providers[0]
+        : null
+  return { providers, preferred }
+}
+
 /** 只记录与推导值不同的连接方式，避免把界面状态写进网关配置。 */
 const serializeSettings = (settings: GatewaySettings): string | null => {
   const modes: GatewaySettings['modes'] = {}

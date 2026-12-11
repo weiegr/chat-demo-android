@@ -73,6 +73,7 @@ import { ChatModeToggles } from './ChatModeToggles.js'
 import { notifyAttachMotion, readElementTranslateY } from './attachMotion.js'
 import { ChatTextarea } from './ChatTextarea.js'
 import { DraftAttachments } from './DraftAttachments.js'
+import { SlashCommands } from './SlashCommands.js'
 import { useAudioInput } from './useAudioInput.js'
 import { useVoiceInput } from './useVoiceInput.js'
 import { useVideoInput } from './useVideoInput.js'
@@ -1438,19 +1439,13 @@ const Input = ({
   const handleTextareaSend = useCallback(() => sendRef.current(), [])
   const focusHandlerRef = useRef<() => void>(() => {})
   focusHandlerRef.current = () => {
-    if (onParallaxPauseChange) {
-      setInputFocused(true)
-    }
+    setInputFocused(true)
     if (isMobile && (attachMenuOpen || attachPhaseRef.current !== 'closed')) {
       dismissAttachToKeyboard()
     }
   }
   const handleTextareaFocus = useCallback(() => focusHandlerRef.current(), [])
-  const handleTextareaBlur = useCallback(() => {
-    if (onParallaxPauseChange) {
-      setInputFocused(false)
-    }
-  }, [onParallaxPauseChange])
+  const handleTextareaBlur = useCallback(() => setInputFocused(false), [])
   const pasteHandlerRef = useRef<(event: ClipboardEvent<HTMLTextAreaElement>) => void>(() => {})
   pasteHandlerRef.current = (event) => {
     const files = Array.from(event.clipboardData.files)
@@ -1540,6 +1535,14 @@ const Input = ({
       data-composer-shell="true"
       className={clsx(styles.root, activeEdit && styles.rootEditing)}
     >
+      {inputFocused && !voiceActive && !importingHistory && !attachMenuOpen && !desktopAttachMenuOpen ? (
+        <SlashCommands
+          draftKey={draftKey}
+          mode={activeMode}
+          inputRef={textareaRef}
+          isSession={sessionId !== null}
+        />
+      ) : null}
       <div
         className={clsx(
           styles.wrapper,

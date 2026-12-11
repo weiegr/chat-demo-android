@@ -11,7 +11,7 @@ import {
 } from './models.js'
 import { requestsPixelImage } from './pixelPrompt.js'
 
-const COMMAND = /^\/生成图片(?=\s|$)/u
+const COMMAND = /^\/(?:生成图片|(?:generate-)?image)(?=\s|$)/iu
 const FIELD_VALUE = '`?([^\\s`<>"“”，。；、,;]+)`?'
 const URL_VALUE = '`?(https?://[^\\s`<>"“”，。；、,;]+)`?'
 const BASE_URL_FIELD = new RegExp(

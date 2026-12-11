@@ -1,6 +1,15 @@
 declare const styles: {
   readonly root: string
   readonly rootEditing: string
+  readonly commandPanel: string
+  readonly commandPanelFloating: string
+  readonly commandPanelVisible: string
+  readonly commandFrost: string
+  readonly commandSlotClip: string
+  readonly commandList: string
+  readonly commandOption: string
+  readonly commandOptionDisabled: string
+  readonly commandHint: string
   readonly wrapper: string
   readonly session: string
   readonly home: string

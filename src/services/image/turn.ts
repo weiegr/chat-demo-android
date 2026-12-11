@@ -3,12 +3,11 @@ import { throwIfAborted, waitForAbortable } from '../../utils/abort.js'
 import { ApiError } from '../api/client.js'
 import { getAudioSpectrogramIds } from '../audio/metadata.js'
 import type { CloudGeneratedImage, Message, UserMessage } from '../chat/types.js'
-import { imageGatewayMode, initializeImageGateway, useImageGateway } from './gateway.js'
+import { initializeImageGateway, resolveActiveGateways, useImageGateway } from './gateway.js'
 import { generateImage, type ImageReference } from './generate.js'
 import { configuredImageKeys, initializeImageKeys } from './keys.js'
 import {
   availableImageProviders,
-  BUILTIN_IMAGE_PROVIDERS,
   IMAGE_MODELS,
   IMAGE_PROVIDER_LABELS,
   imageExtension,
@@ -62,21 +61,6 @@ const chooseGateway = (
     return defaultProvider
   }
   throw new ApiError('protocol', { key: 'imageGatewayAmbiguous' })
-}
-
-const resolveActiveGateways = (settings: ReturnType<typeof useImageGateway.getState>) => {
-  const providers = BUILTIN_IMAGE_PROVIDERS.filter(
-    (provider) => settings.gateways[provider] && imageGatewayMode(provider, settings) === 'gateway'
-  )
-  const { defaultProvider } = settings
-  // 唯一启用的网关可直接使用，多个网关才需要指定默认值。
-  const preferred =
-    defaultProvider && providers.includes(defaultProvider)
-      ? defaultProvider
-      : providers.length === 1
-        ? providers[0]
-        : null
-  return { providers, preferred }
 }
 
 export const runImageTurn = async ({

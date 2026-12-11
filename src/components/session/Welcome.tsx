@@ -1,6 +1,6 @@
 import clsx from 'clsx'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MutableRefObject } from 'react'
-import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
+import { bindImeSettledVar, getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
@@ -286,10 +286,10 @@ export const Welcome = ({
     }
 
     const cacheMaxHeroLift = () => {
-      // 附件面板展开或向键盘收拢期间 hero 已被临时顶高，保持自然态上移余量，避免截断或收起首帧回跳
+      // 附件或命令面板展开时 hero 已被临时顶高，保持自然态上移余量。
       if (
         inputSlot.querySelector(
-          '[data-open="true"], [data-attach-closing="true"], [aria-hidden="true"][style*="height"]'
+          '[data-slash-commands], [data-open="true"], [data-attach-closing="true"], [aria-hidden="true"][style*="height"]'
         ) &&
         maxHeroLiftRef.current > 0
       ) {
@@ -583,6 +583,13 @@ export const Welcome = ({
   // 原生键盘位置同步后，再平滑过渡输入框位置。
   useLayoutEffect(() => runComposerTransition(containerRef.current, 'welcome').cleanup, [])
 
+  useLayoutEffect(() => {
+    if (!isMobile) {
+      return
+    }
+    return bindImeSettledVar(containerRef.current)
+  }, [isMobile])
+
   // 测量视口及三条提示语的实际宽度与最大高度，仅在布局/语言变动时执行，拖拽期间零布局读取
   useLayoutEffect(() => {
     const stage = modeHintsEnabled ? hintStageRef.current : null
@@ -701,7 +708,16 @@ export const Welcome = ({
               ))}
             </div>
 
-            <div ref={modeSwitchParallaxRef} className={styles.modeSwitchParallax}>
+            <div
+              ref={modeSwitchParallaxRef}
+              className={styles.modeSwitchParallax}
+              onMouseDown={(event) => {
+                // 保持输入焦点，避免在 click 前收起命令列表导致模式按钮移位。
+                if (inputSlotRef.current?.querySelector('[data-slash-commands]')) {
+                  event.preventDefault()
+                }
+              }}
+            >
               <ModeSwitch
                 mode={chatMode}
                 onMotionFrame={handleMotionFrame}
@@ -714,6 +730,7 @@ export const Welcome = ({
               <div
                 ref={modeHintParallaxRef}
                 className={clsx(
+                  styles.modeHints,
                   modeSwitchStyles.modeHintViewport,
                   modeMotionActive && modeSwitchStyles.modeHintViewportAnimating
                 )}
