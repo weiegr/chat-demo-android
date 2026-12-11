@@ -130,6 +130,7 @@ export const buildRpPrompt = ({
       omitServerTools: true,
       omitLatestReminder: pro,
       useOcrForVisual: pro,
+      useMediaDescriptions: true,
       previewPendingFiles: preview ? { textIds: pendingTextIds, crossModel: true } : undefined,
       onContextRound: (reply, end, reminder) => rounds.push({ reply, end, reminder }),
     }

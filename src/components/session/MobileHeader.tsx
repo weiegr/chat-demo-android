@@ -5,7 +5,6 @@ import { newChat, useChatStore } from '../../services/chat/store.js'
 import type { Session } from '../../services/chat/types.js'
 import { canUploadVideo, useSettings, type ChatMode } from '../../services/settings.js'
 import { IconButton } from '../base/IconButton.js'
-import { showToast } from '../base/toastState.js'
 import { openMobileSider, closeMobileSider, useMobileSider } from '../sider/mobileSiderState.js'
 import { getChatModeMeta } from './chatModeMeta.js'
 import { SessionMemoryButton } from './SessionMemoryButton.js'
@@ -19,6 +18,8 @@ export const MobileHeader = ({
   mode,
   onTakePhoto,
   onTitleClick,
+  onModeClick,
+  modeSwitchDisabled = false,
   memorySession,
   parallaxRef,
 }: {
@@ -26,6 +27,8 @@ export const MobileHeader = ({
   mode?: ChatMode
   onTakePhoto?: () => void
   onTitleClick?: () => void
+  onModeClick?: () => void
+  modeSwitchDisabled?: boolean
   memorySession?: Session | null
   parallaxRef?: MutableRefObject<HTMLDivElement | null>
 }) => {
@@ -68,9 +71,9 @@ export const MobileHeader = ({
             <button
               type="button"
               className={styles.modeBadge}
-              onClick={() =>
-                showToast({ key: 'chatModeSwitchInNewSessionHint' }, { placement: 'center' })
-              }
+              onClick={onModeClick}
+              disabled={!onModeClick || modeSwitchDisabled}
+              aria-haspopup="dialog"
             >
               <span className={styles.modeIcon} aria-hidden="true">
                 {modeMeta.icon}

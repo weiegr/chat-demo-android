@@ -13,6 +13,7 @@ import {
   getMemoryMessages,
   getMemoryRounds,
   isMemorySession,
+  isMemorySourceSession,
   isMemorySourceAllowed,
   type MemoryProfile,
   type MemorySource,
@@ -166,7 +167,7 @@ export const readMemorySessions = async (
               return null
             }
             const session = await tx.objectStore('sessions').get(id)
-            return session && isMemorySession(session) ? { session, source } : null
+            return session && isMemorySourceSession(session) ? { session, source } : null
           })
         )
       : []
@@ -184,14 +185,29 @@ export async function* readMemorySessionBatches(profile: MemoryProfile) {
 export const nextMemorySource = async () => {
   const database = await getDB()
   if (await hasPersistentStorage()) {
-    const tx = database.transaction('memorySources', 'readonly')
-    const source = (await tx.store.index('dueAt').openCursor())?.value
+    const tx = database.transaction(['memorySources', 'sessions'], 'readonly')
+    const sessions = tx.objectStore('sessions')
+    let source: MemorySource | undefined
+    for await (const cursor of tx.objectStore('memorySources').index('dueAt').iterate()) {
+      const session = await sessions.get(cursor.value.id)
+      if (session && isMemorySession(session)) {
+        source = cursor.value
+        break
+      }
+    }
     await tx.done
     return source
   }
-  return (await database.getAll('memorySources'))
+  const sources = (await database.getAll('memorySources'))
     .filter(({ dueAt }) => dueAt !== undefined)
-    .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0))[0]
+    .sort((a, b) => (a.dueAt ?? 0) - (b.dueAt ?? 0))
+  for (const source of sources) {
+    const session = await database.get('sessions', source.id)
+    if (session && isMemorySession(session)) {
+      return source
+    }
+  }
+  return undefined
 }
 
 export const hasPausedMemoryWork = async (profile: MemoryProfile): Promise<boolean> => {
@@ -315,6 +331,7 @@ export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = 
           ])
           const authorized =
             source && isMemorySourceAllowed(profile, source) && source.publicId === publicId
+          const pausedByMode = Boolean(session && isMemorySourceSession(session) && !isMemorySession(session))
           valid = Boolean(authorized && session && isMemorySession(session))
           if (authorized && source && session && valid) {
             const rounds = getMemoryRounds(session)
@@ -345,7 +362,7 @@ export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = 
                 ? { dueAt: failure ? Date.now() + 60_000 : source.dueAt, attempts }
                 : { dueAt: undefined, attempts }),
             })
-          } else if (authorized && source) {
+          } else if (authorized && source && !pausedByMode) {
             await sources.put({ ...source, dueAt: undefined, pending: [] })
           }
         }
@@ -364,7 +381,7 @@ export const finishMemoryWork = async (claim: MemoryClaim, result: WorkResult = 
               source.publicId !== item.publicId ||
               !isMemorySourceAllowed(profile, source) ||
               !session ||
-              !isMemorySession(session)
+              !isMemorySourceSession(session)
             ) {
               valid = false
               break

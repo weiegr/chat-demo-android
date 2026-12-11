@@ -12,6 +12,7 @@ import type {
 import { audioContextText, getAudioSpectrogramIds } from '../audio/metadata.js'
 import { omitDisplayOnlyMath } from '../markdown/displayOnlyMath.js'
 import { isTextAttachment } from './inlineFiles.js'
+import { getMediaText } from './mediaDescriptions.js'
 import type {
   AssistantMessage,
   ClientToolUseBlock,
@@ -278,6 +279,7 @@ type UserParamOptions = {
   useOcrForVisual?: boolean
   includeVideo?: boolean
   includeAudio?: boolean
+  useMediaDescriptions?: boolean
   /** 仅用于 RP 上下文圆环预览估算，真实 API 请求绝不传入 */
   previewPendingFiles?: PreviewPendingFilesOptions
   /** 置于正文最前的注入文本（旁路搜索结果），与内联附件、正文按空行连接 */
@@ -292,7 +294,7 @@ type UserParamOptions = {
  *   改为拼入经 DeepSeek OCR 接口识别出的纯文本。
  */
 const toUserParam = (
-  { content, files, video }: UserMessage,
+  user: UserMessage,
   {
     texts,
     ocrTexts,
@@ -301,10 +303,13 @@ const toUserParam = (
     useOcrForVisual = false,
     includeVideo,
     includeAudio,
+    useMediaDescriptions,
     previewPendingFiles,
     prepend,
   }: UserParamOptions
 ): { message: UserMessageParam; hasVideo: boolean } => {
+  const { content, files, video } = user
+  const media = useMediaDescriptions ? getMediaText(user) : undefined
   const spectrogramIds = getAudioSpectrogramIds(files)
   const isInlinedText = (file: FileAttachment) =>
     isTextAttachment(file) && (strictInline || texts?.has(file.id))
@@ -315,7 +320,9 @@ const toUserParam = (
   const videoSource = includeVideo ? video : undefined
   const frameIds = new Set(videoSource?.frameIds)
   const regularRequestFiles = requestFiles.filter(
-    (file) => !file.audio && !frameIds.has(file.id) && !spectrogramIds.has(file.id)
+    (file) =>
+      !file.audio && !frameIds.has(file.id) && !spectrogramIds.has(file.id) &&
+      !media?.replaced.has(file.id)
   )
   const blocks: (FileBlockParam | InlineImageBlockParam | TextBlockParam)[] = toFileBlocks(
     regularRequestFiles,
@@ -366,6 +373,9 @@ const toUserParam = (
     }
   }
   const inline = files.flatMap((file) => {
+    if (media?.replaced.has(file.id) && video?.frameIds.includes(file.id)) {
+      return []
+    }
     if (isInlinedText(file)) {
       const text = texts?.get(file.id)
       if (text === undefined && previewPendingFiles?.textIds?.has(file.id)) {
@@ -383,6 +393,9 @@ const toUserParam = (
     }
     if (isInlinedOcr(file)) {
       const ocr = ocrTexts?.get(file.id) ?? file.ocrText
+      if (!ocr?.trim() && media?.replaced.has(file.id)) {
+        return []
+      }
       const kindLabel = file.isImage ? '图片' : '文档'
       if (ocr === undefined) {
         if (
@@ -405,7 +418,7 @@ const toUserParam = (
     }
     return []
   })
-  const merged = [prepend ?? '', ...inline, content].filter(Boolean).join('\n\n')
+  const merged = [prepend ?? '', ...inline, ...(media?.text ?? []), content].filter(Boolean).join('\n\n')
   const hasBlocks = blocks.length > 0
   if (hasBlocks && merged) {
     blocks.push({ type: 'text', text: merged })
@@ -625,6 +638,7 @@ export const toRequestMessages = (
     useOcrForVisual?: boolean
     includeVideo?: boolean
     includeAudio?: boolean
+    useMediaDescriptions?: boolean
     previewPendingFiles?: Omit<PreviewPendingFilesOptions, 'currentQuestion'>
     onContextRound?: (reply: AssistantMessage, end: number, reminder?: string) => void
     /** 旁路搜索注入文本，仅置于本轮提问最前（历史轮搜索块不进请求） */
@@ -639,6 +653,7 @@ export const toRequestMessages = (
   const useOcrForVisual = options?.useOcrForVisual ?? false
   const includeVideo = options?.includeVideo ?? false
   const includeAudio = options?.includeAudio ?? false
+  const useMediaDescriptions = options?.useMediaDescriptions ?? false
   const previewPendingFiles = options?.previewPendingFiles
   const messages: MessageParam[] = []
   let hasVideoContext = false
@@ -696,7 +711,8 @@ export const toRequestMessages = (
       !hasOcr &&
       !hasPreviewFile &&
       !(includeAudio && user.files.some((file) => file.audio)) &&
-      !(includeVideo && user.video?.transcript?.trim())
+      !(includeVideo && user.video?.transcript?.trim()) &&
+      !(useMediaDescriptions && getMediaText(user).text.length > 0)
     ) {
       options?.onContextRound?.(reply, messages.length, previousReminder)
       continue
@@ -716,6 +732,7 @@ export const toRequestMessages = (
       useOcrForVisual,
       includeVideo,
       includeAudio,
+      useMediaDescriptions,
       previewPendingFiles: previewPendingFiles
         ? { ...previewPendingFiles, currentQuestion: false }
         : undefined,
@@ -744,6 +761,7 @@ export const toRequestMessages = (
       useOcrForVisual,
       includeVideo,
       includeAudio,
+      useMediaDescriptions,
       previewPendingFiles: previewPendingFiles
         ? { ...previewPendingFiles, currentQuestion: true }
         : undefined,

@@ -12,10 +12,10 @@ import { canContinueReply } from '../../services/chat/reply.js'
 import {
   continueReply,
   regenerateReply,
-  setSessionMode,
+  switchSessionMode,
   useChatStore,
 } from '../../services/chat/store.js'
-import { setChatMode, useSettings } from '../../services/settings.js'
+import { useSettings } from '../../services/settings.js'
 import { stopReadAloud } from '../../services/speech/readAloud.js'
 import {
   IMAGE_GENERATION_TOOL,
@@ -63,7 +63,9 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
   onSelectVersion: SelectMessageVersion
 }) {
   const t = useTranslate()
-  const busy = useChatStore((state) => Object.hasOwn(state.streaming, sessionId))
+  const busy = useChatStore((state) =>
+    Object.hasOwn(state.streaming, sessionId) || Object.hasOwn(state.modeSwitching, sessionId)
+  )
   return (
     <div className={styles.bottom}>
       <BranchSwitcher versions={versions} disabled={busy} onSelect={onSelectVersion} />
@@ -299,13 +301,12 @@ export const AssistantMessage = memo(function AssistantMessage({
                   type="button"
                   className={styles.noticeAction}
                   onClick={() => {
-                    if (useChatStore.getState().streaming[sessionId]) {
-                      return
-                    }
-                    setSessionMode(sessionId, 'rp')
-                    setChatMode('rp')
                     stopReadAloud()
-                    regenerateReply(sessionId, message.id)
+                    void switchSessionMode(sessionId, 'rp').then((switched) => {
+                      if (switched) {
+                        regenerateReply(sessionId, message.id)
+                      }
+                    })
                   }}
                 >
                   {t('switchToRpModeAction')}

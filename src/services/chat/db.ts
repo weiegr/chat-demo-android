@@ -7,7 +7,7 @@ import { createMemoryDB } from './memoryDB.js'
 import {
   defaultMemorySource,
   emptyMemoryProfile,
-  isMemorySession,
+  isMemorySourceSession,
   MEMORY_IDLE_MS,
   type MemoryProfile,
   type MemorySource,
@@ -457,7 +457,7 @@ export const saveSession = async (
   const revision = getPortableRevision()
   const summary = storedSummary(session)
   const managesMemory =
-    __BETA__ && (memoryTurn !== undefined || initiallyExcluded) && isMemorySession(session)
+    __BETA__ && (memoryTurn !== undefined || initiallyExcluded) && isMemorySourceSession(session)
   const stores = ['sessions', 'sessionSummaries', 'files', 'snapshotMeta'] as const
   const tx = (await getDB()).transaction(
     managesMemory ? ([...stores, 'globalMemory', 'memorySources'] as const) : stores,
@@ -749,7 +749,7 @@ export const commitStaging = async (
     summaries.push(toSessionSummary(summary))
     await sessions.put(session)
     await summaryStore.put(summary)
-    if (__BETA__ && memoryRestore && isMemorySession(session)) {
+    if (__BETA__ && memoryRestore && isMemorySourceSession(session)) {
       await sources.put({
         ...defaultMemorySource(session.id),
         ...memoryRestore,

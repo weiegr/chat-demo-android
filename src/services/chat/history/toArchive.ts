@@ -54,6 +54,7 @@ const userFragments = (message: UserMessage, exportOriginal: ExportOriginal): Fr
       width: null,
       height: null,
       ...(file.ocrText !== undefined ? { ocr_text: file.ocrText } : {}),
+      ...(file.description && { api_demo_description: file.description }),
       ...(file.audio && { api_demo_audio: { ...file.audio, mimeType: file.mimeType } }),
     }
   })
@@ -365,6 +366,8 @@ export const toSessionFile = (
       status: message.role === 'user' ? 'FINISHED' : replyStatus(message),
       thinking_enabled: reply?.thinking ?? false,
       search_enabled: reply?.search ?? false,
+      ...(message.mode && { api_demo_mode: message.mode }),
+      ...(reply?.model && { api_demo_model: reply.model }),
       accumulated_token_usage: message.role === 'user' ? 0 : contextTokens(message),
       inserted_at: insertedAt,
       fragments:
@@ -398,6 +401,9 @@ export const toSessionFile = (
     title: session.title || null,
     pinned: session.pinned === true,
     ...(session.mode ? { mode: session.mode } : {}),
+    ...(session.initialMode && { api_demo_initial_mode: session.initialMode }),
+    ...(session.rpModel && { api_demo_rp_model: session.rpModel }),
+    ...(session.modeSettings && { api_demo_mode_settings: session.modeSettings }),
     ...(session.origin ? { origin: session.origin } : {}),
     ...(session.origin === 'live' &&
       session.liveMemory && {

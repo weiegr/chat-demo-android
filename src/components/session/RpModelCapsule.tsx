@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate, type TranslationKey } from '../../i18n/index.js'
 import type { ChatModel } from '../../services/api/types.js'
-import { useChatStore } from '../../services/chat/store.js'
+import { switchSessionMode, useChatStore } from '../../services/chat/store.js'
 import { setRpModel, useSettings } from '../../services/settings.js'
 import { Modal } from '../base/Modal.js'
 import { usePresence } from '../base/usePresence.js'
@@ -20,10 +20,12 @@ const ModelPicker = ({
   model,
   visible,
   onClose,
+  onSelect,
 }: {
   model: ChatModel
   visible: boolean
   onClose: () => void
+  onSelect: (model: ChatModel) => void
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
@@ -62,7 +64,7 @@ const ModelPicker = ({
         onClick={() => {
           const selected = modelOptions[liveIndexRef.current]?.value ?? model
           if (selected !== model) {
-            setRpModel(selected)
+            onSelect(selected)
           }
           onClose()
         }}
@@ -73,9 +75,20 @@ const ModelPicker = ({
   )
 }
 
-const ModelButton = ({ mobile, collapsed }: { mobile: boolean; collapsed: boolean }) => {
+const ModelButton = ({
+  mobile,
+  collapsed,
+  model,
+  sessionId,
+  disabled,
+}: {
+  mobile: boolean
+  collapsed: boolean
+  model: ChatModel
+  sessionId: string | null
+  disabled: boolean
+}) => {
   const t = useTranslate()
-  const model = useSettings((state) => state.rpModel)
   const [open, setOpen] = useState(false)
   const [pickerKey, setPickerKey] = useState(0)
   const presence = usePresence(open, 280)
@@ -89,6 +102,7 @@ const ModelButton = ({ mobile, collapsed }: { mobile: boolean; collapsed: boolea
         aria-label={`${t('settingsRpModel')}: ${label}`}
         aria-haspopup="dialog"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => {
           setPickerKey((key) => key + 1)
           setOpen(true)
@@ -102,13 +116,20 @@ const ModelButton = ({ mobile, collapsed }: { mobile: boolean; collapsed: boolea
           model={model}
           visible={presence.visible}
           onClose={() => setOpen(false)}
+          onSelect={(selected) => {
+            if (sessionId === null) {
+              setRpModel(selected)
+            } else {
+              void switchSessionMode(sessionId, 'rp', selected)
+            }
+          }}
         />
       ) : null}
     </>
   )
 }
 
-/** 新对话页和 RP 会话共用当前模型，发送时由聊天服务读取。 */
+/** 新对话使用默认模型，已有 RP 会话保留自己的模型。 */
 export const RpModelCapsule = ({
   mobile = false,
   collapsed = false,
@@ -118,12 +139,23 @@ export const RpModelCapsule = ({
 }) => {
   const ready = useChatStore((state) => state.ready)
   const activeId = useChatStore((state) => state.activeId)
-  const sessionMode = useChatStore((state) =>
-    state.activeId === null ? undefined : state.sessionCache[state.activeId]?.mode
+  const session = useChatStore((state) =>
+    state.activeId === null ? undefined : state.sessionCache[state.activeId]
+  )
+  const disabled = useChatStore((state) =>
+    state.importingHistory || (state.activeId !== null && Object.hasOwn(state.modeSwitching, state.activeId))
   )
   const draftMode = useSettings((state) => state.chatMode)
-  const mode = activeId === null ? draftMode : sessionMode
+  const defaultRpModel = useSettings((state) => state.rpModel)
+  const mode = activeId === null ? draftMode : session?.mode
   return ready && mode === 'rp' ? (
-    <ModelButton key={activeId ?? 'new'} mobile={mobile} collapsed={collapsed} />
+    <ModelButton
+      key={activeId ?? 'new'}
+      mobile={mobile}
+      collapsed={collapsed}
+      model={session?.rpModel ?? defaultRpModel}
+      sessionId={activeId}
+      disabled={disabled}
+    />
   ) : null
 }

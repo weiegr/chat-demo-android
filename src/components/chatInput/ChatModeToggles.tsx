@@ -1,15 +1,25 @@
 import clsx from 'clsx'
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslate } from '../../i18n/index.js'
+import { changeSessionModeSettings, useChatStore } from '../../services/chat/store.js'
 import { setSearch, setThinking, useSettings, type ChatMode } from '../../services/settings.js'
 import { IconGlobeLanguageOutline14, IconThinkOutline14 } from '../base/icons.js'
 import { Tooltip } from '../base/Tooltip.js'
 import styles from './ChatInput.module.css'
 
-export const ChatModeToggles = memo(function ChatModeToggles({ mode }: { mode: ChatMode }) {
+export const ChatModeToggles = memo(function ChatModeToggles({
+  mode,
+  sessionId = null,
+  disabled = false,
+}: { mode: ChatMode; sessionId?: string | null; disabled?: boolean }) {
   const t = useTranslate()
-  const thinking = useSettings((state) => state.thinking)
-  const search = useSettings((state) => state.search)
+  const defaultThinking = useSettings((state) => state.thinking)
+  const defaultSearch = useSettings((state) => state.search)
+  const options = useChatStore((state) =>
+    sessionId === null ? undefined : state.sessionCache[sessionId]?.modeSettings?.[mode]
+  )
+  const thinking = options?.thinking ?? defaultThinking
+  const search = options?.search ?? defaultSearch
   const togglesRef = useRef<HTMLDivElement>(null)
   const searchSlotRef = useRef<HTMLDivElement>(null)
   const showSearch = mode !== 'rp'
@@ -60,9 +70,16 @@ export const ChatModeToggles = memo(function ChatModeToggles({ mode }: { mode: C
           className={clsx(styles.toggle, thinking && styles.selected)}
           aria-label={t('thinkingSwitch')}
           aria-pressed={thinking}
+          disabled={disabled}
           // 保持焦点，避免切换开关时收起输入法。
           onMouseDown={(event) => event.preventDefault()}
-          onClick={() => setThinking(!thinking)}
+          onClick={() => {
+            if (sessionId !== null && options) {
+              changeSessionModeSettings(sessionId, mode, { thinking: !thinking })
+            } else {
+              setThinking(!thinking)
+            }
+          }}
         >
           <IconThinkOutline14 active={thinking} />
           <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
@@ -80,8 +97,15 @@ export const ChatModeToggles = memo(function ChatModeToggles({ mode }: { mode: C
               className={clsx(styles.toggle, search && styles.selected)}
               aria-label={activeSearchLabel}
               aria-pressed={search}
+              disabled={disabled}
               onMouseDown={(event) => event.preventDefault()}
-              onClick={() => setSearch(!search)}
+              onClick={() => {
+                if (sessionId !== null && options) {
+                  changeSessionModeSettings(sessionId, mode, { search: !search })
+                } else {
+                  setSearch(!search)
+                }
+              }}
             >
               <IconGlobeLanguageOutline14 active={search} />
               <span className={clsx(styles.toggleLabel, styles.searchLabelSwap)}>

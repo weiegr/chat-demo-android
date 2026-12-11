@@ -128,11 +128,11 @@ const audio = shape({
 })
 const file = shape(
   { id, serverId: nullable(id), name: string, size: count, isImage: boolean, mimeType: string },
-  { imageSizeChecked: boolean, ocrText: string, audio }
+  { imageSizeChecked: boolean, ocrText: string, description: string, audio }
 )
 const video = shape(
   { id, name: string, size: count, mimeType: string, frameIds: array(id) },
-  { transcript: string }
+  { transcript: string, description: string }
 )
 
 const writingLength = { target: positive, unit: oneOf('letters', 'characters', 'words') }
@@ -306,7 +306,9 @@ const block = (value: unknown) => {
 }
 
 const messageFields = { id, createdAt: finite }
-const branch = { parentId: nullable(id), selectedChildId: id }
+const chatMode = oneOf('fast', 'expert', 'rp')
+const chatModel = oneOf('deepseek-flash', 'deepseek-v4-pro')
+const branch = { parentId: nullable(id), selectedChildId: id, mode: chatMode }
 const userMessage = shape(
   { ...messageFields, role: oneOf('user'), content: string, files: array(file) },
   { ...branch, video, writingLength: nullable(shape(writingLength)), memoryConsent: consent }
@@ -359,7 +361,7 @@ const assistantMessage = shape(
   {
     ...messageFields,
     role: oneOf('assistant'),
-    model: nullable(oneOf('deepseek-flash', 'deepseek-v4-pro')),
+    model: nullable(chatModel),
     prefix: boolean,
     status: oneOf('pending', 'streaming', 'done', 'stopped', 'error'),
     blocks: array(block),
@@ -396,7 +398,14 @@ const session = shape(
   },
   {
     rootMessageId: nullable(id),
-    mode: oneOf('fast', 'expert', 'rp'),
+    mode: chatMode,
+    initialMode: chatMode,
+    rpModel: chatModel,
+    modeSettings: shape({}, {
+      fast: shape({ thinking: boolean, search: boolean }),
+      expert: shape({ thinking: boolean, search: boolean }),
+      rp: shape({ thinking: boolean, search: boolean }),
+    }),
     origin: oneOf('chat', 'live'),
     pinned: boolean,
     liveMemory: shape({ enabled: boolean }, { sourceId: id }),
@@ -425,15 +434,32 @@ export const portableSession = (session: Session): Session => {
 export const snapshot32Session = (session: Session): Session => {
   const saved = portableSession(session)
   delete saved.pinned
+  delete saved.initialMode
+  delete saved.rpModel
+  delete saved.modeSettings
   saved.messages = saved.messages.map((message) => {
-    if (message.role !== 'assistant' || !message.error?.localMessage) {
-      return message
+    const legacy = { ...message }
+    delete legacy.mode
+    if (legacy.role === 'user') {
+      legacy.files = legacy.files.map((file) => {
+        const copy = { ...file }
+        delete copy.description
+        return copy
+      })
+      if (legacy.video) {
+        legacy.video = { ...legacy.video }
+        delete legacy.video.description
+      }
+      return legacy
     }
-    const { localMessage, ...error } = message.error
+    if (!legacy.error?.localMessage) {
+      return legacy
+    }
+    const { localMessage, ...error } = legacy.error
     if (isTranslationKey(localMessage.key)) {
       error.message = translate(localMessage.key, localMessage.params) || error.message
     }
-    return { ...message, error }
+    return { ...legacy, error }
   })
   return saved
 }

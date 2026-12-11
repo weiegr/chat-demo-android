@@ -1,13 +1,14 @@
 import clsx from 'clsx'
-import { memo, useCallback, useLayoutEffect, useMemo, useRef } from 'react'
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import type { Session } from '../../services/chat/types.js'
-import { showToast } from '../base/toastState.js'
+import { cancelSessionModeSwitch, switchSessionMode, useChatStore } from '../../services/chat/store.js'
+import { Modal } from '../base/Modal.js'
 import { ChatInput } from '../chatInput/ChatInput.js'
 import { MessageList } from '../messages/MessageList.js'
 import { useUserEdit } from '../messages/userEditState.js'
-import { getChatModeMeta } from './chatModeMeta.js'
+import { CHAT_MODE_OPTIONS, getChatModeMeta } from './chatModeMeta.js'
 import { runComposerTransition } from './composerTransition.js'
 import { MobileHeader } from './MobileHeader.js'
 import { SessionMemoryButton } from './SessionMemoryButton.js'
@@ -28,6 +29,10 @@ export const SessionView = memo(function SessionView({
   const t = useTranslate()
   const isMobile = useIsMobile()
   const editing = useUserEdit((state) => state.active?.sessionId === session.id)
+  const switching = useChatStore((state) => Object.hasOwn(state.modeSwitching, session.id))
+  const importing = useChatStore((state) => state.importingHistory)
+  const [pickerSession, setPickerSession] = useState<string>()
+  const openModePicker = () => setPickerSession(session.id)
   const viewRef = useRef<HTMLDivElement>(null)
   const headerSlotRef = useRef<HTMLDivElement>(null)
   const cameraShortcutRef = useRef<(() => void) | null>(null)
@@ -66,6 +71,14 @@ export const SessionView = memo(function SessionView({
   const footer = useMemo(
     () => (
       <div className={clsx(styles.inputContainer, editing && styles.inputContainerEditing)}>
+        {switching ? (
+          <div className={styles.switchStatus}>
+            <span role="status">{t('chatModeSwitching')}</span>
+            <button type="button" onClick={() => cancelSessionModeSwitch(session.id)}>
+              {t('cancel')}
+            </button>
+          </div>
+        ) : null}
         <ChatInput
           sessionId={session.id}
           onStartCall={onStartCall}
@@ -73,7 +86,7 @@ export const SessionView = memo(function SessionView({
         />
       </div>
     ),
-    [session.id, editing, onStartCall]
+    [session.id, editing, onStartCall, switching, t]
   )
 
   return (
@@ -86,6 +99,8 @@ export const SessionView = memo(function SessionView({
             memorySession={session}
             onTakePhoto={takePhoto}
             onTitleClick={scrollToTop}
+            onModeClick={openModePicker}
+            modeSwitchDisabled={switching || importing}
           />
         ) : (
           <div className={styles.header}>
@@ -104,9 +119,9 @@ export const SessionView = memo(function SessionView({
               <button
                 type="button"
                 className={styles.modeBadge}
-                onClick={() =>
-                  showToast({ key: 'chatModeSwitchInNewSessionHint' }, { placement: 'center' })
-                }
+                onClick={openModePicker}
+                aria-haspopup="dialog"
+                disabled={switching || importing}
               >
                 <span className={styles.modeIcon} aria-hidden="true">
                   {modeMeta.icon}
@@ -126,6 +141,26 @@ export const SessionView = memo(function SessionView({
         scrollToTopRef={scrollToTopRef}
         footer={footer}
       />
+      {pickerSession === session.id && !importing ? (
+        <Modal title={t('chatModeLabel')} onClose={() => setPickerSession(undefined)} closable>
+          <div className={styles.modeOptions}>
+            {CHAT_MODE_OPTIONS.map(({ value, labelKey, icon }) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={value === mode}
+                onClick={() => {
+                  setPickerSession(undefined)
+                  void switchSessionMode(session.id, value)
+                }}
+              >
+                <span aria-hidden="true">{icon}</span>
+                {t(labelKey)}
+              </button>
+            ))}
+          </div>
+        </Modal>
+      ) : null}
     </div>
   )
 })

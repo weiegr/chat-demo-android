@@ -47,6 +47,7 @@ const toFile = (file: FileEntry): FileAttachment => ({
   // 图片身份来自归档；原件随后从 ZIP 读取后补充具体 MIME。
   mimeType: file.api_demo_audio?.mimeType ?? '',
   ...(file.ocr_text !== undefined ? { ocrText: file.ocr_text } : {}),
+  ...(file.api_demo_description && { description: file.api_demo_description }),
   ...(file.api_demo_audio && {
     audio: {
       spectrogramId: file.api_demo_audio.spectrogramId,
@@ -66,6 +67,7 @@ const toUser = (message: ChatMessage): UserMessage => {
   return {
     id: String(message.id),
     role: 'user',
+    ...(message.api_demo_mode && { mode: message.api_demo_mode }),
     createdAt: time(message.inserted_at),
     content: message.fragments
       .map((item) => (item.type === 'REQUEST' ? item.content : ''))
@@ -82,6 +84,7 @@ const toUser = (message: ChatMessage): UserMessage => {
         mimeType: video.mimeType,
         frameIds: video.frameIds,
         ...(video.transcript !== undefined && { transcript: video.transcript }),
+        ...(video.description && { description: video.description }),
       },
     }),
   }
@@ -346,7 +349,8 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
     id,
     role: 'assistant',
     createdAt: time(message.inserted_at),
-    model: null,
+    model: message.api_demo_model ?? null,
+    ...(message.api_demo_mode && { mode: message.api_demo_mode }),
     thinking: message.thinking_enabled,
     search: message.search_enabled,
     prefix: false,
@@ -419,6 +423,9 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
     updatedAt: time(file.updated_at),
     ...(file.pinned ? { pinned: true } : {}),
     ...(file.mode ? { mode: file.mode } : {}),
+    ...(file.api_demo_initial_mode && { initialMode: file.api_demo_initial_mode }),
+    ...(file.api_demo_rp_model && { rpModel: file.api_demo_rp_model }),
+    ...(file.api_demo_mode_settings && { modeSettings: file.api_demo_mode_settings }),
     ...(file.origin ? { origin: file.origin } : {}),
     ...(file.api_demo_live_memory && {
       liveMemory: {

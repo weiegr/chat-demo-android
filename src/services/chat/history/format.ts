@@ -1,7 +1,8 @@
 import type { ChatMode } from '../../settings.js'
+import type { ChatModel } from '../../api/types.js'
 import type { AudioAttachmentData } from '../../audio/metadata.js'
 import type { ImageGenerationTrace } from '../../image/trace.js'
-import type { VideoAttachment } from '../types.js'
+import type { Session, VideoAttachment } from '../types.js'
 import type { WritingLengthTarget } from '../writingLength.js'
 
 /**
@@ -37,6 +38,9 @@ export type SessionFile = {
   pinned: boolean
   /** 可选的会话对话模式（fast / expert / rp）；官方归档缺省时按快速模式处理 */
   mode?: ChatMode
+  api_demo_initial_mode?: ChatMode
+  api_demo_rp_model?: ChatModel
+  api_demo_mode_settings?: Session['modeSettings']
   origin?: 'chat' | 'live'
   /** API demo 可选的会话记忆状态，已整理的提问引用本归档重新编号后的消息。 */
   api_demo_memory?: { enabled: boolean; active: boolean; processed_user_message_ids?: number[] }
@@ -83,6 +87,8 @@ export type ChatMessage = {
   fragments: Fragment[]
   /** 剧情摘要涵盖当前助手消息所在的祖先路径。 */
   api_demo_rp_summary?: string
+  api_demo_mode?: ChatMode
+  api_demo_model?: ChatModel
   /** 兼容旧提问的手动配置，并保存助手通过验证的正文长度。 */
   api_demo_writing_length?: WritingLengthTarget | null
   /** 对话中本地生成的成品像素画。file_id 指向供其他软件读取的 PNG 附件。 */
@@ -206,6 +212,7 @@ export type FileEntry = {
   height: number | null
   /** 可选的 OCR 识别纯文本缓存（空串表示已识别但无文字）；官方归档缺省 */
   ocr_text?: string
+  api_demo_description?: string
   /** Beta 音频分析及其频谱图片关联，官方归档缺省。 */
   api_demo_audio?: AudioAttachmentData & { mimeType: string }
 }

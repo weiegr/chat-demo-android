@@ -58,7 +58,7 @@ const ActiveRpContextProgress = ({ children }: { children: ReactNode }) => {
   const rpModel = useSettings((state) => state.rpModel)
   const apiKey = useSettings((state) => state.apiKey)
   const system = useSettings((state) => state.rpSystemPrompt)
-  const model = (streaming && draft?.model) || rpModel
+  const model = (streaming && draft?.model) || session?.rpModel || rpModel
   const [limits, setLimits] = useState<{
     key: string | null
     model: typeof model

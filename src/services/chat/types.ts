@@ -33,6 +33,8 @@ export type FileAttachment = {
   mimeType: string
   /** 经 DeepSeek OCR 提取的纯文本缓存（空串表示已识别但无文字） */
   ocrText?: string
+  /** Flash 的媒体描述，用于纯文本上下文。 */
+  description?: string
   /** 音频原件只在本地播放，模型使用分析结果与配套频谱图片。 */
   audio?: AudioAttachmentData
 }
@@ -45,6 +47,7 @@ export type VideoAttachment = {
   mimeType: string
   frameIds: string[]
   transcript?: string
+  description?: string
 }
 
 /** 视频帧与音频频谱必须指向同一条消息中的独立图片附件。 */
@@ -83,6 +86,7 @@ export const hasValidMediaReferences = (
 
 /** 本地消息的分支关系；字段缺省时按线性消息列表处理。 */
 type MessageBranch = {
+  mode?: ChatMode
   parentId?: string | null
   /** 当前选中的下一条消息；切换版本时保留每条分支原有的选择。 */
   selectedChildId?: string
@@ -256,6 +260,8 @@ export type SessionMemoryState = {
   processed?: string[]
 }
 
+export type SessionModeSettings = { thinking: boolean; search: boolean }
+
 export type Session = {
   id: string
   title: string
@@ -263,6 +269,10 @@ export type Session = {
   updatedAt: number
   /** 对话模式：快速 / 专家 / RP；旧会话与导入会话缺省按快速模式处理。 */
   mode?: ChatMode
+  /** 首次切换前的模式，供未记录模式的旧消息使用。 */
+  initialMode?: ChatMode
+  rpModel?: ChatModel
+  modeSettings?: Partial<Record<ChatMode, SessionModeSettings>>
   /** 会话来源。旧归档可能缺失。 */
   origin?: 'chat' | 'live'
   pinned?: boolean

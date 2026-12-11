@@ -7,6 +7,7 @@ import {
   emptyMemoryProfile,
   getMemoryMessages,
   getMemoryRounds,
+  isMemorySession,
   MEMORY_INPUT_BYTES,
   MEMORY_OUTPUT_TOKENS,
   memoryReplyText,
@@ -105,6 +106,15 @@ export const noteMemoryActivity = (sessionId: string, active: boolean) => {
     if (getState().profile.enabled) {
       schedule()
     }
+  }
+}
+
+export const noteMemoryMode = (sessionId: string, active: boolean) => {
+  if (!active && autoSourceId === sessionId) {
+    autoController?.abort()
+  }
+  if (getState().profile.enabled) {
+    schedule()
   }
 }
 
@@ -459,7 +469,7 @@ const advanceQueue = async () => {
       const turns = current.pending?.slice(0, 8) ?? []
       const [entry] = await readMemorySessions([current.id], claim.profile.epoch)
       const rounds =
-        entry && entry.source.publicId === current.publicId
+        entry && isMemorySession(entry.session) && entry.source.publicId === current.publicId
           ? getMemoryRounds(entry.session)
           : new Map()
       const material = turns.flatMap((turn) => {

@@ -11,6 +11,7 @@ import {
   type ImageGenerationTrace,
 } from '../../image/trace.js'
 import { readRpSummary } from '../rpContext.js'
+import { readMediaDescription } from '../mediaDescriptions.js'
 import { readWritingLengthTarget } from '../writingLength.js'
 import { BackupError, fail } from './errors.js'
 import {
@@ -157,6 +158,7 @@ const audioFile = (value: unknown, name: string): NonNullable<FileEntry['api_dem
 const fileEntry: Read<FileEntry> = (value) => {
   const item = record(value)
   const name = string(item.file_name)
+  const description = readMediaDescription(item.api_demo_description)
   return {
     id: string(item.id),
     file_name: name,
@@ -168,6 +170,7 @@ const fileEntry: Read<FileEntry> = (value) => {
     width: nullable(count)(item.width),
     height: nullable(count)(item.height),
     ...(typeof item.ocr_text === 'string' ? { ocr_text: item.ocr_text } : {}),
+    ...(description && { api_demo_description: description }),
     ...(item.api_demo_audio !== undefined && {
       api_demo_audio: audioFile(item.api_demo_audio, name),
     }),
@@ -307,6 +310,11 @@ const readImageGeneration: Read<ImageGenerationTrace> = (value) => {
   }
 }
 
+const readMode = (value: unknown) =>
+  value === 'fast' || value === 'expert' || value === 'rp' ? value : undefined
+const readModel = (value: unknown) =>
+  value === 'deepseek-flash' || value === 'deepseek-v4-pro' ? value : undefined
+
 const message: Read<ChatMessage> = (value) => {
   const item = record(value)
   const role = oneOf('USER', 'ASSISTANT')(item.role)
@@ -317,6 +325,9 @@ const message: Read<ChatMessage> = (value) => {
       ? null
       : readWritingLengthTarget(item.api_demo_writing_length)
   const video = role === 'USER' && item.video !== undefined ? record(item.video) : null
+  const videoDescription = readMediaDescription(video?.description)
+  const mode = readMode(item.api_demo_mode)
+  const model = role === 'ASSISTANT' ? readModel(item.api_demo_model) : undefined
   const images =
     role === 'ASSISTANT' && item.api_demo_generated_images !== undefined
       ? list((value) => {
@@ -365,6 +376,8 @@ const message: Read<ChatMessage> = (value) => {
     )(item.status),
     thinking_enabled: boolean(item.thinking_enabled),
     search_enabled: boolean(item.search_enabled),
+    ...(mode && { api_demo_mode: mode }),
+    ...(model && { api_demo_model: model }),
     accumulated_token_usage: count(item.accumulated_token_usage),
     inserted_at: time(item.inserted_at),
     fragments: list(fragment)(item.fragments).filter((item): item is Fragment => item !== null),
@@ -383,6 +396,7 @@ const message: Read<ChatMessage> = (value) => {
         mimeType: string(video.mimeType),
         frameIds: list(string)(video.frameIds),
         ...(video.transcript !== undefined && { transcript: string(video.transcript) }),
+        ...(videoDescription && { description: videoDescription }),
         export_path: nullable(string)(video.export_path),
       },
     }),
@@ -420,6 +434,20 @@ export const readSessionIndex: Read<SessionIndexEntry[]> = list((value) => {
 
 export const readSessionFile: Read<SessionFile> = (value) => {
   const item = record(value)
+  const mode = readMode(item.mode)
+  const initialMode = readMode(item.api_demo_initial_mode)
+  const rpModel = readModel(item.api_demo_rp_model)
+  const modeSettings: SessionFile['api_demo_mode_settings'] =
+    item.api_demo_mode_settings === undefined ? undefined : {}
+  if (modeSettings) {
+    const fields = record(item.api_demo_mode_settings)
+    for (const key of ['fast', 'expert', 'rp'] as const) {
+      if (fields[key] !== undefined) {
+        const options = record(fields[key])
+        modeSettings[key] = { thinking: boolean(options.thinking), search: boolean(options.search) }
+      }
+    }
+  }
   const memory = item.api_demo_memory === undefined ? undefined : record(item.api_demo_memory)
   const liveMemory =
     item.origin === 'live' && item.api_demo_live_memory !== undefined
@@ -429,9 +457,10 @@ export const readSessionFile: Read<SessionFile> = (value) => {
     id: sessionId(item.id),
     title: nullable(string)(item.title),
     pinned: item.pinned === true,
-    ...(item.mode === 'fast' || item.mode === 'expert' || item.mode === 'rp'
-      ? { mode: item.mode }
-      : {}),
+    ...(mode && { mode }),
+    ...(initialMode && { api_demo_initial_mode: initialMode }),
+    ...(rpModel && { api_demo_rp_model: rpModel }),
+    ...(modeSettings && { api_demo_mode_settings: modeSettings }),
     ...(item.origin === 'chat' || item.origin === 'live' ? { origin: item.origin } : {}),
     ...(liveMemory && {
       api_demo_live_memory: {

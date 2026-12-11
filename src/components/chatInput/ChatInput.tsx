@@ -263,8 +263,11 @@ const Input = ({
   const sessionMode = useChatStore((state) =>
     sessionId !== null ? (state.sessionCache[sessionId]?.mode ?? 'fast') : null
   )
+  const sessionRpModel = useChatStore((state) =>
+    sessionId === null ? undefined : state.sessionCache[sessionId]?.rpModel
+  )
   const activeMode = sessionMode ?? globalMode
-  const activeModel = resolveModeModel(activeMode, rpModel)
+  const activeModel = resolveModeModel(activeMode, sessionRpModel ?? rpModel)
   const useOcrModel = activeModel === 'deepseek-v4-pro'
   const videoAllowed = useSettings((settings) => canUploadVideo(activeMode, settings))
   const videoAudioEnabled = useSettings((settings) => canTranscribeVideo(activeMode, settings))
@@ -299,6 +302,9 @@ const Input = ({
   )
   const streaming = useChatStore(
     (state) => sessionId !== null && Object.hasOwn(state.streaming, sessionId)
+  )
+  const switching = useChatStore(
+    (state) => sessionId !== null && Object.hasOwn(state.modeSwitching, sessionId)
   )
   const importingHistory = useChatStore((state) => state.importingHistory)
   const isMobile = useIsMobile()
@@ -1374,6 +1380,7 @@ const Input = ({
   const canSend =
     !importingHistory &&
     !streaming &&
+    !switching &&
     voice.status === 'idle' &&
     audio.status === null &&
     video.status === null &&
@@ -1406,9 +1413,11 @@ const Input = ({
   }
 
   const sendWithMedia = async (skipVideoDialogue = false) => {
+    const chat = useChatStore.getState()
     if (
-      useChatStore.getState().importingHistory ||
-      (sessionId !== null && Boolean(useChatStore.getState().streaming[sessionId])) ||
+      chat.importingHistory ||
+      (sessionId !== null && (Object.hasOwn(chat.streaming, sessionId) ||
+        Object.hasOwn(chat.modeSwitching, sessionId))) ||
       voice.status !== 'idle' ||
       audio.isProcessing() ||
       video.isProcessing()
@@ -1471,7 +1480,7 @@ const Input = ({
       }
     : null
   const callAction =
-    activeMode === 'fast' && activeEdit === null && onStartCall
+    activeMode === 'fast' && !switching && activeEdit === null && onStartCall
       ? {
           key: 'call',
           icon: <IconPhoneOutline20 />,
@@ -1656,7 +1665,7 @@ const Input = ({
           ) : null}
         </DraftTextarea>
         <div ref={controlsParallaxRef} className={styles.functionRow}>
-          <ChatModeToggles mode={activeMode} />
+          <ChatModeToggles mode={activeMode} sessionId={sessionId} disabled={switching} />
           <div className={styles.right}>
             {isMobile ? (
               <button

@@ -189,3 +189,45 @@
   z-index: auto;
   background: transparent;
 }
+.modeOptions {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.modeOptions button {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem;
+  color: inherit;
+  border: 1px solid currentColor;
+  border-radius: 0.75rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.modeOptions button[aria-pressed='true'] {
+  color: var(--dsw-alias-brand-text);
+}
+
+.modeOptions button span {
+  display: grid;
+  place-items: center;
+}
+
+.switchStatus {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.switchStatus button {
+  color: inherit;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  text-decoration: underline;
+}

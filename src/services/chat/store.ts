@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import { isLowRamDevice } from '../../app/perfTier.js'
 import { showToast } from '../../components/base/toastState.js'
 import { translate } from '../../i18n/index.js'
-import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
+import { getAbortReason, throwIfAborted, waitForAbortable, withAbortDeadline } from '../../utils/abort.js'
 import { getAttachmentImagePreview } from '../../utils/attachmentImagePreview.js'
 import { formatDate } from '../../utils/format.js'
 import { createId } from '../../utils/id.js'
@@ -46,6 +46,7 @@ import type {
   ChatModel,
   ClientToolDefinition,
   CreateMessageRequest,
+  FileBlockParam,
   InlineImageBlockParam,
   MessageParam,
   WebFetchToolResultBlock,
@@ -94,12 +95,15 @@ import {
 import { clearInlineFileCache, isTextAttachment, loadInlineTexts } from './inlineFiles.js'
 import { loadInlineImages } from './inlineImages.js'
 import { createLatestReminder } from './latestReminder.js'
+import { describeMedia, getMediaToDescribe } from './mediaDescriptions.js'
 import {
   captureMemoryRequest,
   noteMemoryActivity,
+  noteMemoryMode,
   prependGlobalMemory,
 } from './globalMemory.js'
 import {
+  isFastMemoryMessage,
   isMemoryReply,
   isMemorySession,
   type MemoryProfile,
@@ -143,6 +147,7 @@ import {
   type Message,
   type ReplyBlock,
   type Session,
+  type SessionModeSettings,
   type SessionSummary,
   type UserMessage,
 } from './types.js'
@@ -586,6 +591,7 @@ type ChatState = {
    */
   draftReplies: Record<string, AssistantMessage>
   rpCompacting: Record<string, string>
+  modeSwitching: Record<string, AbortController>
 }
 
 export const useChatStore = create<ChatState>(() => ({
@@ -602,6 +608,7 @@ export const useChatStore = create<ChatState>(() => ({
   streaming: {},
   draftReplies: {},
   rpCompacting: {},
+  modeSwitching: {},
 }))
 
 const { getState: get, setState: set } = useChatStore
@@ -621,11 +628,19 @@ const getStreamController = (id: string) => {
   return Object.hasOwn(streams, id) ? streams[id] : undefined
 }
 
+const getModeSwitchController = (id: string) => {
+  const switches = get().modeSwitching
+  return Object.hasOwn(switches, id) ? switches[id] : undefined
+}
+
+const isSessionBusy = (id: string) => Boolean(getStreamController(id) || getModeSwitchController(id))
+
 const sameSummary = (a: SessionSummary, b: SessionSummary) =>
   a.title === b.title &&
   a.createdAt === b.createdAt &&
   a.updatedAt === b.updatedAt &&
-  a.pinned === b.pinned
+  a.pinned === b.pinned &&
+  (!__BETA__ || ((a.mode ?? 'fast') === (b.mode ?? 'fast') && a.origin === b.origin))
 
 const sessionAccess = new Map<string, number>()
 const unsavedSessions = new Set<string>()
@@ -700,6 +715,7 @@ const trimSessionCache = () => {
       (id) =>
         id !== state.activeId &&
         !Object.hasOwn(state.streaming, id) &&
+        !Object.hasOwn(state.modeSwitching, id) &&
         !unsavedSessions.has(id) &&
         !deletingSessions.has(id)
     )
@@ -895,11 +911,15 @@ export const bindChatPersistence = () => {
 }
 
 /** 按当前模式与开关创建回复：RP 模式固定关闭搜索，模型按模式及 RP 模型设置确定。 */
-const createReply = (mode: ChatMode, model: ChatModel): AssistantMessage => {
-  const { thinking, search } = useSettings.getState()
+const createReply = (
+  mode: ChatMode,
+  model: ChatModel,
+  { thinking, search }: SessionModeSettings = useSettings.getState()
+): AssistantMessage => {
   return {
     id: createId(),
     role: 'assistant',
+    mode,
     createdAt: Date.now(),
     model,
     thinking,
@@ -1058,8 +1078,12 @@ export const ensureSessionLoaded = (id: string): Promise<void> => {
 }
 
 /** 等所有回复的收尾（落盘）完成 */
-const waitForIdle = (sessionId?: string) =>
-  new Promise<void>((resolve) => {
+const waitForIdle = (sessionId?: string, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(getAbortReason(signal))
+      return
+    }
     const isIdle = (state: ChatState) =>
       sessionId === undefined
         ? Object.keys(state.streaming).length === 0
@@ -1071,9 +1095,15 @@ const waitForIdle = (sessionId?: string) =>
     const unsubscribe = useChatStore.subscribe((state) => {
       if (isIdle(state)) {
         unsubscribe()
+        signal?.removeEventListener('abort', onAbort)
         resolve()
       }
     })
+    const onAbort = () => {
+      unsubscribe()
+      reject(signal && getAbortReason(signal))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
   })
 
 /**
@@ -1089,7 +1119,7 @@ const installHistory = async (
   }
   set({ importingHistory: true })
   try {
-    for (const controller of Object.values(get().streaming)) {
+    for (const controller of [...Object.values(get().streaming), ...Object.values(get().modeSwitching)]) {
       controller.abort()
     }
     // 先完成已经开始的列表操作，让替换失败后内存与数据库仍然一致。
@@ -1120,6 +1150,7 @@ const installHistory = async (
       draftMemoryEnabled: true,
       draftReplies: {},
       rpCompacting: {},
+      modeSwitching: {},
       snapshotRestoreCount: get().snapshotRestoreCount + Number(snapshot),
     })
     return summaries.length
@@ -1237,10 +1268,11 @@ const removeSessionsData = async (ids: ReadonlySet<string>): Promise<boolean> =>
   for (const id of ids) {
     deletingSessions.add(id)
     getStreamController(id)?.abort()
+    getModeSwitchController(id)?.abort()
   }
   try {
     // 等所选会话的流收尾，避免删除之后又被收尾保存写回来。
-    await Promise.all([...ids].map(waitForIdle))
+    await Promise.all([...ids].map((id) => waitForIdle(id)))
     if (epoch !== historyEpoch) {
       return false
     }
@@ -1294,13 +1326,99 @@ const removeSessionsData = async (ids: ReadonlySet<string>): Promise<boolean> =>
 
 export const stopReply = (sessionId: string) => getStreamController(sessionId)?.abort()
 
-/** 切换已有会话的对话模式（如在标准/专家模式遇单条 32K 限制时一键切至 RP 模式） */
-export const setSessionMode = (sessionId: string, mode: ChatMode) => {
-  if (get().importingHistory || deletingSessions.has(sessionId) || getStreamController(sessionId)) {
+export const cancelSessionModeSwitch = (sessionId: string) =>
+  getModeSwitchController(sessionId)?.abort()
+
+export const changeSessionModeSettings = (
+  sessionId: string,
+  mode: ChatMode,
+  change: Partial<SessionModeSettings>
+) => {
+  const session = getSession(sessionId)
+  const options = session?.modeSettings?.[mode]
+  if (!options || session.mode !== mode || get().importingHistory ||
+    deletingSessions.has(sessionId) || getModeSwitchController(sessionId)) {
     return
   }
-  updateSession(sessionId, (session) => (session.mode === mode ? session : { ...session, mode }))
+  updateSession(sessionId, (current) => ({
+    ...current,
+    modeSettings: { ...current.modeSettings, [mode]: { ...options, ...change } },
+  }))
   persist(sessionId)
+}
+
+export const switchSessionMode = async (
+  sessionId: string,
+  mode: ChatMode,
+  selectedRpModel?: ChatModel
+): Promise<boolean> => {
+  const before = getSession(sessionId)
+  if (!before || get().importingHistory || deletingSessions.has(sessionId) || getModeSwitchController(sessionId)) {
+    return false
+  }
+  const previousMode = before.mode ?? 'fast'
+  const previousRpModel = before.rpModel ?? useSettings.getState().rpModel
+  const rpModel = selectedRpModel ?? previousRpModel
+  if (mode === previousMode && (mode !== 'rp' || rpModel === previousRpModel)) {
+    return true
+  }
+
+  const controller = new AbortController()
+  const { signal } = controller
+  set((state) => ({ modeSwitching: { ...state.modeSwitching, [sessionId]: controller } }))
+  try {
+    await waitForIdle(sessionId, signal)
+    const active = getSession(sessionId)
+    if (!active || get().importingHistory || deletingSessions.has(sessionId)) {
+      return false
+    }
+    const path = getVisibleMessages(active)
+    const history = __BETA__ && mode === 'rp' ? getRpHistoryForFiles(path) : path
+    const media = mode === 'fast'
+      ? undefined
+      : await prepareMediaDescriptions(sessionId, history, signal)
+    throwIfAborted(signal)
+    const { thinking, search } = useSettings.getState()
+    const defaults = { thinking, search }
+    updateSession(sessionId, (session) => ({
+      ...session,
+      mode,
+      initialMode: session.initialMode ?? previousMode,
+      modeSettings: {
+        ...session.modeSettings,
+        [previousMode]: session.modeSettings?.[previousMode] ?? defaults,
+        [mode]: session.modeSettings?.[mode] ?? defaults,
+      },
+      ...((previousMode === 'rp' || mode === 'rp') && { rpModel }),
+    }))
+    if (__BETA__ && mode !== 'fast') {
+      noteMemoryMode(sessionId, false)
+    }
+    const saved = persist(sessionId)
+    if (saved) {
+      await trackHistoryMutation(saved)
+    }
+    if (__BETA__ && mode === 'fast' && !signal.aborted) {
+      noteMemoryMode(sessionId, true)
+    }
+    if (media?.incomplete && !signal.aborted && get().activeId === sessionId) {
+      showToast({ key: 'chatModeMediaIncomplete' })
+    }
+    return !signal.aborted
+  } catch {
+    if (!signal.aborted) {
+      showToast({ key: 'chatModeSwitchFailed' })
+    }
+    return false
+  } finally {
+    if (getModeSwitchController(sessionId) === controller) {
+      set((state) => ({
+        modeSwitching: Object.fromEntries(
+          Object.entries(state.modeSwitching).filter(([id]) => id !== sessionId)
+        ),
+      }))
+    }
+  }
 }
 
 const insertSession = (session: Session, activate: boolean) => {
@@ -1314,6 +1432,9 @@ const insertSession = (session: Session, activate: boolean) => {
 
 /** 为通话复制可用的纯文本轮次，首轮发送后再保存独立会话。 */
 export const createLiveSession = (sourceId: string | null): Session | null => {
+  if (sourceId !== null && getModeSwitchController(sourceId)) {
+    return null
+  }
   const { ready, importingHistory, activeId } = get()
   if (!ready || importingHistory || activeId !== sourceId) {
     return null
@@ -1473,12 +1594,13 @@ export const sendMessage = (
   let sessionId = targetSessionId
   if (
     sessionId !== null &&
-    (deletingSessions.has(sessionId) || getStreamController(sessionId) || !getSession(sessionId))
+    (deletingSessions.has(sessionId) || isSessionBusy(sessionId) || !getSession(sessionId))
   ) {
     return false
   }
   const mode = sessionId === null ? settings.chatMode : (getSession(sessionId)?.mode ?? 'fast')
-  const model = resolveModeModel(mode, settings.rpModel)
+  const rpModel = (sessionId === null ? undefined : getSession(sessionId)?.rpModel) ?? settings.rpModel
+  const model = resolveModeModel(mode, rpModel)
   const prepared = prepareQuestionDraft(targetSessionId, mode, model, videoTranscript)
   if (!prepared) {
     return false
@@ -1492,6 +1614,7 @@ export const sendMessage = (
       id: createId(),
       title: '',
       mode,
+      ...(mode === 'rp' && { rpModel }),
       createdAt: now,
       updatedAt: now,
       messages: [],
@@ -1513,12 +1636,13 @@ export const sendMessage = (
   const question: UserMessage = {
     id: createId(),
     role: 'user',
+    mode,
     content: text,
     files,
     ...(video && { video }),
     createdAt: now,
   }
-  const reply = createReply(mode, model)
+  const reply = createReply(mode, model, current.modeSettings?.[mode])
   if (blobs.length > 0) {
     pendingFiles.set(sessionId, [...(pendingFiles.get(sessionId) ?? []), ...blobs])
   }
@@ -1537,7 +1661,7 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
     return
   }
   const session = getSession(sessionId)
-  if (!session || getStreamController(sessionId)) {
+  if (!session || isSessionBusy(sessionId)) {
     return
   }
   const path = getVisibleMessages(session)
@@ -1549,8 +1673,8 @@ export const regenerateReply = (sessionId: string, messageId?: string) => {
   }
   const history = path.slice(0, index - 1)
   const mode = session.mode ?? 'fast'
-  const model = resolveModeModel(mode, useSettings.getState().rpModel)
-  const reply = createReply(mode, model)
+  const model = resolveModeModel(mode, session.rpModel ?? useSettings.getState().rpModel)
+  const reply = createReply(mode, model, session.modeSettings?.[mode])
   updateSession(sessionId, (s) => ({
     ...appendBranch(s, question.id, [reply]),
     updatedAt: Date.now(),
@@ -1570,7 +1694,7 @@ export const editMessage = (
     return false
   }
   const session = getSession(sessionId)
-  if (!session || getStreamController(sessionId)) {
+  if (!session || isSessionBusy(sessionId)) {
     return false
   }
   const path = getVisibleMessages(session)
@@ -1588,7 +1712,7 @@ export const editMessage = (
       ? existingFiles.filter((file) => !previousVideo.frameIds.includes(file.id))
       : existingFiles
   const mode = session.mode ?? 'fast'
-  const model = resolveModeModel(mode, useSettings.getState().rpModel)
+  const model = resolveModeModel(mode, session.rpModel ?? useSettings.getState().rpModel)
   const draftKey = getEditDraftKey(sessionId, messageId)
   const prepared = prepareQuestionDraft(draftKey, mode, model, videoTranscript, retainedFiles)
   if (!prepared || (keepVideo && prepared.video)) {
@@ -1599,12 +1723,13 @@ export const editMessage = (
   const question: UserMessage = {
     id: createId(),
     role: 'user',
+    mode,
     content: text,
     files,
     ...(video && { video }),
     createdAt: Date.now(),
   }
-  const reply = createReply(mode, model)
+  const reply = createReply(mode, model, session.modeSettings?.[mode])
   if (blobs.length > 0) {
     pendingFiles.set(sessionId, [...(pendingFiles.get(sessionId) ?? []), ...blobs])
   }
@@ -1625,7 +1750,7 @@ export const selectMessageVersion = (sessionId: string, messageId: string) => {
   if (get().importingHistory || deletingSessions.has(sessionId)) {
     return
   }
-  if (getStreamController(sessionId)) {
+  if (isSessionBusy(sessionId)) {
     return
   }
   updateSession(sessionId, (session) => selectVersion(session, messageId))
@@ -1638,7 +1763,7 @@ export const continueReply = (sessionId: string, messageId: string) => {
     return
   }
   const session = getSession(sessionId)
-  if (!session || getStreamController(sessionId)) {
+  if (!session || isSessionBusy(sessionId)) {
     return
   }
   const path = getVisibleMessages(session)
@@ -1652,12 +1777,13 @@ export const continueReply = (sessionId: string, messageId: string) => {
   ) {
     return
   }
-  const { thinking, search, rpModel } = useSettings.getState()
-  const mode = session.mode ?? 'fast'
-  const fallbackModel = resolveModeModel(mode, rpModel)
+  const mode = previous.mode ?? session.initialMode ?? session.mode ?? 'fast'
+  const { rpModel } = useSettings.getState()
+  const { thinking, search } = session.modeSettings?.[mode] ?? useSettings.getState()
+  const fallbackModel = resolveModeModel(mode, session.rpModel ?? rpModel)
   const reply: AssistantMessage = {
     ...previous,
-    // 未记录请求配置的回复，续写时使用当前会话模式对应的模型和开关。
+    mode,
     model: previous.model ?? fallbackModel,
     thinking: previous.thinking ?? thinking,
     search: mode === 'rp' ? false : (previous.search ?? search),
@@ -1679,7 +1805,7 @@ export const retryUpload = (sessionId: string, messageId: string) => {
     return
   }
   const session = getSession(sessionId)
-  if (!session || getStreamController(sessionId)) {
+  if (!session || isSessionBusy(sessionId)) {
     return
   }
   const path = getVisibleMessages(session)
@@ -1784,6 +1910,117 @@ const ensureServerId = async (
   return uploadAttachment(apiKey, file.id, blob, file.name, file.isImage)
 }
 
+const prepareMediaDescriptions = async (
+  sessionId: string,
+  messages: Message[],
+  signal: AbortSignal
+) => {
+  const { apiKey, locale } = useSettings.getState()
+  const jobs = new Map<string, ReturnType<typeof getMediaToDescribe>[number]>()
+  for (const message of [...messages].reverse()) {
+    if (message.role === 'user') {
+      for (const job of getMediaToDescribe(message)) {
+        jobs.set(job.id, job)
+      }
+    }
+  }
+  if (!apiKey || jobs.size === 0) {
+    return { incomplete: jobs.size > 0 }
+  }
+
+  const descriptions = new Map<string, string>()
+  const serverIds = new Map<string, string>()
+  const blobs = getPendingSessionBlobs(sessionId)
+  const epoch = historyEpoch
+  for (const job of jobs.values()) {
+    if (apiKey !== useSettings.getState().apiKey) {
+      break
+    }
+    try {
+      const text = await withAbortDeadline(signal, 30_000, async (deadline) => {
+        const request = async (reupload = false) => {
+          const images: FileBlockParam[] = []
+          for (const file of job.images) {
+            throwIfAborted(deadline)
+            const serverId = await waitForAbortable(
+              reupload
+                ? loadSessionAttachment(sessionId, file.id).then((blob) =>
+                    blob && !deadline.aborted
+                      ? uploadAttachment(apiKey, file.id, blob, file.name, true)
+                      : null
+                  )
+                : Promise.resolve(serverIds.get(file.id) ?? ensureServerId(apiKey, file, blobs)),
+              deadline
+            )
+            if (!serverId) {
+              if (job.kind === 'audio') {
+                continue
+              }
+              return undefined
+            }
+            if (serverId !== file.serverId) {
+              serverIds.set(file.id, serverId)
+            }
+            images.push({ type: 'image', source: { type: 'file', file_id: serverId } })
+          }
+          return describeMedia(apiKey, job.kind, images, locale, deadline, job.reference)
+        }
+        try {
+          return await request()
+        } catch (error) {
+          if (getFileErrorCode(error) || (error instanceof ApiError && error.status === 404)) {
+            return request(true)
+          }
+          throw error
+        }
+      })
+      if (text) {
+        descriptions.set(job.id, text)
+      }
+    } catch (error) {
+      throwIfAborted(signal)
+      if (error instanceof ApiError && error.status !== undefined &&
+        [401, 402, 403, 429].includes(error.status)) {
+        break
+      }
+    }
+  }
+
+  throwIfAborted(signal)
+  if (epoch !== historyEpoch || get().importingHistory || deletingSessions.has(sessionId) ||
+    apiKey !== useSettings.getState().apiKey) {
+    return { incomplete: true }
+  }
+  if (serverIds.size > 0) {
+    saveServerIds(sessionId, serverIds)
+  }
+  if (descriptions.size > 0) {
+    updateSession(sessionId, (session) => ({
+      ...session,
+      messages: session.messages.map((message) => {
+        if (message.role !== 'user') {
+          return message
+        }
+        const videoDescription = message.video && descriptions.get(message.video.id)
+        if (!videoDescription && !message.files.some((file) => descriptions.has(file.id))) {
+          return message
+        }
+        return {
+          ...message,
+          files: message.files.map((file) => {
+            const description = descriptions.get(file.id)
+            return description ? { ...file, description } : file
+          }),
+          ...(videoDescription && message.video && {
+            video: { ...message.video, description: videoDescription },
+          }),
+        }
+      }),
+    }))
+  }
+  return { incomplete: descriptions.size !== jobs.size }
+}
+
 /** 用会话里的最新消息替换请求快照：重传前会重置附件的 serverId，快照必须跟着更新 */
 const refreshRequest = (sessionId: string, request: Request): Request => {
   const session = getSession(sessionId)
@@ -1813,7 +2050,8 @@ const prepareFiles = async (
   signal: AbortSignal,
   includeAudio: boolean,
   useRpContext: boolean,
-  allowInlineImages: boolean
+  allowInlineImages: boolean,
+  useMediaDescriptions: boolean
 ): Promise<PreparedRequest> => {
   const epoch = historyEpoch
   // 服务端判定 file_id 失效时会清掉会话里的 serverId，先用最新消息替换请求快照，
@@ -1831,9 +2069,13 @@ const prepareFiles = async (
   const texts = await loadInlineTexts([...fileHistory, request.question], pendingBlobs)
   const apiKey = useSettings.getState().apiKey ?? ''
   const useOcr = model === 'deepseek-v4-pro'
-  const uploadableFiles = ({ files }: UserMessage) => {
+  const uploadableFiles = ({ files, video }: UserMessage) => {
     const ignore = includeAudio ? undefined : getAudioSpectrogramIds(files)
-    return files.filter((file) => !file.audio && !ignore?.has(file.id))
+    const describedFrames = useMediaDescriptions && video?.description ? new Set(video.frameIds) : undefined
+    return files.filter((file) =>
+      !file.audio && !ignore?.has(file.id) && !describedFrames?.has(file.id) &&
+      !(useMediaDescriptions && file.isImage && file.description)
+    )
   }
   let questionFiles = uploadableFiles(request.question)
   const serverIds = new Map<string, string>()
@@ -2683,9 +2925,11 @@ const streamReply = async (
   }
   set((state) => ({ streaming: { ...state.streaming, [sessionId]: controller } }))
   const settingsSnapshot = useSettings.getState()
-  const sessionMode = getSession(sessionId)?.mode ?? 'fast'
+  const session = getSession(sessionId)
+  const currentMode = session?.mode ?? 'fast'
+  const sessionMode = initial.mode ?? session?.initialMode ?? currentMode
   const isRpMode = sessionMode === 'rp'
-  const model = initial.model ?? resolveModeModel(sessionMode, settingsSnapshot.rpModel)
+  const model = initial.model ?? resolveModeModel(sessionMode, session?.rpModel ?? settingsSnapshot.rpModel)
   const isFastModel = sessionMode === 'fast' && model === 'deepseek-flash'
   const pixelPrompt =
     !request.live &&
@@ -2706,8 +2950,8 @@ const streamReply = async (
   const rpTurn: RpTurn | undefined = __BETA__ && isRpMode ? { summaryAttempted: false } : undefined
   const requestEpoch = historyEpoch
   const turnStartedAt = new Date()
-  const includeAudio = canAttachAudio(sessionMode) && model === 'deepseek-flash' && !request.live
-  const session = getSession(sessionId)
+  const includeAudio = isFastModel && !request.live
+  const useMediaDescriptions = sessionMode !== 'fast' && !request.live
   const directBalance =
     !isRpMode &&
     (!isFastModel || settingsSnapshot.toolBalanceEnabled) &&
@@ -2718,9 +2962,10 @@ const streamReply = async (
     !request.question.video &&
     isBalanceQuery(request.question.content)
   const canReadMemory =
-    __BETA__ && !directBalance && !pixelCommand && isFastModel
+    __BETA__ && !directBalance && !pixelCommand && isFastModel && currentMode === 'fast'
   const memoryEligible =
-    canReadMemory && !request.live && session !== undefined && isMemorySession(session)
+    canReadMemory && !request.live && session !== undefined && isMemorySession(session) &&
+    isFastMemoryMessage(session, request.question)
   const readOptionalMemory = async <T>(read: () => Promise<T>) => {
     try {
       return await waitForMemoryStorage(read, controller.signal)
@@ -2820,7 +3065,7 @@ const streamReply = async (
       get().importingHistory ||
       deletingSessions.has(sessionId) ||
       getStreamController(sessionId) !== controller ||
-      active?.mode !== 'rp'
+      !active
     ) {
       return false
     }
@@ -3041,6 +3286,7 @@ const streamReply = async (
     /** 旁路搜索注入文本；附件重传重试时沿用首轮结果，不重复搜索 */
     let searchContext: string | undefined
     let searchPlanned = false
+    let mediaPrepared = false
     let allowInlineImages = isFastModel
     const invalidatedFiles = new Set<string>()
     const omittedHistoryFiles = new Set<string>()
@@ -3055,6 +3301,14 @@ const streamReply = async (
       try {
         if (toolRound === 0) {
           if (!request.live) {
+            if (useMediaDescriptions && !mediaPrepared && session?.initialMode !== undefined) {
+              mediaPrepared = true
+              const history = rpTurn ? getRpHistoryForFiles(request.history) : request.history
+              const crossModeHistory = [...history, request.question].filter((message) =>
+                (message.mode ?? session.initialMode) !== sessionMode
+              )
+              await prepareMediaDescriptions(sessionId, crossModeHistory, controller.signal)
+            }
             prepared = await prepareFiles(
               sessionId,
               request,
@@ -3062,7 +3316,8 @@ const streamReply = async (
               controller.signal,
               includeAudio,
               Boolean(rpTurn),
-              allowInlineImages
+              allowInlineImages,
+              useMediaDescriptions
             )
           }
           if (invalidatedFiles.size > 0 || omittedHistoryFiles.size > 0) {
@@ -3250,6 +3505,7 @@ const streamReply = async (
               useOcrForVisual,
               includeVideo: sessionMode === 'fast' && !request.live,
               includeAudio,
+              useMediaDescriptions,
               searchContext: [searchContext, includeHistory ? fallbackContext : undefined]
                 .filter(Boolean)
                 .join('\n\n'),
@@ -3278,8 +3534,7 @@ const streamReply = async (
           sessionMode === 'fast' || sessionMode === 'expert'
             ? buildNicknamePrompt(accountState.nickname, accountState.useNicknameInReply)
             : ''
-        const videoPrompt =
-          hasVideoContext && canUploadVideo(sessionMode, currentSettings) ? FAST_VIDEO_PROMPT : ''
+        const videoPrompt = hasVideoContext ? FAST_VIDEO_PROMPT : ''
         const livePrompt = request.live ? FAST_LIVE_PROMPT : ''
         const systemPrompt = [modeSystemPrompt.trim(), nicknamePrompt, videoPrompt, livePrompt]
           .filter(Boolean)
@@ -3867,7 +4122,8 @@ const streamReply = async (
           sourceRevision: memorySource.revision,
         }
         pendingMemoryTurns.set(sessionId, turn)
-        if (memoryRequest && (memorySource.active || request.history.length === 0)) {
+        if (memoryRequest && session?.initialMode === undefined &&
+          (memorySource.active || request.history.length === 0)) {
           captureMemoryRequest(sessionId, turn, memoryProfile, memoryRequest, reply)
         }
       }

@@ -60,10 +60,15 @@ export const trimToBytes = (text: string, limit: number) => {
   return decoder.decode(bytes.subarray(0, limit)).replace(/\uFFFD$/, '')
 }
 
-export const isMemorySession = (session: Pick<Session, 'mode' | 'origin' | 'title'>) =>
-  (session.mode ?? 'fast') === 'fast' &&
+export const isMemorySourceSession = (session: Pick<Session, 'origin' | 'title'>) =>
   session.origin !== 'live' &&
   (session.origin === 'chat' || !/^DeepSeek Live(?:\s*·|$)/i.test(session.title))
+
+export const isMemorySession = (session: Pick<Session, 'mode' | 'origin' | 'title'>) =>
+  (session.mode ?? 'fast') === 'fast' && isMemorySourceSession(session)
+
+export const isFastMemoryMessage = (session: Session, message: Pick<UserMessage, 'mode'>) =>
+  (message.mode ?? session.initialMode ?? session.mode ?? 'fast') === 'fast'
 
 export const defaultMemorySource = (id: string): MemorySource => ({
   id,
@@ -94,7 +99,15 @@ export type MemoryMessage = { id: string; role: 'user' | 'assistant'; text: stri
 
 /** Common numbering for search hits, read ranges and rebuilds. */
 export const getMemoryMessages = (session: Session): MemoryMessage[] =>
-  getVisibleMessages(session).flatMap((message) => {
+  getVisibleMessages(session).flatMap((message, index, path) => {
+    const question = path[index - 1]
+    if (
+      !isFastMemoryMessage(session, message) ||
+      (message.role === 'assistant' && question?.role === 'user' &&
+        !isFastMemoryMessage(session, question))
+    ) {
+      return []
+    }
     const text =
       message.role === 'user'
         ? message.content.trim()
@@ -112,8 +125,10 @@ export const getMemoryRounds = (session: Session) => {
     const reply = path[i]
     if (
       question.role === 'user' &&
+      isFastMemoryMessage(session, question) &&
       question.content.trim() &&
       reply.role === 'assistant' &&
+      isFastMemoryMessage(session, reply) &&
       isMemoryReply(reply)
     ) {
       rounds.set(question.id, [question, reply])
