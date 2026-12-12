@@ -125,7 +125,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   const sessionMode = useChatStore((state) => state.sessionCache[sessionId]?.mode ?? 'fast')
   const compacting = useChatStore(
-    (state) => __BETA__ && streaming && state.rpCompacting[sessionId] === message.id
+    (state) => streaming && state.rpCompacting[sessionId] === message.id
   )
   const view = useReplyView(message, streaming)
   const summaryEntry = `${message.id}-summary`
@@ -180,6 +180,8 @@ export const AssistantMessage = memo(function AssistantMessage({
       ),
     [message.blocks]
   )
+  const stoppedCompression =
+    message.mode === 'rp' && message.status === 'stopped' && !message.prefix && !message.blocks.length
   const waiting =
     streaming &&
     !imageTurn &&
@@ -194,11 +196,7 @@ export const AssistantMessage = memo(function AssistantMessage({
       ) : !refused && imageTurn && (streaming || message.status === 'stopped') ? (
         <ImageGenerationFallback streaming={streaming} />
       ) : null}
-      {compacting ? (
-        <div className={styles.waiting} role="status">
-          {t('rpCompacting')}
-        </div>
-      ) : refused ? null : (
+      {refused || (compacting && !answer) ? null : (
         <ReplyArea
           message={message}
           view={view}
@@ -237,7 +235,11 @@ export const AssistantMessage = memo(function AssistantMessage({
             <CloudImageCard key={image.fileId} image={image} sessionId={sessionId} />
           ))
         : null}
-      {waiting && !compacting ? (
+      {compacting || stoppedCompression ? (
+        <div className={styles.waiting} role="status">
+          {t(stoppedCompression ? 'messageThinkStopped' : 'rpCompacting')}
+        </div>
+      ) : waiting ? (
         <div className={styles.waiting}>
           {[0, 1, 2].map((index) => (
             <span key={index} className={styles.waitingDot} />

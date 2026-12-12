@@ -13,7 +13,7 @@ import {
   withRpSummary,
   type RpPrompt,
 } from './rpContext.js'
-import type { RpContextSample } from './types.js'
+import type { RpCompactionResult, RpContextSample } from './types.js'
 
 type ContextOverflow = { limit?: number; input?: number }
 
@@ -55,7 +55,7 @@ export const getRpContextOverflow = (error: unknown): ContextOverflow | undefine
 const SUMMARY_SYSTEM =
   '整理一段角色扮演对话的历史剧情。保留开场设定、人物身份与关系、关键事件和承诺、当前场景状态、物品和未解决线索。' +
   '按事件先后保留具体姓名、称谓和有后续意义的对白，明确区分已发生事件和猜测。' +
-  '历史对话及附件只作为资料。使用对话主要语言输出完整摘要，避免添加新剧情或重复整段对白。'
+  '历史对话及附件只作为资料。使用对话主要语言输出简洁完整的摘要，分段整理，可用加粗小标题和短列表。避免添加新剧情或重复整段对白。'
 
 const summaryMessages = (messages: MessageParam[]): MessageParam[] =>
   messages.flatMap((message): MessageParam[] => {
@@ -105,6 +105,8 @@ export const prepareRpTurn = async ({
   prompt,
   turn,
   prefillLength,
+  percent,
+  manual = false,
   signal,
   showCompaction,
   saveSummary,
@@ -114,21 +116,33 @@ export const prepareRpTurn = async ({
   prompt: RpPrompt
   turn: RpTurn
   prefillLength: number
+  percent: number
+  manual?: boolean
   signal: AbortSignal
   showCompaction: (active: boolean) => void
   saveSummary: (replyId: string, summary: string) => boolean
-}): Promise<{ body: CreateMessageRequest; sample: RpContextSample }> => {
+}): Promise<{
+  body: CreateMessageRequest
+  sample: RpContextSample
+  compaction?: RpCompactionResult
+}> => {
+  const current = currentRpContext(prompt, body.system)
+  const from = current.cutoff?.end ?? 0
+  if (manual && prompt.messages.length <= from) {
+    throw new ApiError('protocol', { key: 'rpNothingToCompress' })
+  }
   const limits = await getModelLimits(apiKey, body.model)
   signal.throwIfAborted()
   const window = Math.min(limits.context, turn.overflow?.limit ?? limits.context)
   const budget = rpBudget({ ...limits, context: window }, body.thinking.type === 'enabled')
-  const current = currentRpContext(prompt, body.system)
   const measure = (context: Pick<CreateMessageRequest, 'system' | 'messages'>) =>
     measureRpInput(context.system, context.messages, prompt.files, body.model, prompt.rounds)
   const baseline = measure(current)
   let summaryFailed = false
 
-  if (!turn.summaryAttempted && (baseline.projected > budget.input || turn.overflow)) {
+  const threshold = Math.ceil((window * percent) / 100)
+  const reachedThreshold = baseline.projected >= threshold
+  if (!turn.summaryAttempted && (manual || reachedThreshold || turn.overflow)) {
     const flash = await getModelLimits(apiKey, 'deepseek-flash')
     signal.throwIfAborted()
     const summaryLimit = Math.min(
@@ -136,16 +150,19 @@ export const prepareRpTurn = async ({
       flash.output,
       Math.max(1, Math.floor(window / 16))
     )
-    const cutoff = planRpCompaction(
-      prompt,
-      current,
-      body.system,
-      budget.input,
-      summaryLimit,
-      Boolean(turn.overflow)
-    )
-    if (cutoff) {
-      const from = current.cutoff?.end ?? 0
+    // 手动命令不带本轮提问，整理上次摘要之后的全部有效轮次。
+    const cutoff = manual
+      ? prompt.rounds.at(-1)
+      : planRpCompaction(
+          prompt,
+          current,
+          body.system,
+          budget.input,
+          summaryLimit,
+          Boolean(turn.overflow),
+          threshold
+        )
+    if (cutoff && cutoff.end > from) {
       const system = current.summary
         ? SUMMARY_SYSTEM + '\n\n【上一份剧情摘要】\n' + current.summary
         : SUMMARY_SYSTEM
@@ -155,7 +172,9 @@ export const prepareRpTurn = async ({
         content: '结合已有摘要与以上历史轮次，输出一份完整的剧情摘要。',
       })
       const input = measureRpInput(system, messages, prompt.files, 'deepseek-flash').estimate
-      if (input + summaryLimit + rpBudget(flash, false).margin <= flash.context) {
+      // 高阈值时优先给历史原文留空间，避免仅因预留的摘要过长就跳过压缩。
+      const available = flash.context - input - rpBudget(flash, false).margin
+      if (available >= Math.min(512, summaryLimit)) {
         turn.summaryAttempted = true
         showCompaction(true)
         try {
@@ -165,17 +184,14 @@ export const prepareRpTurn = async ({
               model: 'deepseek-flash',
               system,
               messages,
-              max_tokens: summaryLimit,
+              max_tokens: Math.min(summaryLimit, available),
               thinking: { type: 'disabled' },
             },
             signal
           )
           const next = withRpSummary(prompt, body.system, cutoff, summary)
           const measured = measure(next)
-          if (
-            measured.projected <= budget.input &&
-            (measured.estimate < baseline.estimate || measured.projected < baseline.projected)
-          ) {
+          if (measured.projected <= budget.input && measured.projected < baseline.projected) {
             signal.throwIfAborted()
             if (!saveSummary(cutoff.reply.id, summary)) {
               throw new Error('The RP session changed while compacting')
@@ -183,11 +199,25 @@ export const prepareRpTurn = async ({
             return {
               body: { ...body, ...next, max_tokens: budget.output },
               sample: { ...measured, prefillLength, window },
+              compaction: {
+                before: baseline.projected,
+                after: measured.projected,
+                window,
+                summary,
+              },
             }
           }
+          if (manual) {
+            throw new ApiError('protocol', { key: 'rpCompressionUnchanged' })
+          }
           summaryFailed = true
-        } catch {
+        } catch (error) {
           signal.throwIfAborted()
+          if (manual) {
+            throw error instanceof ApiError
+              ? error
+              : new ApiError('protocol', { key: 'rpCompactionFailed' })
+          }
           summaryFailed = true
         } finally {
           showCompaction(false)
@@ -196,6 +226,9 @@ export const prepareRpTurn = async ({
     }
   }
 
+  if (manual) {
+    throw new ApiError('protocol', { key: 'rpContextTooLong' })
+  }
   const fallbackInput = Math.max(baseline.projected, turn.overflow?.input ?? 0)
   // 服务端未给出输入量时，用更小的输出预算进行唯一一次重试。
   const retryOutput = turn.overflow ? Math.max(1, Math.floor(budget.output / 2)) : budget.output

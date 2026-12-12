@@ -1,4 +1,6 @@
 declare const styles: {
+  readonly nestedTimeline: string
+  readonly compaction: string
   readonly area: string
   readonly stepsAnimating: string
   readonly stepsCollapsed: string

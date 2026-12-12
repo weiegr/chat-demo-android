@@ -355,7 +355,9 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
     search: message.search_enabled,
     prefix: false,
     status: replyStatus[message.status],
-    ...(__BETA__ && message.api_demo_rp_summary && { rpSummary: message.api_demo_rp_summary }),
+    ...(message.api_demo_rp_summary && { rpSummary: message.api_demo_rp_summary }),
+    ...(message.api_demo_rp_compaction && { rpCompaction: message.api_demo_rp_compaction }),
+    ...(message.api_demo_rp_next_compaction && { rpNextCompaction: message.api_demo_rp_next_compaction }),
     ...(verifiedLength && { writingLength: { ...length, attempt: 1, actual: length.target } }),
     ...(!refused && message.api_demo_image_generation && {
       imageGeneration: message.api_demo_image_generation,

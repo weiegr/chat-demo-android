@@ -20,7 +20,7 @@ export const en = {
   sessionModeSwitchTitleRp: 'Switch to RP mode',
   chatModeFastHint: 'Fast responses with full features,\npowered by Flash',
   chatModeExpertHint: 'Built for complex tasks, no vision support,\npowered by Pro',
-  chatModeRpHint: 'Tailored for roleplay and long context,\nwithout search or global memory',
+  chatModeRpHint: 'Long-context roleplay with bypass search\non both Flash and Pro',
   chatModeSwitching: 'Switching chat mode',
   chatModeSwitchFailed: 'Could not switch chat mode',
   chatModeMediaIncomplete: 'Mode switched. Some earlier attachments could not be described.',
@@ -611,8 +611,11 @@ export const en = {
   uploadRetry: '{message}. Click to retry',
   chatInputPlaceholderChat: 'Enter a message',
   slashCommands: 'Available commands',
-  slashFastOnly: 'Switch to Fast mode to use drawing commands',
-  slashDisabled: 'Enable drawing tools in Settings to use commands',
+  slashFastOnly: 'Fast mode only',
+  slashRpOnly: 'RP mode only',
+  slashDisabled: 'Enable tools in Settings to use commands',
+  slashGuideQuestion: 'What would you like to know? Type a question after the command.',
+  slashTextOnly: 'Remove attachments to use this text-only command.',
   slashToolDisabled: 'Tool is not enabled in Settings',
   deactivatedThinkTooltip: 'Think before responding to solve reasoning problems',
   thinkingSwitch: 'DeepThink',
@@ -773,6 +776,8 @@ export const en = {
   toolImageSaving: 'Saving…',
   toolImageSaved: 'Image saved to Downloads',
   toolImageSaveFail: 'Save failed, please retry',
+  settingsLiquidGlass: 'Liquid Glass',
+  settingsLiquidGlassDesc: 'Show refraction and highlights on mode controls, search fields, back buttons, thinking and search toggles, conversation checkboxes, and settings switches. Turn off to use plain controls.',
   settingsModeHints: 'Mode Hints',
   settingsModeHintsDesc:
     'Show hint text under Fast, Expert, and RP modes on the new chat screen; turn off to hide them.',
@@ -780,22 +785,32 @@ export const en = {
   settingsAutoCollapseThinking: 'Auto-collapse thinking chain',
   settingsAutoCollapseThinkingDesc:
     'When enabled, the thinking process in Fast, Expert, and RP modes shows in a compact live preview while generating and collapses automatically once the reply starts, generation ends, or you open a past chat. Tap the thinking header or preview area anytime to expand the full process.',
+  settingsContextCompression: 'Context compression',
+  settingsAutoCompress: 'Auto-compress context at',
+  settingsContextCompressionDesc:
+    'Only RP mode triggers automatic compression. When context usage reaches this percentage, Flash summarizes earlier turns. Your original chat stays intact. The next reply shows the result in its thinking timeline. Summaries use extra tokens.',
+  rpCompressedTokens: 'Context compressed · {before} → {after} tokens',
+  rpCompressed: 'Context compressed · {before}% → {after}%',
   settingsTools: 'Tools',
-  settingsToolsDesc: 'Control built-in tools and rendering capabilities across Fast and global modes.',
+  settingsToolsDesc: 'Manage Fast and RP mode tools and global rendering options.',
   settingsToolGroupFast: 'Fast mode',
+  settingsToolGroupRp: 'RP mode',
   settingsToolGroupGlobal: 'Global mode',
   settingsToolReadLink: 'Read links',
   settingsToolReadLinkDesc:
     'Fast mode only. Allows the model to read web pages when your message contains links.',
   settingsToolCurrentTime: 'Current time',
   settingsToolCurrentTimeDesc:
-    'With DeepThink enabled in Fast mode, AI can read the device’s local time to the second and its time zone.',
+    'Use /time in Fast mode to see local time and time zone. With DeepThink enabled, AI can also check the time.',
+  settingsToolLocation: 'Device location',
+  settingsToolLocationDesc:
+    'Fast mode only. With DeepThink enabled, AI can request your device location when needed. Turning the switch on asks for system location permission.',
   settingsToolBalance: 'Account balance query',
   settingsToolBalanceDesc:
-    'Ask for your current API key balance in Fast mode. With DeepThink enabled, AI can also check it when needed.',
+    'Use /balance to check your API key balance in Fast mode. With DeepThink enabled, AI can also check it when needed.',
   settingsToolAppGuide: 'App feature guide',
   settingsToolAppGuideDesc:
-    'Ask about app features and settings in Fast mode. With DeepThink enabled, AI can also look up the built-in guide when needed.',
+    'Use /app-guide followed by a question in Fast mode. With DeepThink enabled, AI can also look up the built-in guide when needed.',
   settingsToolDrawImage: 'Pixel art',
   settingsToolDrawImageDesc:
     'Fast mode only. Allows /像素画 or /pixel-art commands to invoke the local 64×64 pixel-art drawing tool.',
@@ -805,6 +820,13 @@ export const en = {
   settingsToolWritingLength: 'Exact writing length',
   settingsToolWritingLengthDesc:
     'Fast mode only. Specify the body length with a command such as «/writing 800»; the app verifies the count and revises until it matches. Length requirements are no longer inferred from ordinary wording.',
+  settingsToolRpCompression: 'Context compression tool',
+  settingsToolRpCompressionDesc:
+    'In RP mode, send /compress to summarize completed turns with Flash. This uses extra tokens. The summary appears only in this turn’s timeline. Your chat history is preserved. Turning off this tool does not affect automatic compression.',
+  rpNothingToCompress: 'No new story to compress. Complete a turn first.',
+  rpCompressionUnchanged: 'The summary did not shorten the context. The original was kept. Try again after more turns.',
+  settingsToolRpBypassSearchDesc:
+    'Allow Flash and Pro to use bypass search in RP mode. Turning this off hides the search button and prevents new searches in all RP chats. Turning it back on restores each chat’s selection.',
   settingsToolRenderHtml: 'Render UI styling (HTML)',
   settingsToolRenderHtmlDesc:
     'Applies to all chat modes. When enabled, raw HTML in AI replies not wrapped in Markdown code blocks (such as styled cards, status panels, and inline styling tags) renders directly in chat instead of as raw text. HTML inside code blocks is unaffected. Off by default.',

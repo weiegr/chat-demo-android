@@ -26,9 +26,6 @@ import { useSettings } from '../../services/settings.js'
 const Progress = createContext<number | undefined>(undefined)
 export const useRpContextPercent = () => useContext(Progress)
 
-export const RpContextProgress = ({ children }: { children: ReactNode }) =>
-  __BETA__ ? <ActiveRpContextProgress>{children}</ActiveRpContextProgress> : <>{children}</>
-
 type LoadedTextsState = {
   sessionId: string | null
   texts: Map<string, string>
@@ -41,7 +38,7 @@ const EMPTY_LOADED_TEXTS: LoadedTextsState = {
   settled: new Set(),
 }
 
-const ActiveRpContextProgress = ({ children }: { children: ReactNode }) => {
+export const RpContextProgress = ({ children }: { children: ReactNode }) => {
   const activeId = useChatStore((state) => state.activeId)
   const ready = useChatStore((state) => state.ready)
   const session = useChatStore((state) =>

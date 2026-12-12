@@ -39,6 +39,7 @@ import {
 import { bindImeSettledVar, computeImeShift, getImeMotionState, subscribeImeMotion } from '../../app/imeMotion.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
+import { parseUtilityCommand, utilityCommandError } from '../../services/chat/utilityCommands.js'
 import { editMessage, sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
   addDraftFiles,
@@ -1387,10 +1388,32 @@ const Input = ({
     video.status === null &&
     draftReady
 
+  const checkDraftAccess = () => {
+    const draft = getDraft(draftKey)
+    const command = parseUtilityCommand(draft.text)
+    if (!command) {
+      return ensureApiKey()
+    }
+    const error = utilityCommandError(
+      command,
+      activeMode,
+      useSettings.getState(),
+      Boolean(draft.attachments.length || draft.video || activeEdit?.files.length)
+    )
+    if (error) {
+      showToast({ key: error }, { placement: 'center' })
+      textareaRef.current?.focus({ preventScroll: true })
+      return false
+    }
+    return (
+      command.name === 'get_current_time' || command.name === 'get_app_guide' || ensureApiKey()
+    )
+  }
+
   const submitDraft = (transcript?: DraftVideoTranscript) => {
     const edit = useUserEdit.getState().active
     const currentEdit = edit?.sessionId === sessionId ? edit : null
-    if (currentEdit !== activeEdit || !ensureApiKey()) {
+    if (currentEdit !== activeEdit || !checkDraftAccess()) {
       return false
     }
     if (currentEdit) {
@@ -1429,7 +1452,7 @@ const Input = ({
       return
     }
     // 文本与上传完成态由提交动作读取最新快照，不使用上一次渲染的草稿。
-    if (ensureApiKey() && (await audio.prepare())) {
+    if (checkDraftAccess() && (await audio.prepare())) {
       await video.send(submitDraft, skipVideoDialogue)
     }
   }
@@ -1536,6 +1559,7 @@ const Input = ({
       className={clsx(styles.root, activeEdit && styles.rootEditing)}
     >
       <SlashCommands
+        onSend={handleTextareaSend}
         active={inputFocused && !voiceActive && !importingHistory && !attachMenuOpen && !desktopAttachMenuOpen}
         draftKey={draftKey}
         mode={activeMode}

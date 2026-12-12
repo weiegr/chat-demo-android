@@ -16,7 +16,7 @@ export const zh = {
   sessionModeSwitchTitleRp: '切换为RP模式',
   chatModeFastHint: '响应快速，功能完整\n运行于Flash模型',
   chatModeExpertHint: '适合复杂问题，无识图功能\n运行于Pro模型',
-  chatModeRpHint: '适合角色扮演，为长上下文打造，\n无搜索、全局记忆功能',
+  chatModeRpHint: '适合角色扮演和长对话\n双模型均支持旁路搜索',
   chatModeSwitching: '会话模式切换中',
   chatModeSwitchFailed: '会话模式切换失败',
   chatModeMediaIncomplete: '已切换模式，部分历史附件暂未生成描述',
@@ -575,8 +575,11 @@ export const zh = {
   uploadRetry: '{message}，点击重试',
   chatInputPlaceholderChat: '请输入消息',
   slashCommands: '可用命令',
-  slashFastOnly: '切换到快速模式可使用绘图命令',
-  slashDisabled: '在设置中开启绘图工具后可使用命令',
+  slashFastOnly: '仅快速模式可用',
+  slashRpOnly: '仅RP模式可用',
+  slashDisabled: '在设置中开启工具后可使用命令',
+  slashGuideQuestion: '想了解什么功能？请在命令后输入问题',
+  slashTextOnly: '此命令只支持文字，请先移除附件',
   slashToolDisabled: '工具未在设置中启用',
   deactivatedThinkTooltip: '先思考后回答，解决推理问题',
   thinkingSwitch: '深度思考',
@@ -734,6 +737,8 @@ export const zh = {
   toolImageSaving: '保存中…',
   toolImageSaved: '图片已保存到下载目录',
   toolImageSaveFail: '保存失败，请重试',
+  settingsLiquidGlass: '液态玻璃',
+  settingsLiquidGlassDesc: '为模式切换、搜索框、返回按钮、思考与搜索开关、会话多选框和设置开关添加折射与高光。关闭后使用普通样式。',
   settingsModeHints: '模式提示语',
   settingsModeHintsDesc:
     '开启后，在新对话页面的快速模式、专家模式和 RP 模式下方显示对应提示语；关闭后隐藏。',
@@ -741,22 +746,32 @@ export const zh = {
   settingsAutoCollapseThinking: '自动收起思考链',
   settingsAutoCollapseThinkingDesc:
     '开启后，快速模式、专家模式和 RP 模式下的思考过程在生成时仅展示一小块实时预览区域，开始输出正文、生成结束或打开历史对话时会自动收起；点击思考标题或预览区可随时展开完整内容。',
+  settingsContextCompression: '上下文压缩',
+  settingsAutoCompress: '自动触发压缩上下文',
+  settingsContextCompressionDesc:
+    '仅在 RP 模式下自动触发。上下文占用达到设定比例时，应用会调用 Flash 将早期对话整理为摘要，保留原聊天记录。压缩结果会显示在下一轮回复的思考链时间线上。生成摘要会消耗额外的 Token。',
+  rpCompressedTokens: '上下文已压缩 · {before} → {after} Token',
+  rpCompressed: '上下文已压缩 · {before}% → {after}%',
   settingsTools: '工具',
-  settingsToolsDesc: '控制快速模式与全局可用的内置工具和渲染能力。',
+  settingsToolsDesc: '管理快速模式和 RP 模式的工具，以及全局渲染选项。',
   settingsToolGroupFast: '快速模式',
+  settingsToolGroupRp: 'RP模式',
   settingsToolGroupGlobal: '全局模式',
   settingsToolReadLink: '阅读链接',
   settingsToolReadLinkDesc:
     '仅快速模式生效。消息包含网页链接时，允许模型调用链接阅读工具获取网页内容。',
   settingsToolCurrentTime: '当前时间',
   settingsToolCurrentTimeDesc:
-    '快速模式下，开启深度思考后，AI 可读取设备的本地时间和时区，精确到秒。',
+    '快速模式下发送 /时间 可查看设备的本地时间和时区。开启深度思考后，AI 也可按需读取。',
+  settingsToolLocation: '真实位置',
+  settingsToolLocationDesc:
+    '仅快速模式生效。开启深度思考后，AI 可在需要时请求一次设备位置；打开开关时会请求系统定位权限。',
   settingsToolBalance: '账户余额查询',
   settingsToolBalanceDesc:
-    '快速模式下可直接询问当前 API Key 的余额。开启深度思考后，AI 还可以按需主动查询。',
+    '快速模式下发送 /余额 可查询当前 API Key 的余额。开启深度思考后，AI 还可以按需主动查询。',
   settingsToolAppGuide: '应用功能文档',
   settingsToolAppGuideDesc:
-    '快速模式下可询问应用功能和设置入口。开启深度思考后，AI 还可以主动查阅内置功能文档。',
+    '快速模式下输入 /应用功能文档 并附上问题，可查阅功能和设置入口。开启深度思考后，AI 还可以主动查阅内置功能文档。',
   settingsToolDrawImage: '像素画',
   settingsToolDrawImageDesc:
     '仅快速模式生效。允许通过 /像素画 或 /pixel-art 命令调用本地 64×64 像素画绘图工具。',
@@ -766,6 +781,13 @@ export const zh = {
   settingsToolWritingLength: '写作精准长度',
   settingsToolWritingLengthDesc:
     '仅快速模式生效。用「/写作工具 800」这类命令明确指定正文长度，应用会核验并在不达标时返工修正；不再从普通描述里自动推断字数要求。',
+  settingsToolRpCompression: '压缩上下文工具',
+  settingsToolRpCompressionDesc:
+    '仅 RP 模式可用。发送 /压缩上下文 可立即用 Flash 整理已完成的剧情，额外消耗 Token。摘要只在本轮思考链中显示，原聊天记录保留。关闭此工具不影响自动压缩。',
+  rpNothingToCompress: '暂无可压缩的新剧情，请先完成一轮对话。',
+  rpCompressionUnchanged: '摘要没有缩短上下文，已保留原文。可在积累更多剧情后重试。',
+  settingsToolRpBypassSearchDesc:
+    '允许 RP 模式的 Flash 和 Pro 使用旁路搜索。关闭后，所有 RP 会话都会隐藏搜索按钮并停止发起新搜索。重新开启后恢复各会话原来的选择。',
   settingsToolRenderHtml: '渲染界面美化（HTML）',
   settingsToolRenderHtmlDesc:
     '所有对话模式生效。开启后，AI 回复中未被 Markdown 代码块包裹的原始 HTML（如美化卡片、状态栏、样式标签等）将在对话中直接渲染，而不是显示源码；代码块中的 HTML 不受影响。默认关闭。',

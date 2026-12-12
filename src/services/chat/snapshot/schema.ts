@@ -329,6 +329,7 @@ const usage = shape(
   },
   true
 )
+const rpCompaction = shape({ before: count, after: count, window: positive, summary: string })
 const rpContext = shape(
   {
     fingerprint: count,
@@ -382,6 +383,8 @@ const assistantMessage = shape(
     imageGeneration,
     rpSummary: string,
     rpContext,
+    rpCompaction,
+    rpNextCompaction: rpCompaction,
     error,
   }
 )
@@ -452,6 +455,9 @@ export const snapshot32Session = (session: Session): Session => {
       }
       return legacy
     }
+    // 3.2 的助手消息白名单里没有 RP 压缩记录，留着会被整包拒绝。
+    delete legacy.rpCompaction
+    delete legacy.rpNextCompaction
     if (!legacy.error?.localMessage) {
       return legacy
     }

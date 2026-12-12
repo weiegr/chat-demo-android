@@ -10,6 +10,7 @@ import {
 } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
+import { commandModeError, utilityCommands } from '../../services/chat/utilityCommands.js'
 import { setDraftText, useDrafts } from '../../services/chat/drafts.js'
 import {
   initializeImageGateway,
@@ -33,6 +34,7 @@ type Props = {
   mode: ChatMode
   inputRef: RefObject<HTMLTextAreaElement>
   isSession: boolean
+  onSend: () => void
 }
 
 const EXIT_DURATION_MS = 440
@@ -51,7 +53,9 @@ export function SlashCommands({ active = true, ...props }: Props) {
 type CommandItem = {
   text: string
   enabled: boolean
-  /** 改名前的命令写法，只参与过滤，不在列表里显示 */
+  rpOnly?: boolean
+  modeError?: ReturnType<typeof commandModeError>
+  action?: 'send' | 'ask'
   aliases?: readonly string[]
 }
 
@@ -64,6 +68,10 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
   const pixel = useSettings((state) => state.toolDrawImageEnabled)
   const image = useSettings((state) => state.toolImageGenerationEnabled)
   const length = useSettings((state) => state.toolWritingLengthEnabled)
+  const time = useSettings((state) => state.toolCurrentTimeEnabled)
+  const balance = useSettings((state) => state.toolBalanceEnabled)
+  const guide = useSettings((state) => state.toolAppGuideEnabled)
+  const compression = useSettings((state) => state.toolRpCompressionEnabled)
   const keys = useImageKeys()
   const settings = useImageGateway()
   const pixelCommand = locale === 'en-US' ? '/pixel-art' : '/像素画'
@@ -80,7 +88,7 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
     }
   }, [offerImages])
 
-  if (!query || mode !== 'fast') {
+  if (!query) {
     return []
   }
 
@@ -107,7 +115,28 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
     }
   }
   commands.push({ text: lengthCommand, enabled: length, aliases: lengthAliases })
-  return commands.filter((item) => matchesCommandPrefix(item, prefix))
+  const enabled = {
+    toolCurrentTimeEnabled: time,
+    toolBalanceEnabled: balance,
+    toolAppGuideEnabled: guide,
+    toolRpCompressionEnabled: compression,
+  }
+  for (const command of utilityCommands) {
+    commands.push({
+      text: locale === 'en-US' ? command.en : command.zh,
+      aliases: [locale === 'en-US' ? command.zh : command.en],
+      enabled: enabled[command.setting],
+      rpOnly: command.name === 'compress_context',
+      action: command.name === 'get_app_guide' ? 'ask' : 'send',
+    })
+  }
+  return commands
+    .filter((item) => matchesCommandPrefix(item, prefix))
+    .map((item): CommandItem => {
+      const modeError = commandModeError(mode, Boolean(item.rpOnly))
+      return { ...item, modeError, enabled: item.enabled && !modeError }
+    })
+    .sort((a, b) => Number(Boolean(a.modeError)) - Number(Boolean(b.modeError)))
 }
 
 function CommandList({
@@ -115,6 +144,7 @@ function CommandList({
   mode,
   inputRef,
   isSession,
+  onSend,
   query,
 }: Props & { query: string | null }) {
   const t = useTranslate()
@@ -179,13 +209,21 @@ function CommandList({
       ? defaultSelected
       : Math.min(listState.selected, matches.length - 1)
     : -1
-  const choose = (item: CommandItem) => {
+  const choose = (item: CommandItem, completeOnly = false) => {
     if (!item.enabled) {
-      showToast({ key: 'slashToolDisabled' }, { placement: 'center' })
+      showToast({ key: item.modeError ?? 'slashToolDisabled' }, { placement: 'center' })
       inputRef.current?.focus({ preventScroll: true })
       return
     }
+    if (item.action === 'send' && !completeOnly) {
+      setDraftText(draftKey, item.text)
+      onSend()
+      return
+    }
     setDraftText(draftKey, item.text + ' ')
+    if (item.action === 'ask') {
+      showToast({ key: 'slashGuideQuestion' }, { placement: 'center' })
+    }
     inputRef.current?.focus({ preventScroll: true })
   }
 
@@ -227,7 +265,7 @@ function CommandList({
         setListState((prev) => ({ ...prev, selected: next }))
         list.children[next]?.scrollIntoView({ block: 'nearest' })
       } else if (active >= 0 && (event.key === 'Tab' || (!isMobile && event.key === 'Enter'))) {
-        choose(matches[active])
+        choose(matches[active], event.key === 'Tab')
       } else {
         return
       }
@@ -288,6 +326,7 @@ function CommandList({
               onClick={() => open && choose(item)}
             >
               <strong>{item.text}</strong>
+              {item.modeError && <small>{t(item.modeError)}</small>}
             </button>
           ))}
         </div>

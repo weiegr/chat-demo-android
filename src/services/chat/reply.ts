@@ -221,9 +221,12 @@ export const getReplyText = (reply: AssistantMessage) =>
  * 只有正常达到输出上限或被停止的回复可续写，报错回复不能续写。
  * 末条限制由调用方判断，拒绝和客户端工具调用不能续写。
  * 本轮含服务端工具调用或结果（含 READ_LINK 和孤立结果块）的回复不能续写。
+ * RP 的旁路搜索只在本地展示，已有正文时可携带纯文本检索摘录继续生成。
  * 服务端模板提示不能作为续写前缀。
  */
 export const canContinueReply = (reply: AssistantMessage): boolean => {
+  const resumeSearch =
+    reply.mode === 'rp' && reply.blocks.some((block) => block.type === 'text' && block.text.trim())
   if (
     !reply.prefix ||
     reply.writingLength ||
@@ -231,8 +234,10 @@ export const canContinueReply = (reply: AssistantMessage): boolean => {
     reply.stopReason === 'tool_use' ||
     reply.blocks.some(
       (block) =>
-        block.type === 'server_tool_use' ||
-        block.type === 'web_search_tool_result' ||
+        (block.type === 'server_tool_use' &&
+          !(resumeSearch && block.id.startsWith('bypass-search-'))) ||
+        (block.type === 'web_search_tool_result' &&
+          !(resumeSearch && block.tool_use_id.startsWith('bypass-search-'))) ||
         block.type === 'web_fetch_tool_result' ||
         block.type === 'tool_use' ||
         block.type === 'client_tool_result' ||
@@ -605,12 +610,25 @@ const appendRequestContext = (question: UserMessageParam, context: string) => {
   }
 }
 
-/** 历史中会进入请求上下文的轮次：提问后紧跟可用回答的才保留 */
-export const getContextRounds = (history: Message[]): [UserMessage, AssistantMessage][] => {
+/** 手动压缩只生成时间线，摘要属于命令自己的分支，不回写之前的共同祖先。 */
+export const isRpCompactionOnly = (
+  reply: AssistantMessage
+): reply is AssistantMessage & Required<Pick<AssistantMessage, 'rpCompaction'>> =>
+  reply.status === 'done' && !reply.blocks.length && Boolean(reply.rpCompaction)
+
+/** 仅 RP 组装上下文时额外保留摘要边界，命令本身永远不进入请求。 */
+export const getContextRounds = (
+  history: Message[],
+  includeRpBoundaries = false
+): [UserMessage, AssistantMessage][] => {
   const rounds: [UserMessage, AssistantMessage][] = []
   for (let i = 0; i + 1 < history.length; i++) {
     const [user, reply] = [history[i], history[i + 1]]
-    if (user.role === 'user' && isUsableReply(reply)) {
+    if (
+      user.role === 'user' &&
+      ((includeRpBoundaries && reply.role === 'assistant' && isRpCompactionOnly(reply)) ||
+        isUsableReply(reply))
+    ) {
       rounds.push([user, reply])
       i++
     }
@@ -668,7 +686,11 @@ export const toRequestMessages = (
     messages.push({ role: 'latest_reminder', content: reminder })
     previousReminder = reminder
   }
-  for (const [user, reply] of getContextRounds(history)) {
+  for (const [user, reply] of getContextRounds(history, Boolean(options?.onContextRound))) {
+    if (isRpCompactionOnly(reply)) {
+      options?.onContextRound?.(reply, messages.length, previousReminder)
+      continue
+    }
     const spectrogramIds = getAudioSpectrogramIds(user.files)
     const hasInlineText = user.files.some((file) => texts?.has(file.id))
     const hasOcr =
@@ -739,9 +761,10 @@ export const toRequestMessages = (
     })
     if (!omitServerTools) {
       appendRequestContext(userParam.message, buildClientToolRecord(reply))
-      if (hasWebSearchRecord(reply)) {
-        latestSearch = { reply, question: userParam.message }
-      }
+    }
+    // 跨模式追问只带最近一轮的纯文本摘录，RP 不回传服务端工具块。
+    if (hasWebSearchRecord(reply)) {
+      latestSearch = { reply, question: userParam.message }
     }
     messages.push(userParam.message, ...replyParams)
     options?.onContextRound?.(reply, messages.length, previousReminder)
@@ -767,6 +790,9 @@ export const toRequestMessages = (
         : undefined,
       prepend: options?.searchContext,
     })
+    if (prefix && omitServerTools && hasWebSearchRecord(prefix)) {
+      appendRequestContext(questionParam.message, buildWebSearchRecord(prefix))
+    }
     messages.push(questionParam.message)
     hasVideoContext ||= questionParam.hasVideo
   }

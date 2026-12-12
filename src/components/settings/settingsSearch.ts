@@ -34,6 +34,7 @@ export type SettingsSearchItemId =
   | 'fontScale'
   | 'fontScaleFollowSystem'
   | 'liveAvatar'
+  | 'liquidGlass'
   | 'modeHints'
   | 'thinkingChain'
   | 'autoCollapseThinking'
@@ -47,14 +48,18 @@ export type SettingsSearchItemId =
   | 'videoUpload'
   | 'videoAudio'
   | 'quickCameraShortcut'
+  | 'contextCompression'
   | 'chatTools'
   | 'toolReadLink'
   | 'toolCurrentTime'
+  | 'toolLocation'
   | 'toolBalance'
   | 'toolAppGuide'
   | 'toolDrawImage'
   | 'toolImageGeneration'
   | 'toolWritingLength'
+  | 'toolRpBypassSearch'
+  | 'toolRpCompression'
   | 'toolRenderHtml'
   | 'locale'
   | 'debug'
@@ -87,6 +92,7 @@ export interface SettingsSearchContext {
   fontScaleFollowSystem: boolean
   fontScale: number
   effectiveFontScale: number
+  liquidGlassEnabled: boolean
   modeHintsEnabled: boolean
   autoCollapseThinking: boolean
   memoryEnabled: boolean
@@ -97,6 +103,8 @@ export interface SettingsSearchContext {
   toolDrawImageEnabled: boolean
   toolImageGenerationEnabled: boolean
   toolWritingLengthEnabled: boolean
+  toolRpBypassSearchEnabled: boolean
+  toolRpCompressionEnabled: boolean
   toolRenderHtmlEnabled: boolean
 }
 
@@ -569,6 +577,13 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         ],
       },
       {
+        id: 'liquidGlass',
+        title: t('settingsLiquidGlass'),
+        path: personalizationLabel,
+        valueText: onOff(ctx.liquidGlassEnabled),
+        keywords: ['液态玻璃', '玻璃效果', '折射', '透明', 'liquid glass', 'refraction'],
+      },
+      {
         id: 'modeHints',
         title: t('settingsModeHints'),
         path: personalizationLabel,
@@ -778,6 +793,14 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
 
   items.push(
     {
+      id: 'contextCompression',
+      title: t('settingsContextCompression'),
+      path: chatGroupLabel,
+      keywords: [
+        t('settingsAutoCompress'), 'RP模式', '压缩上下文', '剧情摘要', '上下文占用', 'context compression', 'compaction',
+      ],
+    },
+    {
       id: 'chatTools',
       title: t('settingsTools'),
       path: chatGroupLabel,
@@ -813,6 +836,22 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
       keywords: ['时间工具', '当前时间', '设备时间', '时区', 'current time', 'local time', 'time zone'],
     },
     {
+      id: 'toolLocation',
+      title: t('settingsToolLocation'),
+      path: fastToolsPath,
+      valueText: onOff(ctx.allowAiLocation),
+      keywords: [
+        '位置工具',
+        '真实位置',
+        '定位',
+        '获取位置',
+        '位置权限',
+        'location tool',
+        'device location',
+        'gps',
+      ],
+    },
+    {
       id: 'toolBalance',
       title: t('settingsToolBalance'),
       path: fastToolsPath,
@@ -846,6 +885,20 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
       path: fastToolsPath,
       valueText: onOff(ctx.toolWritingLengthEnabled),
       keywords: ['写作精准长度', '精准长度', '精确字数', '字数校验', 'writing length', 'exact length'],
+    },
+    {
+      id: 'toolRpBypassSearch',
+      title: t('bypassSearch'),
+      path: joinSettingsPath(chatGroupLabel, t('settingsTools'), t('settingsToolGroupRp')),
+      valueText: onOff(ctx.toolRpBypassSearchEnabled),
+      keywords: ['RP模式', '旁路搜索', '联网搜索', 'RP search', 'bypass search', 'web search'],
+    },
+    {
+      id: 'toolRpCompression',
+      title: t('settingsToolRpCompression'),
+      path: joinSettingsPath(chatGroupLabel, t('settingsTools'), t('settingsToolGroupRp')),
+      valueText: onOff(ctx.toolRpCompressionEnabled),
+      keywords: ['RP模式', '压缩上下文', '手动压缩', '剧情摘要', '/compress', 'context compression'],
     },
     {
       id: 'toolRenderHtml',

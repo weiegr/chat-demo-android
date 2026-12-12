@@ -2,6 +2,7 @@ import clsx from 'clsx'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate, type TranslationKey } from '../../i18n/index.js'
 import {
+  setAllowAiLocation,
   setToolAppGuideEnabled,
   setToolBalanceEnabled,
   setToolCurrentTimeEnabled,
@@ -9,21 +10,30 @@ import {
   setToolImageGenerationEnabled,
   setToolReadLinkEnabled,
   setToolRenderHtmlEnabled,
+  setToolRpBypassSearchEnabled,
+  setToolRpCompressionEnabled,
   setToolWritingLengthEnabled,
   useSettings,
 } from '../../services/settings.js'
 import { Switch } from '../base/Switch.js'
 import { InfoModalButton } from './InfoModalButton.js'
 import styles from './Settings.module.css'
+import {
+  openDeviceLocationSettings,
+  requestPreciseLocationPermission,
+} from '../../services/geolocation.js'
 
 type ToolSettingKey =
   | 'toolReadLinkEnabled'
   | 'toolCurrentTimeEnabled'
+  | 'allowAiLocation'
   | 'toolBalanceEnabled'
   | 'toolAppGuideEnabled'
   | 'toolDrawImageEnabled'
   | 'toolImageGenerationEnabled'
   | 'toolWritingLengthEnabled'
+  | 'toolRpBypassSearchEnabled'
+  | 'toolRpCompressionEnabled'
   | 'toolRenderHtmlEnabled'
 
 type ToolSettingItem = {
@@ -38,6 +48,27 @@ type ToolSettingGroup = {
   id: string
   titleKey: TranslationKey
   items: readonly ToolSettingItem[]
+}
+
+/** 与位置设置页一致：打开开关就请求系统定位权限，被系统拒绝时引导去设置页 */
+const toggleAiLocation = (enabled: boolean) => {
+  setAllowAiLocation(enabled)
+  if (!enabled) {
+    return
+  }
+  void requestPreciseLocationPermission().then((result) => {
+    if (result.blockedUpgrade && !result.fineGranted) {
+      openDeviceLocationSettings()
+    }
+  })
+}
+
+const compressionTool: ToolSettingItem = {
+  settingId: 'toolRpCompression',
+  key: 'toolRpCompressionEnabled',
+  labelKey: 'settingsToolRpCompression',
+  descKey: 'settingsToolRpCompressionDesc',
+  onChange: setToolRpCompressionEnabled,
 }
 
 const TOOL_SETTING_GROUPS: readonly ToolSettingGroup[] = [
@@ -58,6 +89,13 @@ const TOOL_SETTING_GROUPS: readonly ToolSettingGroup[] = [
         labelKey: 'settingsToolCurrentTime',
         descKey: 'settingsToolCurrentTimeDesc',
         onChange: setToolCurrentTimeEnabled,
+      },
+      {
+        settingId: 'toolLocation',
+        key: 'allowAiLocation',
+        labelKey: 'settingsToolLocation',
+        descKey: 'settingsToolLocationDesc',
+        onChange: toggleAiLocation,
       },
       {
         settingId: 'toolBalance',
@@ -97,6 +135,20 @@ const TOOL_SETTING_GROUPS: readonly ToolSettingGroup[] = [
     ],
   },
   {
+    id: 'rp',
+    titleKey: 'settingsToolGroupRp',
+    items: [
+      {
+        settingId: 'toolRpBypassSearch',
+        key: 'toolRpBypassSearchEnabled',
+        labelKey: 'bypassSearch',
+        descKey: 'settingsToolRpBypassSearchDesc',
+        onChange: setToolRpBypassSearchEnabled,
+      },
+      compressionTool,
+    ],
+  },
+  {
     id: 'global',
     titleKey: 'settingsToolGroupGlobal',
     items: [
@@ -115,63 +167,7 @@ const TOOL_SETTING_GROUPS: readonly ToolSettingGroup[] = [
 export const ChatToolsPage = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
-  const toolReadLinkEnabled = useSettings((state) => state.toolReadLinkEnabled)
-  const toolCurrentTimeEnabled = useSettings((state) => state.toolCurrentTimeEnabled)
-  const toolBalanceEnabled = useSettings((state) => state.toolBalanceEnabled)
-  const toolAppGuideEnabled = useSettings((state) => state.toolAppGuideEnabled)
-  const toolDrawImageEnabled = useSettings((state) => state.toolDrawImageEnabled)
-  const toolImageGenerationEnabled = useSettings((state) => state.toolImageGenerationEnabled)
-  const toolWritingLengthEnabled = useSettings((state) => state.toolWritingLengthEnabled)
-  const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
-
-  const values: Record<ToolSettingKey, boolean> = {
-    toolReadLinkEnabled,
-    toolCurrentTimeEnabled,
-    toolBalanceEnabled,
-    toolAppGuideEnabled,
-    toolDrawImageEnabled,
-    toolImageGenerationEnabled,
-    toolWritingLengthEnabled,
-    toolRenderHtmlEnabled,
-  }
-
-  const renderItem = (item: ToolSettingItem) => {
-    const label = t(item.labelKey)
-    const description = t(item.descKey)
-    const checked = values[item.key]
-
-    if (isMobile) {
-      return (
-        <div
-          key={item.settingId}
-          data-setting-id={item.settingId}
-          className={clsx(styles.cell, styles.switchHeader)}
-        >
-          <div className={styles.labelRow}>
-            <span className={styles.label}>{label}</span>
-            <InfoModalButton ariaLabel={label} description={description} />
-          </div>
-          <Switch checked={checked} ariaLabel={label} onChange={item.onChange} />
-        </div>
-      )
-    }
-
-    return (
-      <div
-        key={item.settingId}
-        data-setting-id={item.settingId}
-        className={clsx(styles.cell, styles.row)}
-      >
-        <div className={styles.text}>
-          <div className={styles.labelRow}>
-            <span className={styles.label}>{label}</span>
-            <InfoModalButton ariaLabel={label} description={description} />
-          </div>
-        </div>
-        <Switch checked={checked} ariaLabel={label} onChange={item.onChange} />
-      </div>
-    )
-  }
+  const renderItem = (item: ToolSettingItem) => <ToolSwitch key={item.settingId} item={item} />
 
   if (isMobile) {
     return (
@@ -194,6 +190,40 @@ export const ChatToolsPage = () => {
           {group.items.map(renderItem)}
         </section>
       ))}
+    </div>
+  )
+}
+
+export const CompressionToolSwitch = () => <ToolSwitch item={compressionTool} />
+
+function ToolSwitch({ item }: { item: ToolSettingItem }) {
+  const isMobile = useIsMobile()
+  const t = useTranslate()
+  const label = t(item.labelKey)
+  const description = t(item.descKey)
+  const checked = useSettings((state) => state[item.key])
+
+  if (isMobile) {
+    return (
+      <div data-setting-id={item.settingId} className={clsx(styles.cell, styles.switchHeader)}>
+        <div className={styles.labelRow}>
+          <span className={styles.label}>{label}</span>
+          <InfoModalButton ariaLabel={label} description={description} />
+        </div>
+        <Switch checked={checked} ariaLabel={label} onChange={item.onChange} />
+      </div>
+    )
+  }
+
+  return (
+    <div data-setting-id={item.settingId} className={clsx(styles.cell, styles.row)}>
+      <div className={styles.text}>
+        <div className={styles.labelRow}>
+          <span className={styles.label}>{label}</span>
+          <InfoModalButton ariaLabel={label} description={description} />
+        </div>
+      </div>
+      <Switch checked={checked} ariaLabel={label} onChange={item.onChange} />
     </div>
   )
 }

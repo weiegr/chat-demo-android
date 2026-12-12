@@ -55,7 +55,8 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
         summary: '先推理再回答，适合数学、代码和复杂问题',
         entryId: 'thinking',
       },
-      { title: '智能搜索', summary: '回答前上网查最新信息', entryId: 'search' },
+      { title: '上下文压缩', summary: '自动或手动整理 RP 模式的剧情', entryId: 'context-compression' },
+      { title: '智能搜索与旁路搜索', summary: '回答前上网查最新信息', entryId: 'search' },
       { title: '阅读链接', summary: '读取消息里的网页内容', entryId: 'read-link' },
       { title: '精准长度', summary: '按指定长度生成并核验写作正文', entryId: 'writing-length' },
       {
@@ -131,6 +132,7 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
         summary: '自定义背景图和动态视差',
         entryId: 'chat-background',
       },
+      { title: '液态玻璃', summary: '开关按钮、设置开关、搜索框和模式切换的玻璃效果', entryId: 'liquid-glass' },
       {
         title: 'Live形象',
         summary: '为实时通话自定义四态形象图',
@@ -271,17 +273,27 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'current-time',
     title: '当前时间工具',
     summary: '快速模式可按需读取设备的当前时间和时区，精确到秒。',
-    steps: '在「工具」页开启「当前时间」，然后在快速模式开启「深度思考」并询问当前时间。',
+    steps: '在「工具」页开启「当前时间」，然后在快速模式发送 /时间，或开启「深度思考」并询问当前时间。',
     page: 'tools',
     keywords: ['时间工具', '当前时间设置', 'current time tool', 'device time'],
   },
   {
-    id: 'search',
-    title: '智能搜索',
+    id: 'context-compression',
+    title: '上下文压缩',
     summary:
-      '让 AI 回答前先上网查资料，适合新闻、最新信息、人物、地点等需要核实的提问；快速和专家模式可用，RP 模式不启用。',
-    steps: '输入框下方的「智能搜索」开关',
-    keywords: ['智能搜索', '联网', '搜索', '最新', '新闻', '查资料', 'search', 'web'],
+      '仅 RP 模式自动压缩。发送前和完整回复结束时检查上下文占用，达到设定比例后调用 Flash 整理早期剧情，额外消耗 Token。聊天记录保留，下一轮可在思考链时间线上展开压缩摘要。',
+    steps: '设置 → 对话设置 → 上下文压缩，拖动「自动触发压缩上下文」滑块。默认 80%，范围 10% 到 95%。也可在 RP 模式发送 /压缩上下文，直接在本轮思考链查看结果。「工具 → RP模式」和「上下文压缩」中的「压缩上下文工具」开关同步，仅控制手动命令。',
+    page: 'contextCompression',
+    keywords: ['压缩上下文', '上下文压缩', '自动压缩', '剧情摘要', '上下文占用', 'context compression'],
+  },
+  {
+    id: 'search',
+    title: '智能搜索与旁路搜索',
+    summary:
+      '快速模式使用智能搜索。专家模式和 RP 模式使用旁路搜索，按需先查网页，再把结果随提问发送。RP 的 Flash 和 Pro 都支持长文本，切换模型会保留搜索开关。',
+    steps: '点击输入框下方的「智能搜索」或「旁路搜索」。若 RP 模式下没有搜索按钮，请在「设置 → 工具 → RP模式」开启「旁路搜索」。',
+    page: 'tools',
+    keywords: ['智能搜索', '旁路搜索', 'bypass search', '联网', '搜索', '最新', '新闻', '查资料', 'search', 'web'],
   },
   {
     id: 'read-link',
@@ -302,7 +314,7 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'chat-tools',
     title: '工具设置',
     summary:
-      '快速模式可在「对话设置 → 工具」中独立开关阅读链接、当前时间、账户余额查询、应用功能文档、像素画、云端生图和写作精准长度；全局模式栏可开关「渲染界面美化（HTML）」（所有模式生效，用于直接渲染未被 Markdown 代码块包裹的原始 HTML）。',
+      '快速模式可在「对话设置 → 工具」中独立开关阅读链接、当前时间、真实位置、账户余额查询、应用功能文档、像素画、云端生图和写作精准长度。RP模式栏的「旁路搜索」同时控制 Flash 和 Pro，关闭后保留各会话的搜索选择。全局模式栏可开关「渲染界面美化（HTML）」（所有模式生效，用于直接渲染未被 Markdown 代码块包裹的原始 HTML）。',
     steps: '设置 → 对话设置 → 工具（桌面端为通用设置 → 工具）',
     page: 'tools',
     keywords: [
@@ -318,6 +330,8 @@ const ENTRIES: AppGuideEntry[] = [
       '阅读链接',
       '余额查询',
       '功能文档',
+      '位置工具',
+      '真实位置',
       '像素画',
       '云端生图',
       '精准长度',
@@ -328,8 +342,8 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'slash-commands',
     title: '斜杠命令',
     summary:
-      '快速模式的输入框输入「/」就会列出可用命令，选中后直接填进输入框；还没在设置里启用的工具会置灰，并提示去设置打开。',
-    steps: '快速模式输入框输入「/」；现有命令有 /像素画、/生成图片、/写作工具',
+      '输入「/」查看命令列表。带删除线和模式提示的命令需要切换模式后使用。未启用的工具会置灰，可在「对话设置 → 工具」中开启。',
+    steps: '在 RP 模式点 /压缩上下文 立即整理剧情。在快速模式点 /时间 或 /余额 直接发送。选择 /应用功能文档 后输入问题，例如「/应用功能文档 如何设置聊天背景」。也可选择 /像素画、/生成图片 或 /写作工具 后补充要求。',
     keywords: ['斜杠命令', '斜杠', '命令', '命令列表', '快捷命令', '快捷指令', 'slash', 'command'],
   },
   {
@@ -434,6 +448,14 @@ const ENTRIES: AppGuideEntry[] = [
     steps: '设置 → 对话设置 → 系统提示词',
     page: 'systemPrompt',
     keywords: ['提示词', '系统提示词', '人设', '语气', '自定义', 'prompt'],
+  },
+  {
+    id: 'liquid-glass',
+    title: '液态玻璃',
+    summary: '控制返回按钮、搜索框、模式切换、深度思考、搜索按钮、会话多选框和设置开关的玻璃效果。默认开启。',
+    steps: '设置 → 个性化 → 液态玻璃',
+    page: 'liquidGlass',
+    keywords: ['液态玻璃', '玻璃效果', '液态', 'liquid glass'],
   },
   {
     id: 'chat-background',
@@ -582,7 +604,7 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'balance',
     title: '余额查询',
     summary: '快速模式和专家模式都能直查当前 API Key 的账户余额，需先配置 API Key。',
-    steps: '在对话框单独发送「查询 API 余额」',
+    steps: '快速模式发送 /余额，或在对话框单独发送「查询 API 余额」',
     keywords: ['余额', '额度', '欠费', '还能用多久', '充值', 'balance', 'credit'],
   },
   {
@@ -729,6 +751,21 @@ export const toAppGuideOverview = (): AppGuideOverview => ({
   categories: APP_GUIDE_OVERVIEW.map(({ title, items }) => ({ title, items })),
 })
 
+export const formatGuideAnswer = ({
+  overview,
+  matches,
+}: { overview?: AppGuideOverview; matches: AppGuideMatch[] }) => {
+  if (overview) {
+    return overview.categories.map(({ title, items }) =>
+      [`**${title}**`, ...items.map((item) => `- ${item.title}　${item.summary}`)].join('\n')
+    ).join('\n\n')
+  }
+  return matches.map(({ title, summary, steps, settingsUrl }) =>
+    [`**${title}**`, summary, steps, settingsUrl && `[打开设置](${settingsUrl})`]
+      .filter(Boolean).join('\n\n')
+  ).join('\n\n')
+}
+
 export const buildAppGuideOverviewContext = () =>
   [
     '### 功能总览',
@@ -744,7 +781,7 @@ export const buildAppGuideOverviewContext = () =>
 const FEATURE_QUESTION_PATTERN =
   /怎么(?!样)|如何|怎样|在哪|哪里|设置|功能|开关|有什么用|支持|能不能|可不可以|介绍|帮助|打开|开启|关闭|暂停|切换|howto|where|setting|feature|support|turnon|turnoff|enable|disable/
 const APP_FEATURE_PATTERN =
-  /全局记忆|会话记忆|(?:开启|关闭|暂停).{0,8}记忆|智能搜索|深度思考|语音播报|实时通话|聊天背景|系统提示词|(?:快速|专家|rp)模式|导[入出](?:会话|聊天记录)|阅读链接|像素画|余额查询|自动备份|诊断日志|导出日志|斜杠命令|切换模式|写作工具|数据恢复|数据丢了|会话不见了|聊天记录没了|globalmemory|chatmemory|memorysettings|smartsearch|deepthinking|chatbackground|systemprompt|expertmode|rpmode/
+  /全局记忆|会话记忆|(?:开启|关闭|暂停).{0,8}记忆|智能搜索|旁路搜索|压缩上下文|上下文压缩|深度思考|语音播报|实时通话|聊天背景|液态玻璃|系统提示词|(?:快速|专家|rp)模式|导[入出](?:会话|聊天记录)|阅读链接|像素画|余额查询|自动备份|诊断日志|导出日志|斜杠命令|切换模式|写作工具|数据恢复|数据丢了|会话不见了|聊天记录没了|globalmemory|chatmemory|memorysettings|smartsearch|bypasssearch|deepthinking|chatbackground|systemprompt|expertmode|rpmode/
 
 /** 本地注入用：把命中的文档拼成可直接放进 system 提示词的摘录。 */
 export const buildAppGuideContext = (query: string, limit = 3): string => {

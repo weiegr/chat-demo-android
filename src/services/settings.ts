@@ -21,6 +21,13 @@ export type DarkBackgroundIntensity = 'soft' | 'balanced' | 'deep' | 'oled'
 export type ChatMode = 'fast' | 'expert' | 'rp'
 export type QuickCameraShortcut = 'on' | 'when-occupied' | 'off'
 
+export const MIN_RP_COMPRESSION = 10
+export const MAX_RP_COMPRESSION = 95
+const normalizeRpCompression = (value: number) =>
+  Number.isFinite(value) && value >= MIN_RP_COMPRESSION && value <= MAX_RP_COMPRESSION
+    ? Math.round(value)
+    : 80
+
 export const MIN_FONT_SCALE = 0.7
 export const MAX_FONT_SCALE = 1.3
 export const FONT_SCALE_STEP = 0.15
@@ -45,6 +52,9 @@ export const DEFAULT_EXPERT_SYSTEM_PROMPT = '该助手为DeepSeek Pro，由深�
 /** RP 模式系统提示词默认值：明确角色扮演边界，可在设置中修改或清空 */
 export const DEFAULT_RP_SYSTEM_PROMPT =
   '你是 AI RP 助手，专注于沉浸式虚构角色扮演。请始终遵循用户设定的角色、语气与世界观，保持人设和剧情连贯，不擅自跳出角色或代替用户行动；用户未指定设定时，主动配合并推动剧情发展。'
+
+/** RP 两个模型均保持长文本通道，和专家模式一样在发送前独立搜索。 */
+export const usesBypassSearch = (mode: ChatMode) => mode === 'expert' || mode === 'rp'
 
 /** 根据对话模式与 RP 模式所选模型解析实际请求的模型 ID */
 export const resolveModeModel = (mode: ChatMode, rpModel: ChatModel): ChatModel => {
@@ -78,6 +88,7 @@ type Settings = {
   rpSystemPrompt: string
   chatMode: ChatMode
   rpModel: ChatModel
+  rpCompressionPercent: number
   thinking: boolean
   search: boolean
   siderCollapsed: boolean
@@ -91,6 +102,8 @@ type Settings = {
   personalCenterEnabled: boolean
   /** 开启个人中心时，静置后是否自动隐藏顶部背景图和头像旁的编辑按钮 */
   autoHideProfileEditButtons: boolean
+  /** 所有液态玻璃控件共用此偏好。 */
+  liquidGlassEnabled: boolean
   /** 是否在新对话页面显示各模式下方的提示语 */
   modeHintsEnabled: boolean
   /** 是否在快速、专家和 RP 模式下自动收起思考链 */
@@ -109,6 +122,10 @@ type Settings = {
   toolImageGenerationEnabled: boolean
   /** 快速模式内置工具：写作精准长度 */
   toolWritingLengthEnabled: boolean
+  /** RP 模式：允许两个模型使用旁路搜索，独立于各会话的搜索选择 */
+  toolRpBypassSearchEnabled: boolean
+  /** 仅控制 RP 手动压缩命令，自动压缩仍按阈值触发。 */
+  toolRpCompressionEnabled: boolean
   /** 全局模式：在对话中直接渲染未被 Markdown 代码块包裹的 HTML */
   toolRenderHtmlEnabled: boolean
 }
@@ -224,6 +241,7 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     rpSystemPrompt: read(KEYS.rpSystemPrompt) ?? DEFAULT_RP_SYSTEM_PROMPT,
     chatMode: initialChatMode(),
     rpModel: initialRpModel(),
+    rpCompressionPercent: normalizeRpCompression(Number(read(KEYS.rpCompressionPercent))),
     thinking: read(KEYS.thinking) === 'true',
     search: read(KEYS.search) !== 'false',
     siderCollapsed: read(KEYS.siderCollapsed) === 'true',
@@ -232,6 +250,7 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     fontScale: initialFontScale(),
     personalCenterEnabled: read(KEYS.personalCenterEnabled) === 'true',
     autoHideProfileEditButtons: read(KEYS.autoHideProfileEditButtons) !== 'false',
+    liquidGlassEnabled: read(KEYS.liquidGlassEnabled) !== 'false',
     modeHintsEnabled: read(KEYS.modeHintsEnabled) !== 'false',
     autoCollapseThinking: read(KEYS.autoCollapseThinking) === 'true',
     toolReadLinkEnabled: read(KEYS.toolReadLinkEnabled) !== 'false',
@@ -241,6 +260,8 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     toolDrawImageEnabled: read(KEYS.toolDrawImageEnabled) !== 'false',
     toolImageGenerationEnabled: read(KEYS.toolImageGenerationEnabled) !== 'false',
     toolWritingLengthEnabled: read(KEYS.toolWritingLengthEnabled) !== 'false',
+    toolRpCompressionEnabled: read(KEYS.toolRpCompressionEnabled) !== 'false',
+    toolRpBypassSearchEnabled: read(KEYS.toolRpBypassSearchEnabled) !== 'false',
     toolRenderHtmlEnabled: read(KEYS.toolRenderHtmlEnabled) === 'true',
   }
 }
@@ -339,6 +360,12 @@ export const setChatMode = (chatMode: ChatMode) => {
   useSettings.setState({ chatMode })
 }
 
+export const setRpCompressionPercent = (value: number) => {
+  const rpCompressionPercent = normalizeRpCompression(value)
+  write(KEYS.rpCompressionPercent, String(rpCompressionPercent))
+  useSettings.setState({ rpCompressionPercent })
+}
+
 export const setRpModel = (rpModel: ChatModel) => {
   write(KEYS.rpModel, rpModel)
   useSettings.setState({ rpModel })
@@ -404,6 +431,11 @@ export const setAutoHideProfileEditButtons = (autoHideProfileEditButtons: boolea
   useSettings.setState({ autoHideProfileEditButtons })
 }
 
+export const setLiquidGlassEnabled = (liquidGlassEnabled: boolean) => {
+  write(KEYS.liquidGlassEnabled, String(liquidGlassEnabled))
+  useSettings.setState({ liquidGlassEnabled })
+}
+
 export const setModeHintsEnabled = (modeHintsEnabled: boolean) => {
   write(KEYS.modeHintsEnabled, String(modeHintsEnabled))
   useSettings.setState({ modeHintsEnabled })
@@ -447,6 +479,16 @@ export const setToolImageGenerationEnabled = (toolImageGenerationEnabled: boolea
 export const setToolWritingLengthEnabled = (toolWritingLengthEnabled: boolean) => {
   write(KEYS.toolWritingLengthEnabled, String(toolWritingLengthEnabled))
   useSettings.setState({ toolWritingLengthEnabled })
+}
+
+export const setToolRpCompressionEnabled = (toolRpCompressionEnabled: boolean) => {
+  write(KEYS.toolRpCompressionEnabled, String(toolRpCompressionEnabled))
+  useSettings.setState({ toolRpCompressionEnabled })
+}
+
+export const setToolRpBypassSearchEnabled = (toolRpBypassSearchEnabled: boolean) => {
+  write(KEYS.toolRpBypassSearchEnabled, String(toolRpBypassSearchEnabled))
+  useSettings.setState({ toolRpBypassSearchEnabled })
 }
 
 export const setToolRenderHtmlEnabled = (toolRenderHtmlEnabled: boolean) => {

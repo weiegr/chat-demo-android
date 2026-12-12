@@ -1,4 +1,6 @@
 declare const styles: {
+  readonly compressionCard: string
+  readonly compressionSlider: string
   readonly settingsOverlay: string
   readonly settingsOverlayVisible: string
   readonly dialog: string

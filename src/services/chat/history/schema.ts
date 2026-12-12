@@ -315,11 +315,23 @@ const readMode = (value: unknown) =>
 const readModel = (value: unknown) =>
   value === 'deepseek-flash' || value === 'deepseek-v4-pro' ? value : undefined
 
+const readRpCompaction = (value: unknown) => {
+  if (!value) {
+    return
+  }
+  const item = record(value)
+  const summary = readRpSummary(item.summary)
+  const window = count(item.window)
+  return summary && window
+    ? { before: count(item.before), after: count(item.after), window, summary }
+    : undefined
+}
+
 const message: Read<ChatMessage> = (value) => {
   const item = record(value)
   const role = oneOf('USER', 'ASSISTANT')(item.role)
   const rpSummary =
-    __BETA__ && role === 'ASSISTANT' ? readRpSummary(item.api_demo_rp_summary) : undefined
+    role === 'ASSISTANT' ? readRpSummary(item.api_demo_rp_summary) : undefined
   const writingLength =
     role === 'USER' && item.api_demo_writing_length === null
       ? null
@@ -382,6 +394,10 @@ const message: Read<ChatMessage> = (value) => {
     inserted_at: time(item.inserted_at),
     fragments: list(fragment)(item.fragments).filter((item): item is Fragment => item !== null),
     ...(rpSummary && { api_demo_rp_summary: rpSummary }),
+    ...(role === 'ASSISTANT' && {
+      api_demo_rp_compaction: readRpCompaction(item.api_demo_rp_compaction),
+      api_demo_rp_next_compaction: readRpCompaction(item.api_demo_rp_next_compaction),
+    }),
     ...(writingLength !== undefined && { api_demo_writing_length: writingLength }),
     ...(images?.length && { api_demo_generated_images: images }),
     ...(cloudImages?.length && { api_demo_cloud_images: cloudImages }),

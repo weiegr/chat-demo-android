@@ -11,6 +11,7 @@ import {
   type AssistantMessage,
   type ClientToolResultBlock,
   type MemoryToolStepBlock,
+  type RpCompactionResult,
   type ThinkingPart,
 } from './types.js'
 
@@ -140,6 +141,7 @@ export type ThinkingStep = { type: 'thinking'; key: string; blocks: ThinkingPart
 export type PreambleStep = { type: 'text'; key: string; markdown: string }
 
 export type Step =
+  | { type: 'rp_compaction'; result: RpCompactionResult }
   | SearchStep
   | OpenStep
   | FindStep
@@ -332,6 +334,9 @@ export const buildReplyView = (reply: AssistantMessage, streaming: boolean): Rep
   const searchResults: Source[] = []
   const finalImages: GeneratedImageItem[] = []
   const steps: Step[] = []
+  if (reply.rpCompaction) {
+    steps.push({ type: 'rp_compaction', result: reply.rpCompaction })
+  }
   const mergedSearch = new Map<ServerToolKind, SearchStep>()
   let mergedThinking: ThinkingStep | null = null
   let pendingText: { index: number; text: string; citations?: TextCitation[] }[] = []

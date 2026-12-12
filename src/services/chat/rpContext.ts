@@ -3,6 +3,7 @@ import type { ChatModel, MessageParam, MessageUsage } from '../api/types.js'
 import { DISPLAY_ONLY_MATH_PROMPT } from '../markdown/displayOnlyMath.js'
 import {
   getContextRounds,
+  isRpCompactionOnly,
   RP_PREVIEW_FILE_PREFIX,
   RP_PREVIEW_TEXT_PREFIX,
   toRequestMessages,
@@ -73,11 +74,14 @@ export const readRpSummary = (value: unknown) =>
     ? value.trim()
     : undefined
 
+const summaryAt = (reply: AssistantMessage) =>
+  readRpSummary(isRpCompactionOnly(reply) ? reply.rpCompaction.summary : reply.rpSummary)
+
 export const getRpHistoryForFiles = (history: Message[]) => {
-  const rounds = getContextRounds(history)
+  const rounds = getContextRounds(history, true)
   let start = 0
   rounds.forEach(([, reply], index) => {
-    if (readRpSummary(reply.rpSummary)) {
+    if (summaryAt(reply)) {
       start = index + 1
     }
   })
@@ -101,6 +105,7 @@ export const buildRpPrompt = ({
   thinking,
   texts,
   ocrTexts,
+  searchContext,
   preview = false,
   pendingTextIds,
 }: {
@@ -112,6 +117,7 @@ export const buildRpPrompt = ({
   thinking: boolean
   texts?: Map<string, string>
   ocrTexts?: Map<string, string>
+  searchContext?: string
   preview?: boolean
   pendingTextIds?: ReadonlySet<string>
 }): RpPrompt => {
@@ -127,6 +133,7 @@ export const buildRpPrompt = ({
     {
       texts,
       ocrTexts,
+      searchContext,
       omitServerTools: true,
       omitLatestReminder: pro,
       useOcrForVisual: pro,
@@ -172,7 +179,7 @@ export const currentRpContext = (prompt: RpPrompt, system: string) => {
   let cutoff: RpRound | undefined
   let summary: string | undefined
   for (const round of prompt.rounds) {
-    const saved = readRpSummary(round.reply.rpSummary)
+    const saved = summaryAt(round.reply)
     if (saved) {
       cutoff = round
       summary = saved
@@ -302,7 +309,8 @@ export const planRpCompaction = (
   system: string,
   budget: number,
   summaryTokens: number,
-  force: boolean
+  force: boolean,
+  threshold: number
 ) => {
   const from = current.cutoff?.end ?? 0
   const counts = [0]
@@ -311,7 +319,8 @@ export const planRpCompaction = (
   }
   const total = counts[counts.length - 1]
   const base = estimateRpText(summarizeSystem(system, '')) + summaryTokens + 8
-  const target = Math.floor(0.8 * (force ? Math.min(budget, total - counts[from] + base) : budget))
+  // 给后续输入留出余量，避免低阈值下每轮只压缩一小段。
+  const target = Math.floor(0.8 * Math.min(budget, threshold, force ? total - counts[from] + base : Infinity))
   let fallback: RpRound | undefined
   for (const round of prompt.rounds) {
     if (round.end <= from) {
@@ -326,10 +335,10 @@ export const planRpCompaction = (
       return round
     }
     if (reduced <= budget) {
-      fallback ??= round
+      fallback = round
     }
   }
-  // 受本轮输入和续写前缀限制时，至少腾出预算，优先保留仍可放下的原文。
+  // 当前提问或续写前缀过长时，尽可能压缩历史，绝不截断本轮输入。
   return fallback
 }
 

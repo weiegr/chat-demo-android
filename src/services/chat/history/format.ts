@@ -2,7 +2,7 @@ import type { ChatMode } from '../../settings.js'
 import type { ChatModel } from '../../api/types.js'
 import type { AudioAttachmentData } from '../../audio/metadata.js'
 import type { ImageGenerationTrace } from '../../image/trace.js'
-import type { Session, VideoAttachment } from '../types.js'
+import type { RpCompactionResult, Session, VideoAttachment } from '../types.js'
 import type { WritingLengthTarget } from '../writingLength.js'
 
 /**
@@ -87,6 +87,8 @@ export type ChatMessage = {
   fragments: Fragment[]
   /** 剧情摘要涵盖当前助手消息所在的祖先路径。 */
   api_demo_rp_summary?: string
+  api_demo_rp_compaction?: RpCompactionResult
+  api_demo_rp_next_compaction?: RpCompactionResult
   api_demo_mode?: ChatMode
   api_demo_model?: ChatModel
   /** 兼容旧提问的手动配置，并保存助手通过验证的正文长度。 */

@@ -26,7 +26,12 @@ import {
   IconWalletOutline16,
   IconWarningOutline16,
 } from '../base/icons.js'
-import type { AssistantMessage, MemoryToolStepBlock } from '../../services/chat/types.js'
+import { isRpCompactionOnly } from '../../services/chat/reply.js'
+import type {
+  AssistantMessage,
+  MemoryToolStepBlock,
+  RpCompactionResult,
+} from '../../services/chat/types.js'
 import {
   getAreaTitle,
   isDeepSearchKind,
@@ -264,17 +269,97 @@ export const ReplyArea = memo(function ReplyArea({
   hasResponse: boolean
 }) {
   useTranslate()
+  useTicker(streaming && !hasResponse, 1000)
+  const hasContent = view.steps.length > 0 || Boolean(message.thinking && streaming)
+  // 手动命令只有摘要，直接复用思考链标题，不再嵌套一层折叠区。
+  if (isRpCompactionOnly(message)) {
+    return <CompactionTimeline id={message.id} result={message.rpCompaction} />
+  }
+  const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
+  return (
+    <ThinkingTimeline
+      id={message.id}
+      hasContent={hasContent}
+      title={hasContent && thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null}
+      streaming={streaming}
+      hasResponse={hasResponse}
+    >
+      {() =>
+        view.steps.map((step, index) => (
+          <StepItem
+            key={stepKey(step, index)}
+            step={step}
+            message={message}
+            sources={view.sources}
+            streaming={streaming}
+            isLast={index === view.steps.length - 1}
+          />
+        ))
+      }
+    </ThinkingTimeline>
+  )
+})
+
+function CompactionTimeline({
+  id,
+  result,
+  nested = false,
+}: {
+  id: string
+  result: RpCompactionResult
+  nested?: boolean
+}) {
+  const t = useTranslate()
+  const percent = (tokens: number) => Math.round((tokens * 1000) / Math.max(1, result.window)) / 10
+  const before = percent(result.before)
+  const after = percent(result.after)
+  const title = before === after
+    ? t('rpCompressedTokens', { before: result.before, after: result.after })
+    : t('rpCompressed', { before, after })
+  const content = (
+    <Markdown
+      className={styles.compaction}
+      content={result.summary}
+      cacheKey={id + '-compaction'}
+      loading={false}
+      disableLink
+    />
+  )
+  return (
+    <ThinkingTimeline id={id} title={title} nested={nested} hasContent hasResponse streaming={false}>
+      {() =>
+        nested ? content : (
+          <ContentItem isLast active={false}>
+            {content}
+          </ContentItem>
+        )
+      }
+    </ThinkingTimeline>
+  )
+}
+
+function ThinkingTimeline({
+  id,
+  title,
+  hasContent,
+  streaming,
+  hasResponse,
+  nested = false,
+  children,
+}: {
+  id: string
+  title: string | null
+  hasContent: boolean
+  streaming: boolean
+  hasResponse: boolean
+  nested?: boolean
+  children: () => ReactNode
+}) {
   const isMobile = useIsMobile()
   const hasChatBg = useActiveChatBackgroundUrl() !== null
-  const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
+  const autoCollapseThinking = useSettings((state) => nested || state.autoCollapseThinking)
   const reportThinkStuck = useReportThinkStuck()
   const beginThinkTransition = useBeginThinkTransition()
-
-  const hasContent = view.steps.length > 0 || Boolean(message.thinking && streaming)
-  // 未记录请求开关时，按是否有思考内容显示标题。
-  const thinking = message.thinking ?? view.steps.some((step) => step.type === 'thinking')
-  const title =
-    hasContent && thinking ? getAreaTitle(view, streaming, Date.now(), hasResponse) : null
   const hasTitle = Boolean(title)
   const shouldAutoCollapse = hasTitle && (hasResponse || !streaming)
 
@@ -308,7 +393,6 @@ export const ReplyArea = memo(function ReplyArea({
   const previewTouchStartRef = useRef<{ x: number; y: number } | null>(null)
   const previewTouchMovedRef = useRef(false)
   const titleActive = streaming && !hasResponse
-  useTicker(titleActive, 1000)
 
   const effectiveMode: ThinkDisplayMode = hasTitle ? displayMode : 'expanded'
   const isExpanded = effectiveMode === 'expanded'
@@ -316,7 +400,7 @@ export const ReplyArea = memo(function ReplyArea({
   const collapseVisible = effectiveMode !== 'collapsed'
   const shouldRenderSteps = collapseVisible || animating
   const activeSticky =
-    hasContent && hasTitle && (isExpanded || (animating && !isPreview && !keepPreviewFade))
+    !nested && hasContent && hasTitle && (isExpanded || (animating && !isPreview && !keepPreviewFade))
 
   const applyMode = (nextMode: ThinkDisplayMode, animate: boolean, userInitiated = false) => {
     const steps = stepsRef.current
@@ -813,7 +897,7 @@ export const ReplyArea = memo(function ReplyArea({
       return
     }
     syncPreviewContainerScroll(stepsContainerRef.current)
-  }, [isPreview, animating, view.steps])
+  }, [isPreview, animating, children])
 
   useEffect(
     () => () => {
@@ -900,7 +984,7 @@ export const ReplyArea = memo(function ReplyArea({
         return
       }
       stuckRef.current = next
-      reportThinkStuck(message.id, next)
+      reportThinkStuck(id, next)
     }
 
     applyStuckRef.current = applyStuck
@@ -938,7 +1022,7 @@ export const ReplyArea = memo(function ReplyArea({
       }
       applyStuck(false)
     }
-  }, [activeSticky, isMobile, hasChatBg, message.id, reportThinkStuck])
+  }, [activeSticky, isMobile, hasChatBg, id, reportThinkStuck])
 
   if (!hasContent) {
     return null
@@ -974,13 +1058,22 @@ export const ReplyArea = memo(function ReplyArea({
   }
 
   return (
-    <div ref={areaRef} className={styles.area}>
+    <div ref={areaRef} className={nested ? styles.nestedTimeline : styles.area}>
       {title ? (
         <div ref={sentinelRef} className={styles.stickySentinel} aria-hidden="true" />
       ) : null}
       {title ? (
         <div
           ref={titleRef}
+          role="button"
+          tabIndex={0}
+          aria-expanded={isExpanded}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') {
+              event.preventDefault()
+              toggleOpen()
+            }
+          }}
           className={clsx(styles.title, activeSticky && styles.titleSticky)}
           onTouchStart={(event) => {
             const touch = event.touches[0]
@@ -1003,9 +1096,11 @@ export const ReplyArea = memo(function ReplyArea({
           }}
           onClick={toggleOpen}
         >
-          <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
-            <IconThinkOutline16 />
-          </span>
+          {!nested && (
+            <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
+              <IconThinkOutline16 />
+            </span>
+          )}
           <span className={clsx(styles.titleText, titleActive && styles.shimmer)}>{title}</span>
           {isExpanded ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
         </div>
@@ -1056,22 +1151,13 @@ export const ReplyArea = memo(function ReplyArea({
       >
         {shouldRenderSteps ? (
           <div ref={stepsRef} className={styles.steps}>
-            {view.steps.map((step, index) => (
-              <StepItem
-                key={stepKey(step, index)}
-                step={step}
-                message={message}
-                sources={view.sources}
-                streaming={streaming}
-                isLast={index === view.steps.length - 1}
-              />
-            ))}
+            {children()}
           </div>
         ) : null}
       </div>
     </div>
   )
-})
+}
 
 const stepKey = (step: Step, index: number) =>
   step.type === 'thinking' || step.type === 'text' || step.type === 'search'
@@ -1103,6 +1189,12 @@ const StepItem = memo(function StepItem({
 }) {
   const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   switch (step.type) {
+    case 'rp_compaction':
+      return (
+        <ContentItem isLast={isLast} active={false}>
+          <CompactionTimeline id={message.id} result={step.result} nested />
+        </ContentItem>
+      )
     case 'thinking': {
       const lastBlock = step.blocks.at(-1)
       const thinking =

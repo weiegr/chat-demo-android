@@ -13,10 +13,12 @@ export type SettingsPage =
   | 'chatBackground'
   | 'fontScale'
   | 'liveAvatar'
+  | 'liquidGlass'
   | 'modeHints'
   | 'thinkingChain'
   | 'voiceBroadcast'
   | 'videoUpload'
+  | 'contextCompression'
   | 'tools'
   | 'location'
   | 'systemPrompt'
@@ -37,10 +39,12 @@ const ALL_PAGES = new Set<string>([
   'chatBackground',
   'fontScale',
   'liveAvatar',
+  'liquidGlass',
   'modeHints',
   'thinkingChain',
   'voiceBroadcast',
   'videoUpload',
+  'contextCompression',
   'tools',
   'location',
   'systemPrompt',
@@ -71,6 +75,7 @@ const DESKTOP_DATA_PAGES = new Set<SettingsPage>([
   'chatBackground',
   'fontScale',
   'liveAvatar',
+  'liquidGlass',
   'modeHints',
   'thinkingChain',
   'apiKey',
@@ -128,10 +133,12 @@ export const desktopSettingsPage = (page: SettingsPage): SettingsPage | null => 
     case 'chatBackground':
     case 'fontScale':
     case 'liveAvatar':
+    case 'liquidGlass':
     case 'modeHints':
     case 'thinkingChain':
     case 'globalMemory':
     case 'memoryFile':
+    case 'contextCompression':
     case 'tools':
       return page
     default:

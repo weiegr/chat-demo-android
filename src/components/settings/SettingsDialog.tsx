@@ -64,6 +64,7 @@ import {
   setAutoReadAloud,
   setAllowVideoUpload,
   setLocale,
+  setLiquidGlassEnabled,
   setModeHintsEnabled,
   setPersonalCenterEnabled,
   setThemePreference,
@@ -92,6 +93,7 @@ import {
   useCoverPicker,
 } from './AccountAvatar.js'
 import { ApiKeySetting } from './ApiKeyField.js'
+import { ContextCompressionPage } from './ContextCompressionSettings.js'
 import { ChatToolsPage } from './ChatToolsSettings.js'
 import { ImageModelsPage } from './ImageModelsPage.js'
 import { AppBackgroundPage, ChatBackgroundPage } from './ChatBackgroundSettings.js'
@@ -138,12 +140,14 @@ type MobileRootSubPage =
   | 'appBackground'
   | 'fontScale'
   | 'liveAvatar'
+  | 'liquidGlass'
   | 'modeHints'
   | 'thinkingChain'
   | 'importSessions'
   | 'exportInfo'
   | 'voiceBroadcast'
   | 'videoUpload'
+  | 'contextCompression'
   | 'tools'
   | 'location'
   | 'systemPrompt'
@@ -161,8 +165,10 @@ type DesktopSubPage =
   | 'chatBackground'
   | 'fontScale'
   | 'liveAvatar'
+  | 'liquidGlass'
   | 'modeHints'
   | 'thinkingChain'
+  | 'contextCompression'
   | 'tools'
 type MobileSubPage = MobileRootSubPage | MobileL2SubPage
 
@@ -530,12 +536,14 @@ const MOBILE_SUB_TITLE_KEY: Record<MobileSubPage, TranslationKey> = {
   chatBackground: 'settingsChatBackground',
   fontScale: 'settingsFontScale',
   liveAvatar: 'settingsLiveAvatar',
+  liquidGlass: 'settingsLiquidGlass',
   modeHints: 'settingsModeHints',
   thinkingChain: 'settingsThinkingChain',
   importSessions: 'importSessionsTitle',
   exportInfo: 'exportInfoTitle',
   voiceBroadcast: 'settingsVoiceBroadcast',
   videoUpload: 'settingsVideoUpload',
+  contextCompression: 'settingsContextCompression',
   tools: 'settingsTools',
   location: 'settingsLocation',
   systemPrompt: 'settingsSystemPrompt',
@@ -681,6 +689,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const fontScaleSummary = fontScaleFollowSystem
     ? t('settingsFontScaleFollowSystemShort')
     : `${Math.round(fontScale * 100)}%`
+  const liquidGlassEnabled = useSettings((state) => state.liquidGlassEnabled)
   const modeHintsEnabled = useSettings((state) => state.modeHintsEnabled)
   const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
   const toolReadLinkEnabled = useSettings((state) => state.toolReadLinkEnabled)
@@ -690,6 +699,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const toolDrawImageEnabled = useSettings((state) => state.toolDrawImageEnabled)
   const toolImageGenerationEnabled = useSettings((state) => state.toolImageGenerationEnabled)
   const toolWritingLengthEnabled = useSettings((state) => state.toolWritingLengthEnabled)
+  const toolRpBypassSearchEnabled = useSettings((state) => state.toolRpBypassSearchEnabled)
+  const toolRpCompressionEnabled = useSettings((state) => state.toolRpCompressionEnabled)
   const toolRenderHtmlEnabled = useSettings((state) => state.toolRenderHtmlEnabled)
   const apiKey = useSettings((state) => state.apiKey)
   const apiKeyStorageMode = useSettings((state) => state.apiKeyStorageMode)
@@ -1208,6 +1219,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         fontScaleFollowSystem,
         fontScale,
         effectiveFontScale,
+        liquidGlassEnabled,
         modeHintsEnabled,
         autoCollapseThinking,
         memoryEnabled,
@@ -1218,6 +1230,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         toolDrawImageEnabled,
         toolImageGenerationEnabled,
         toolWritingLengthEnabled,
+        toolRpBypassSearchEnabled,
+        toolRpCompressionEnabled,
         toolRenderHtmlEnabled,
       }),
     [
@@ -1243,6 +1257,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       fontScaleFollowSystem,
       fontScale,
       effectiveFontScale,
+      liquidGlassEnabled,
       modeHintsEnabled,
       autoCollapseThinking,
       memoryEnabled,
@@ -1253,6 +1268,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       toolDrawImageEnabled,
       toolImageGenerationEnabled,
       toolWritingLengthEnabled,
+      toolRpBypassSearchEnabled,
+      toolRpCompressionEnabled,
       toolRenderHtmlEnabled,
     ]
   )
@@ -1732,6 +1749,9 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         case 'liveAvatar':
           openMobileSubPage('liveAvatar')
           return
+        case 'liquidGlass':
+          openMobileSubPage('liquidGlass')
+          return
         case 'modeHints':
           openMobileSubPage('modeHints')
           return
@@ -1757,16 +1777,22 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         case 'quickCameraShortcut':
           openMobileSettingStack(['videoUpload'], id)
           return
+        case 'contextCompression':
+          openMobileSubPage('contextCompression')
+          return
         case 'chatTools':
           openMobileSubPage('tools')
           return
         case 'toolReadLink':
         case 'toolCurrentTime':
+        case 'toolLocation':
         case 'toolBalance':
         case 'toolAppGuide':
         case 'toolDrawImage':
         case 'toolImageGeneration':
         case 'toolWritingLength':
+        case 'toolRpBypassSearch':
+        case 'toolRpCompression':
         case 'toolRenderHtml':
           openMobileSettingStack(['tools'], id)
           return
@@ -1824,17 +1850,24 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         setDesktopSubPage(null)
         setPendingFocusSettingId('fastSystemPrompt')
         return
+      case 'contextCompression':
+        setSection('general')
+        setDesktopSubPage('contextCompression')
+        return
       case 'chatTools':
         setSection('general')
         setDesktopSubPage('tools')
         return
       case 'toolReadLink':
       case 'toolCurrentTime':
+      case 'toolLocation':
       case 'toolBalance':
       case 'toolAppGuide':
       case 'toolDrawImage':
       case 'toolImageGeneration':
       case 'toolWritingLength':
+      case 'toolRpBypassSearch':
+      case 'toolRpCompression':
       case 'toolRenderHtml':
         setSection('general')
         setDesktopSubPage('tools')
@@ -1907,6 +1940,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       case 'liveAvatar':
         setSection('data')
         setDesktopSubPage('liveAvatar')
+        return
+      case 'liquidGlass':
+        setSection('data')
+        setDesktopSubPage('liquidGlass')
         return
       case 'modeHints':
         setSection('data')
@@ -2164,6 +2201,16 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         <button
           type="button"
           className={styles.mobileNavRow}
+          onClick={() => openMobileSubPage('liquidGlass')}
+        >
+          <span className={styles.label}>{t('settingsLiquidGlass')}</span>
+          <span className={styles.mobileNavRight}>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.mobileNavRow}
           onClick={() => openMobileSubPage('modeHints')}
         >
           <span className={styles.label}>{t('settingsModeHints')}</span>
@@ -2201,6 +2248,16 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
           onClick={() => openMobileSubPage('videoUpload')}
         >
           <span className={styles.label}>{t('settingsVideoUpload')}</span>
+          <span className={styles.mobileNavRight}>
+            <IconChevronRightOutline14 />
+          </span>
+        </button>
+        <button
+          type="button"
+          className={styles.mobileNavRow}
+          onClick={() => openMobileSubPage('contextCompression')}
+        >
+          <span className={styles.label}>{t('settingsContextCompression')}</span>
           <span className={styles.mobileNavRight}>
             <IconChevronRightOutline14 />
           </span>
@@ -2554,6 +2611,16 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <button
                       type="button"
                       className={styles.mobileNavRow}
+                      onClick={() => openMobileSubPage('contextCompression')}
+                    >
+                      <span className={styles.label}>{t('settingsContextCompression')}</span>
+                      <span className={styles.mobileNavRight}>
+                        <IconChevronRightOutline14 />
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={styles.mobileNavRow}
                       onClick={() => openMobileSubPage('tools')}
                     >
                       <span className={styles.label}>{t('settingsTools')}</span>
@@ -2754,9 +2821,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <FontScalePage />
                 ) : renderedL1 === 'liveAvatar' ? (
                   <LiveAvatarPage />
-
+                ) : renderedL1 === 'liquidGlass' ? (
+                  <AppearanceSwitchPage page="liquidGlass" />
                 ) : renderedL1 === 'modeHints' ? (
-                  <ModeHintsPage />
+                  <AppearanceSwitchPage page="modeHints" />
                 ) : renderedL1 === 'thinkingChain' ? (
                   <ThinkingChainPage />
                 ) : renderedL1 === 'importSessions' ? (
@@ -2792,6 +2860,8 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                       <QuickCameraShortcutSetting />
                     </div>
                   </div>
+                ) : renderedL1 === 'contextCompression' ? (
+                  <ContextCompressionPage />
                 ) : renderedL1 === 'tools' ? (
                   <ChatToolsPage />
                 ) : renderedL1 === 'globalMemory' ? (
@@ -2961,11 +3031,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <FontScalePage />
                 ) : desktopSubPage === 'liveAvatar' ? (
                   <LiveAvatarPage />
-
+                ) : desktopSubPage === 'liquidGlass' ? (
+                  <AppearanceSwitchPage page="liquidGlass" />
                 ) : desktopSubPage === 'modeHints' ? (
-                  <ModeHintsPage />
+                  <AppearanceSwitchPage page="modeHints" />
                 ) : desktopSubPage === 'thinkingChain' ? (
                   <ThinkingChainPage />
+                ) : desktopSubPage === 'contextCompression' ? (
+                  <ContextCompressionPage />
                 ) : desktopSubPage === 'tools' ? (
                   <ChatToolsPage />
                 ) : desktopSubPage === 'apiKey' ? (
@@ -3002,6 +3075,23 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                           size="m"
                           className={styles.cellButton}
                           onClick={() => setDesktopSubPage('debug')}
+                        >
+                          {t('memoryManage')}
+                        </Button>
+                      }
+                    />
+                    <SettingCell
+                      dataSettingId="contextCompression"
+                      label={t('settingsContextCompression')}
+                      description={t('settingsContextCompressionDesc')}
+                      infoAsModal
+                      status={null}
+                      action={
+                        <Button
+                          variant="outlined"
+                          size="m"
+                          className={styles.cellButton}
+                          onClick={() => setDesktopSubPage('contextCompression')}
                         >
                           {t('memoryManage')}
                         </Button>
@@ -3105,6 +3195,21 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                               size="m"
                               className={styles.cellButton}
                               onClick={() => setDesktopSubPage('liveAvatar')}
+                            >
+                              {t('memoryManage')}
+                            </Button>
+                          }
+                        />
+                        <SettingCell
+                          dataSettingId="liquidGlass"
+                          label={t('settingsLiquidGlass')}
+                          status={null}
+                          action={
+                            <Button
+                              variant="outlined"
+                              size="m"
+                              className={styles.cellButton}
+                              onClick={() => setDesktopSubPage('liquidGlass')}
                             >
                               {t('memoryManage')}
                             </Button>
@@ -3579,13 +3684,20 @@ const PersonalCenterPage = () => {
   )
 }
 
-/** 独立的「模式提示语」页面：控制新对话页快速/专家/RP 模式下方的提示语是否显示 */
-const ModeHintsPage = () => {
+const AppearanceSwitchPage = ({ page }: { page: 'liquidGlass' | 'modeHints' }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
-  const modeHintsEnabled = useSettings((state) => state.modeHintsEnabled)
-  const label = t('settingsModeHints')
-  const description = t('settingsModeHintsDesc')
+  const glass = page === 'liquidGlass'
+  const checked = useSettings((state) => glass ? state.liquidGlassEnabled : state.modeHintsEnabled)
+  const label = t(glass ? 'settingsLiquidGlass' : 'settingsModeHints')
+  const description = t(glass ? 'settingsLiquidGlassDesc' : 'settingsModeHintsDesc')
+  const action = (
+    <Switch
+      checked={checked}
+      ariaLabel={label}
+      onChange={glass ? setLiquidGlassEnabled : setModeHintsEnabled}
+    />
+  )
 
   if (isMobile) {
     return (
@@ -3593,33 +3705,16 @@ const ModeHintsPage = () => {
         <div className={styles.mobileCard}>
           <div className={clsx(styles.cell, styles.switchHeader)}>
             <span className={styles.label}>{label}</span>
-            <Switch
-              checked={modeHintsEnabled}
-              ariaLabel={label}
-              onChange={setModeHintsEnabled}
-            />
+            {action}
           </div>
         </div>
         <p className={styles.mobileCardHint}>{description}</p>
       </div>
     )
   }
-
   return (
     <div className={styles.desktopSubScroll}>
-      <SettingCell
-        dataSettingId="modeHints"
-        label={label}
-        description={description}
-        status={null}
-        action={
-          <Switch
-            checked={modeHintsEnabled}
-            ariaLabel={label}
-            onChange={setModeHintsEnabled}
-          />
-        }
-      />
+      <SettingCell dataSettingId={page} label={label} description={description} status={null} action={action} />
     </div>
   )
 }

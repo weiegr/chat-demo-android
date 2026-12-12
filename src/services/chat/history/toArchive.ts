@@ -374,11 +374,11 @@ export const toSessionFile = (
         message.role === 'user'
           ? userFragments(message, exportOriginal)
           : [...assistantFragments(message), ...(generatedImages?.fragments ?? [])],
-      ...(__BETA__ &&
-        message.role === 'assistant' &&
-        message.rpSummary && {
-          api_demo_rp_summary: message.rpSummary,
-        }),
+      ...(message.role === 'assistant' && {
+        api_demo_rp_summary: message.rpSummary,
+        api_demo_rp_compaction: message.rpCompaction,
+        api_demo_rp_next_compaction: message.rpNextCompaction,
+      }),
       ...(generatedImages?.images.length && { api_demo_generated_images: generatedImages.images }),
       ...(generatedImages?.cloudImages.length && { api_demo_cloud_images: generatedImages.cloudImages }),
       ...(message.role === 'assistant' && message.stopReason !== 'refusal' && message.imageGeneration && {

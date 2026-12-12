@@ -213,6 +213,13 @@ export type RpContextSample = {
   window: number
 }
 
+export type RpCompactionResult = {
+  before: number
+  after: number
+  window: number
+  summary: string
+}
+
 export type AssistantMessage = MessageBranch & {
   id: string
   role: 'assistant'
@@ -221,7 +228,7 @@ export type AssistantMessage = MessageBranch & {
   model: ChatModel | null
   /** 请求时是否开启深度思考 */
   thinking?: boolean
-  /** 请求时是否声明 deepseek_web_search；关闭时仍声明 deepseek_read_url */
+  /** 本轮搜索开关快照。快速模式声明搜索工具，专家和 RP 模式使用旁路搜索。 */
   search?: boolean
   /** 本轮请求的系统信息快照；各回答版本独立保存，续写沿用。历史消息中缺省的快照保持为空。 */
   latestReminder?: string
@@ -240,6 +247,9 @@ export type AssistantMessage = MessageBranch & {
   /** 剧情摘要覆盖当前回答及其相同分支上的所有较早轮次。 */
   rpSummary?: string
   rpContext?: RpContextSample
+  /** 本轮时间线的压缩记录，以及本轮结束后留给下一轮的记录。 */
+  rpCompaction?: RpCompactionResult
+  rpNextCompaction?: RpCompactionResult
   error?: {
     /** upload：发送前补传附件失败，请求没有发出 */
     kind: ApiErrorKind | 'upload'

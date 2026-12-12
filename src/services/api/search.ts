@@ -3,7 +3,7 @@ import { API_ORIGIN, ApiError, request, streamMessage } from './client.js'
 
 /**
  * 独立网页搜索接口：POST /v1/tools/search（JSON，鉴权 Authorization: Bearer）。
- * 与具体模型无关，供 deepseek-v4-pro（不支持服务端 deepseek_web_search 工具）旁路搜索使用：
+ * 与具体模型无关，供专家模式和 RP 模式的 Flash、Pro 模型旁路搜索使用：
  * 发送前客户端先搜好结果，注入提问文本让模型基于结果作答。
  */
 const SEARCH_URL = `${API_ORIGIN}/v1/tools/search`
@@ -153,10 +153,21 @@ export const searchWeb = async (
 
 /** 按服务端约束把查询词清洗并截断到 128 个 Unicode 字符 */
 export const truncateSearchQuery = (text: string): string =>
-  Array.from(text.replace(/\s+/g, ' ').trim()).slice(0, SEARCH_QUERY_MAX_CHARS).join('').trim()
+  clip(text.replace(/\s+/g, ' ').trim(), SEARCH_QUERY_MAX_CHARS).trim()
 
 /** 判定上下文裁剪，避免把超长提问/OCR 文本整段塞进短调用 */
-const clip = (text: string, max: number): string => Array.from(text).slice(0, max).join('')
+const clip = (text: string, max: number): string =>
+  Array.from(text.slice(0, max * 2)).slice(0, max).join('')
+
+/** 长篇设定后的查证要求通常在末尾。只裁剪搜索判断输入，主请求保留全文。 */
+const searchQuestion = (text: string) => {
+  const head = clip(text, 1200)
+  if (head.length === text.length) {
+    return text
+  }
+  const tail = Array.from(text.slice(-1200)).slice(-600).join('')
+  return clip(head, 599) + '…' + tail
+}
 
 /** 匹配整句，避免把“这周上海天气”等带有明确对象的短问题拦掉。 */
 const isUnspecifiedSearchQuestion = (question: string): boolean => {
@@ -205,7 +216,7 @@ export const planSearchQuery = async (
     return null
   }
   const input = JSON.stringify({
-    question: clip(question, 1200),
+    question: searchQuestion(question),
     attachments: clip(attachmentContext.trim(), 600),
   })
   const events = streamMessage(

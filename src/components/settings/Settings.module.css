@@ -775,6 +775,17 @@
     }
   }
 
+  .mobileBackButton[data-glass-off] {
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--settings-card-bg);
+    box-shadow: var(--settings-float-shadow);
+    cursor: pointer;
+  }
+
   .mobileBackFallback.mobileBackFallback {
     border: none;
     background-color: var(--settings-card-bg);
@@ -3096,5 +3107,55 @@
   .ttsExitNext,
   .ttsExitPrev {
     animation: none;
+  }
+}
+
+.compressionCard.compressionCard {
+  padding-block: 14px 8px;
+
+  output {
+    color: var(--dsw-alias-brand-primary);
+    font-size: 15px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.compressionSlider.compressionSlider {
+  margin-top: 6px;
+  height: 44px; /* keep-px */
+
+  canvas {
+    position: absolute;
+    pointer-events: none;
+    top: -10px; /* keep-px */
+    left: -16px; /* keep-px */
+    width: calc(100% + 32px); /* keep-px */
+    height: 64px; /* keep-px */
+  }
+
+  input {
+    height: 100%;
+    touch-action: pan-y;
+  }
+
+  &[data-glass-ready] {
+    > div {
+      visibility: hidden;
+    }
+    input {
+      opacity: 0;
+      cursor: grab;
+      &::-webkit-slider-thumb {
+        width: 42px; /* keep-px */
+      }
+      &::-moz-range-thumb {
+        width: 42px; /* keep-px */
+      }
+    }
+    &:has(input:focus-visible) {
+      outline: 2px solid var(--dsw-alias-brand-primary);
+      border-radius: 12px;
+    }
   }
 }

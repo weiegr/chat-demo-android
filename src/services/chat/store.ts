@@ -8,11 +8,13 @@ import { formatDate } from '../../utils/format.js'
 import { createId } from '../../utils/id.js'
 import {
   buildAppGuideContext,
+  formatGuideAnswer,
   isAppGuideOverviewQuery,
   searchAppGuide,
   toAppGuideMatch,
   toAppGuideOverview,
 } from '../appGuide.js'
+import { parseUtilityCommand, utilityCommandError } from './utilityCommands.js'
 import { fetchAccountBalance, formatBalanceSummary, isBalanceQuery } from '../api/balance.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import { parseImageCommand, requestsCloudImage } from '../image/planGeneration.js'
@@ -81,6 +83,7 @@ import {
   canUploadVideo,
   getModeSystemPrompt,
   resolveModeModel,
+  usesBypassSearch,
   useSettings,
   type ChatMode,
   type Locale,
@@ -933,7 +936,7 @@ export const bindChatPersistence = () => {
   }
 }
 
-/** 按当前模式与开关创建回复：RP 模式固定关闭搜索，模型按模式及 RP 模型设置确定。 */
+/** 为本轮固定模式、模型与开关，避免切换会话后影响在途请求。 */
 const createReply = (
   mode: ChatMode,
   model: ChatModel,
@@ -946,7 +949,7 @@ const createReply = (
     createdAt: Date.now(),
     model,
     thinking,
-    search: mode === 'rp' ? false : search,
+    search,
     prefix: true,
     status: 'pending',
     blocks: [],
@@ -1389,14 +1392,20 @@ export const changeSessionModeSettings = (
   change: Partial<SessionModeSettings>
 ) => {
   const session = getSession(sessionId)
-  const options = session?.modeSettings?.[mode]
-  if (!options || session.mode !== mode || get().importingHistory ||
-    deletingSessions.has(sessionId) || getModeSwitchController(sessionId)) {
+  if (
+    !session ||
+    session.mode !== mode ||
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    getModeSwitchController(sessionId)
+  ) {
     return
   }
+  // 旧 RP 会话尚未切换过模式时没有 modeSettings，首次操作也只更新本会话。
+  const { thinking, search } = session.modeSettings?.[mode] ?? useSettings.getState()
   updateSession(sessionId, (current) => ({
     ...current,
-    modeSettings: { ...current.modeSettings, [mode]: { ...options, ...change } },
+    modeSettings: { ...current.modeSettings, [mode]: { thinking, search, ...change } },
   }))
   persist(sessionId)
 }
@@ -1427,7 +1436,7 @@ export const switchSessionMode = async (
       return false
     }
     const path = getVisibleMessages(active)
-    const history = __BETA__ && mode === 'rp' ? getRpHistoryForFiles(path) : path
+    const history = mode === 'rp' ? getRpHistoryForFiles(path) : path
     const media = mode === 'fast'
       ? undefined
       : await prepareMediaDescriptions(sessionId, history, signal)
@@ -1702,6 +1711,13 @@ export const sendMessage = (
   }
   updateSession(sessionId, (session) => ({
     ...appendBranch(session, history.at(-1)?.id ?? null, [question, reply]),
+    // 新建和旧版 RP 会话首次发送时固定开关，避免随其他会话的默认值变化。
+    ...(mode === 'rp' && !session.modeSettings?.rp && {
+      modeSettings: {
+        ...session.modeSettings,
+        rp: { thinking: settings.thinking, search: settings.search },
+      },
+    }),
     updatedAt: now,
   }))
   clearSentDraft(targetSessionId, persist(sessionId))
@@ -1840,7 +1856,7 @@ export const continueReply = (sessionId: string, messageId: string) => {
     mode,
     model: previous.model ?? fallbackModel,
     thinking: previous.thinking ?? thinking,
-    search: mode === 'rp' ? false : (previous.search ?? search),
+    search: previous.search ?? search,
     status: 'pending',
     rpContext: undefined,
     stopReason: undefined,
@@ -2622,6 +2638,16 @@ const waitForRetry = (attempt: number, signal: AbortSignal) =>
     signal.addEventListener('abort', onAbort, { once: true })
   })
 
+const directToolText = (result: ClientToolResultBlock) => {
+  if (result.name === 'get_app_guide') {
+    return formatGuideAnswer(JSON.parse(result.content)) || translate('toolGuideEmpty')
+  }
+  if (result.name === 'get_current_time') {
+    return `${result.summary} (${Intl.DateTimeFormat().resolvedOptions().timeZone})`
+  }
+  return `${translate('toolBalanceDone')} ${result.summary ?? ''}`
+}
+
 const executeAppGuideTool = (block: ClientToolUseBlock): ClientToolResultBlock => {
   const topic = typeof block.input.topic === 'string' ? block.input.topic.trim() : ''
   if (!topic) {
@@ -3098,7 +3124,7 @@ const streamReply = async (
   ) {
     showToast({ key: 'writingLengthTargetMissing' })
   }
-  const rpTurn: RpTurn | undefined = __BETA__ && isRpMode ? { summaryAttempted: false } : undefined
+  const rpTurn: RpTurn | undefined = isRpMode ? { summaryAttempted: false } : undefined
   const requestEpoch = historyEpoch
   const turnStartedAt = new Date()
   const includeAudio = isFastModel && !request.live
@@ -3112,8 +3138,13 @@ const streamReply = async (
     request.question.files.length === 0 &&
     !request.question.video &&
     isBalanceQuery(request.question.content)
+  const utility = !request.live && !request.prefix
+    ? parseUtilityCommand(request.question.content)
+    : undefined
+  const manualCompression = utility?.name === 'compress_context'
+  const directTool = utility?.name ?? (directBalance ? 'get_balance' : undefined)
   const canReadMemory =
-    __BETA__ && !directBalance && !pixelCommand && isFastModel && currentMode === 'fast'
+    __BETA__ && !directTool && !pixelCommand && isFastModel && currentMode === 'fast'
   const memoryEligible =
     canReadMemory && !request.live && session !== undefined && isMemorySession(session) &&
     isFastMemoryMessage(session, request.question)
@@ -3142,11 +3173,17 @@ const streamReply = async (
   const useOcrForVisual = isV4Pro
   // 本地像素画只由显式像素画命令触发。
   const imageEnabled = !isRpMode && !isV4Pro && pixelCommand
-  /** 旁路搜索：v4-pro 不支持服务端搜索工具，改为发送前客户端先搜、结果注入提问 */
-  const bypassSearch = !isRpMode && isV4Pro && (initial.search ?? false)
+  const bypassOnly = usesBypassSearch(sessionMode) || isV4Pro
   let reply: AssistantMessage = writingLength
     ? { ...initial, prefix: false, writingLength: { ...writingLength, attempt: 1 } }
     : initial
+  // 新回复和附件补传重试都受工具总开关约束，保留会话偏好及续写时的历史记录。
+  if (manualCompression) {
+    reply = { ...reply, search: false, thinking: false, prefix: false }
+  } else if (isRpMode && !settingsSnapshot.toolRpBypassSearchEnabled && !request.prefix) {
+    reply = { ...reply, search: false }
+  }
+  const bypassSearch = bypassOnly && !request.prefix && !pixelCommand && reply.search
   let prepared: PreparedRequest = request
   const STREAM_FLUSH_INTERVAL_MS = 50
   let frame = 0
@@ -3208,6 +3245,13 @@ const streamReply = async (
     reply = { ...reply, blocks }
     flush()
   }
+  const showRpCompaction = (active: boolean) => {
+    set((state) => ({
+      rpCompacting: active
+        ? { ...state.rpCompacting, [sessionId]: reply.id }
+        : Object.fromEntries(Object.entries(state.rpCompacting).filter(([id]) => id !== sessionId)),
+    }))
+  }
   const saveRpSummary = (replyId: string, summary: string) => {
     const active = getSession(sessionId)
     if (
@@ -3225,8 +3269,17 @@ const streamReply = async (
       (message) => message.id === replyId && message.role === 'assistant'
     )
     const questionIndex = branch.findIndex((message) => message.id === request.question.id)
+    // 回复结束时，本轮也可以成为摘要边界。随最终回复一起写入，避免被草稿覆盖。
+    if (replyId === reply.id && branch.at(-1)?.id === replyId && reply.status === 'done') {
+      reply = { ...reply, rpSummary: summary }
+      return true
+    }
     if (boundary < 0 || boundary >= questionIndex) {
       return false
+    }
+    if (manualCompression) {
+      // 命令回复自身就是摘要边界，随 rpCompaction 一起落盘。
+      return branch.at(-1)?.id === reply.id
     }
     updateSession(sessionId, (session) => ({
       ...session,
@@ -3239,12 +3292,52 @@ const streamReply = async (
     persist(sessionId)
     return true
   }
+  const rpCompactionOptions = {
+    signal: controller.signal,
+    percent: settingsSnapshot.rpCompressionPercent,
+    showCompaction: showRpCompaction,
+    saveSummary: saveRpSummary,
+  }
+  const compressHistory = (history: Message[], turn: RpTurn, manual: boolean) => {
+    const prompt = buildRpPrompt({
+      history,
+      model,
+      thinking: false,
+      texts: prepared.texts,
+      ocrTexts: prepared.ocrTexts,
+    })
+    return prepareRpTurn({
+      apiKey: settingsSnapshot.apiKey ?? '',
+      body: {
+        model,
+        system: buildRpSystem(settingsSnapshot.rpSystemPrompt),
+        messages: prompt.messages,
+        thinking: { type: thinking ? 'enabled' : 'disabled' },
+      },
+      prompt,
+      turn,
+      manual,
+      prefillLength: 0,
+      ...rpCompactionOptions,
+    })
+  }
   streamFlushes.set(sessionId, flush)
   if (writingLength) {
     flush()
   }
 
   try {
+    if (utility) {
+      const error = utilityCommandError(
+        utility,
+        sessionMode,
+        settingsSnapshot,
+        Boolean(request.question.files.length || request.question.video)
+      )
+      if (error) {
+        throw new ApiError('protocol', { key: error })
+      }
+    }
     if (pixelCommand) {
       if (!isFastModel) {
         throw new ApiError('protocol', { key: 'pixelArtFastOnly' })
@@ -3256,6 +3349,7 @@ const streamReply = async (
     } else if (
       !request.live &&
       !request.prefix &&
+      !directTool &&
       (!isFastModel || settingsSnapshot.toolImageGenerationEnabled)
     ) {
       const hasImageAttachments = imageTurnAttachments(request.question).length > 0
@@ -3338,12 +3432,12 @@ const streamReply = async (
         }
       }
     }
-    if (directBalance) {
+    if (directTool && directTool !== 'compress_context') {
       const call: ClientToolUseBlock = {
         type: 'tool_use',
-        name: BALANCE_TOOL.name,
+        name: directTool,
         id: createId(),
-        input: {},
+        input: utility?.topic ? { topic: utility.topic } : {},
       }
       reply = {
         ...reply,
@@ -3355,7 +3449,7 @@ const streamReply = async (
       }
       flush()
       try {
-        const result = await executeBalanceTool(call, controller.signal, settingsSnapshot.apiKey)
+        const result = await executeClientTool(call, controller.signal, reply, settingsSnapshot.apiKey)
         throwIfAborted(controller.signal)
         reply = settleReply(
           {
@@ -3367,7 +3461,7 @@ const streamReply = async (
                     result,
                     {
                       type: 'text',
-                      text: `${translate('toolBalanceDone')} ${result.summary ?? ''}`,
+                      text: directToolText(result),
                     },
                   ]
                 : [call, result],
@@ -3491,6 +3585,16 @@ const streamReply = async (
             prepared = { ...prepared, question: { ...prepared.question, content: pixelPrompt } }
           }
           preparing = false
+          if (manualCompression && rpTurn) {
+            const { compaction } = await compressHistory(prepared.history, rpTurn, true)
+            // 仅显示时间线，不生成正文，不把命令作为剧情回传，也不再触发本轮自动压缩。
+            reply = settleReply(
+              { ...reply, stopReason: 'end_turn', rpCompaction: compaction },
+              'done',
+              Date.now()
+            )
+            return reply
+          }
           // 附件就绪后获取本轮信息；续写沿用原回答快照，重新生成的快照独立保存。
           const latestReminder = prepared.prefix
             ? prepared.prefix.latestReminder
@@ -3674,6 +3778,7 @@ const streamReply = async (
             thinking,
             texts: prepared.texts,
             ocrTexts: prepared.ocrTexts,
+            searchContext,
           })
         const { messages, hasVideoContext } = rpPrompt
           ? { messages: rpPrompt.messages, hasVideoContext: false }
@@ -3692,7 +3797,7 @@ const streamReply = async (
           .filter(Boolean)
           .join('\n\n')
         // RP 和 v4-pro 走各自的对话路径，像素画命令单独声明绘图工具。
-        const serverToolsAllowed = !isRpMode && !isV4Pro && !pixelCommand
+        const serverToolsAllowed = !bypassOnly && !pixelCommand
         const hasLink =
           serverToolsAllowed &&
           (!isFastModel || currentSettings.toolReadLinkEnabled) &&
@@ -3777,19 +3882,23 @@ const streamReply = async (
             prompt: rpPrompt,
             turn: rpTurn,
             prefillLength: prepared.prefix ? getReplyText(prepared.prefix).length : 0,
-            signal: controller.signal,
-            showCompaction: (active) =>
-              set((state) => ({
-                rpCompacting: active
-                  ? { ...state.rpCompacting, [sessionId]: reply.id }
-                  : Object.fromEntries(
-                      Object.entries(state.rpCompacting).filter(([id]) => id !== sessionId)
-                    ),
-              })),
-            saveSummary: saveRpSummary,
+            ...rpCompactionOptions,
           })
           body = ready.body
-          reply = { ...reply, rpContext: ready.sample }
+          // 只沿当前分支承接最近一轮 RP 的结果，不从其他会话或兄弟版本取记录。
+          let compaction = ready.compaction ?? reply.rpCompaction
+          for (let i = rpPrompt.rounds.length - 1; !compaction && i >= 0; i--) {
+            const previous = rpPrompt.rounds[i].reply
+            if (previous.mode === 'rp') {
+              compaction = previous.rpNextCompaction
+              break
+            }
+          }
+          reply = {
+            ...reply,
+            rpContext: ready.sample,
+            ...(compaction && { rpCompaction: compaction }),
+          }
           flush()
         }
         if (
@@ -4233,6 +4342,27 @@ const streamReply = async (
     }
     if (reply.status === 'done' && !request.live) {
       autoReadReply(sessionId, reply, prepared.prefix)
+      // 回答本身也可能越过阈值。只处理完整轮次，失败或取消不能把已完成的回答改成失败。
+      if (
+        rpTurn &&
+        !rpTurn.summaryAttempted &&
+        reply.stopReason === 'end_turn' &&
+        !controller.signal.aborted
+      ) {
+        flush()
+        try {
+          const { compaction } = await compressHistory(
+            [...prepared.history, prepared.question, reply],
+            rpTurn,
+            false
+          )
+          if (compaction) {
+            reply = { ...reply, rpNextCompaction: compaction }
+          }
+        } catch {
+          // 本轮仍可使用原文，下一次发送前会重新检查预算。
+        }
+      }
     }
   } catch (error) {
     reply = controller.signal.aborted
