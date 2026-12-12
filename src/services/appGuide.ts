@@ -46,6 +46,11 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
         entryId: 'modes',
       },
       {
+        title: '会话内切换模式',
+        summary: '点会话页顶部的模式徽标即可换模式，消息与上下文保留',
+        entryId: 'modes',
+      },
+      {
         title: '深度思考',
         summary: '先推理再回答，适合数学、代码和复杂问题',
         entryId: 'thinking',
@@ -85,6 +90,11 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
       { title: '视频输入', summary: '结合画面和人物对白回答', entryId: 'video' },
       { title: '音频附件', summary: '转写音频并结合声音特征', entryId: 'audio' },
       { title: '快捷拍照', summary: '附件菜单直接拍照', entryId: 'quick-camera' },
+      {
+        title: '斜杠命令',
+        summary: '输入 / 调出命令，工具未启用时置灰',
+        entryId: 'slash-commands',
+      },
     ],
   },
   {
@@ -169,6 +179,17 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
         summary: '把全部会话导出成文件',
         entryId: 'import-export',
       },
+      {
+        title: '自动备份',
+        summary: '每 24 小时自动备份会话与附件，保留 3 份',
+        entryId: 'auto-backup',
+      },
+      {
+        title: '数据被清理后自动恢复',
+        summary: '系统清理应用数据后，重新打开会自动补回',
+        entryId: 'storage-restore',
+      },
+      { title: '诊断日志', summary: '导出运行日志给开发者排查', entryId: 'diagnostics' },
       { title: '删除会话', summary: '清理不需要的历史记录' },
     ],
   },
@@ -179,7 +200,7 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'overview',
     title: '功能总览',
     summary:
-      '这个应用可以聊天、联网搜索、深度思考、语音输入与朗读、视频理解、实时通话，还能记住长期偏好、导入导出聊天记录。想了解某一项时，直接问具体功能名即可。',
+      '这个应用可以聊天、联网搜索、深度思考、语音输入与朗读、视频理解、实时通话，还能记住长期偏好、自动备份与恢复聊天记录、导出诊断日志。想了解某一项时，直接问具体功能名即可。',
     keywords: [
       '功能',
       '有什么功能',
@@ -197,7 +218,7 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'settings-entry',
     title: '设置入口',
     summary:
-      '设置里可以配置 API Key、全局记忆、导入导出、语音播报、系统提示词、位置、主题与语言等。手机端在侧边栏底部，桌面端在左下角。',
+      '设置里可以配置 API Key、全局记忆、导入导出、自动备份与诊断日志、语音播报、系统提示词、位置、主题与语言等。手机端在侧边栏底部，桌面端在左下角。',
     steps: '侧边栏底部「设置」',
     page: 'general',
     keywords: ['设置', '设置在哪', '设置入口', '打开设置', 'setting', 'settings'],
@@ -206,9 +227,19 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'modes',
     title: '三种对话模式',
     summary:
-      '快速模式适合日常聊天和轻量任务；专家模式适合复杂分析；RP 模式用于角色扮演和长对话。模式绑定在会话上，切换模式需要新建会话。',
-    steps: '新建对话页选择模式；已有会话不能直接换模式',
-    keywords: ['模式', '快速模式', '专家模式', 'rp', '角色扮演', '切换模式', 'mode'],
+      '快速模式适合日常聊天和轻量任务；专家模式适合复杂分析；RP 模式用于角色扮演和长对话。会话内可以随时切换：点会话页顶部的模式徽标（桌面端在标题旁），选中即切换，消息与上下文保留，之后按新模式的思考、搜索设置继续。',
+    steps: '新建对话页选择模式；已有会话点顶部的模式徽标切换',
+    keywords: [
+      '模式',
+      '快速模式',
+      '专家模式',
+      'rp',
+      '角色扮演',
+      '切换模式',
+      '换模式',
+      '会话内切换',
+      'mode',
+    ],
   },
   {
     id: 'thinking',
@@ -221,15 +252,19 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'writing-length',
     title: '写作长度精准工具',
     summary:
-      '快速模式按目标字数、字符数或英文单词数生成正文。应用会核对实际长度并自动返工，校验通过后展示正文。',
-    steps: '在快速模式直接发送带明确长度的写作要求，例如「写一篇 300 字的短文」。',
+      '快速模式用命令指定正文长度，支持字数、字符数和英文单词数。应用会核对实际长度，不达标自动重写，通过后展示正文。',
+    steps:
+      '快速模式先发「/写作工具 800」，再接写作要求，例如「/写作工具 800 写一篇关于秋天的短文」；英文用「/writing 800 words」。旧的「/字数 800」「/精准字数 800」仍然可用',
     keywords: [
       '精准长度',
       '写作长度',
       '精确字数',
       '字数校验',
+      '写作工具',
+      '字数',
       'exact length',
       'exact writing length',
+      'writing length',
     ],
   },
   {
@@ -288,6 +323,14 @@ const ENTRIES: AppGuideEntry[] = [
       '精准长度',
       'tools',
     ],
+  },
+  {
+    id: 'slash-commands',
+    title: '斜杠命令',
+    summary:
+      '快速模式的输入框输入「/」就会列出可用命令，选中后直接填进输入框；还没在设置里启用的工具会置灰，并提示去设置打开。',
+    steps: '快速模式输入框输入「/」；现有命令有 /像素画、/生成图片、/写作工具',
+    keywords: ['斜杠命令', '斜杠', '命令', '命令列表', '快捷命令', '快捷指令', 'slash', 'command'],
   },
   {
     id: 'voice-input',
@@ -455,10 +498,69 @@ const ENTRIES: AppGuideEntry[] = [
   {
     id: 'import-export',
     title: '导入与导出',
-    summary: '把旧聊天记录导入进来，或把全部会话导出成文件备份；换机时再导入即可恢复。',
+    summary:
+      '把旧聊天记录导入进来，或把全部会话导出成文件备份；换机、重装或数据丢失后，在数据管理选择「导入全量快照」即可恢复。',
     steps: '设置 → 数据管理 → 导入会话 / 导出信息',
     page: 'data',
-    keywords: ['导入', '导出', '备份', '换机', '聊天记录', 'import', 'export', 'backup'],
+    keywords: [
+      '导入',
+      '导出',
+      '备份',
+      '换机',
+      '聊天记录',
+      '全量快照',
+      '恢复',
+      'import',
+      'export',
+      'backup',
+    ],
+  },
+  {
+    id: 'auto-backup',
+    title: '自动备份',
+    summary:
+      '数据有变更时，每 24 小时在应用空闲时把会话和附件打包备份到手机的 Download/Abyss/Backups，保留最近 3 份；不想等自动备份，也可以在设置里点「立即备份」。',
+    steps: '设置 → 数据管理 → 自动备份（开关与「立即备份」）',
+    page: 'autoBackup',
+    keywords: [
+      '自动备份',
+      '备份',
+      '立即备份',
+      '手动备份',
+      '快照',
+      '本地备份',
+      '导出备份',
+      'backup',
+    ],
+  },
+  {
+    id: 'storage-restore',
+    title: '数据被清理后自动恢复',
+    summary:
+      '会话、设置和本地图片视频在设备上另存了一份副本：如果系统清理了应用数据或浏览器存储，重新打开应用会自动补回来。检测到会话和设置丢失时，还会提示从最近的本地备份恢复。',
+    steps: '一般无需操作，重新打开应用即可；出现提示时点「从备份恢复」',
+    page: 'data',
+    keywords: [
+      '数据丢了',
+      '会话不见了',
+      '清缓存',
+      '清理数据',
+      '自动恢复',
+      '恢复数据',
+      '数据恢复',
+      '聊天记录没了',
+      'restore',
+      'recover',
+    ],
+  },
+  {
+    id: 'diagnostics',
+    title: '诊断日志',
+    summary:
+      '应用只在本机记录启动、渲染错误、网络错误等运行事件，不含对话内容、请求数据或账号信息；遇到问题时可以把日志导出来交给开发者排查。',
+    steps: '设置 → 数据管理 → 调试 → 导出日志',
+    page: 'data',
+    keywords: ['诊断日志', '日志', '导出日志', '调试', '排查', '报错', 'log', 'diagnostics'],
   },
   {
     id: 'api-key',
@@ -642,7 +744,7 @@ export const buildAppGuideOverviewContext = () =>
 const FEATURE_QUESTION_PATTERN =
   /怎么(?!样)|如何|怎样|在哪|哪里|设置|功能|开关|有什么用|支持|能不能|可不可以|介绍|帮助|打开|开启|关闭|暂停|切换|howto|where|setting|feature|support|turnon|turnoff|enable|disable/
 const APP_FEATURE_PATTERN =
-  /全局记忆|会话记忆|(?:开启|关闭|暂停).{0,8}记忆|智能搜索|深度思考|语音播报|实时通话|聊天背景|系统提示词|(?:快速|专家|rp)模式|导[入出](?:会话|聊天记录)|阅读链接|像素画|余额查询|globalmemory|chatmemory|memorysettings|smartsearch|deepthinking|chatbackground|systemprompt|expertmode|rpmode/
+  /全局记忆|会话记忆|(?:开启|关闭|暂停).{0,8}记忆|智能搜索|深度思考|语音播报|实时通话|聊天背景|系统提示词|(?:快速|专家|rp)模式|导[入出](?:会话|聊天记录)|阅读链接|像素画|余额查询|自动备份|诊断日志|导出日志|斜杠命令|切换模式|写作工具|数据恢复|数据丢了|会话不见了|聊天记录没了|globalmemory|chatmemory|memorysettings|smartsearch|deepthinking|chatbackground|systemprompt|expertmode|rpmode/
 
 /** 本地注入用：把命中的文档拼成可直接放进 system 提示词的摘录。 */
 export const buildAppGuideContext = (query: string, limit = 3): string => {
