@@ -329,7 +329,8 @@ export type GlassViewSpec = {
   height: number
   unit: number
   step?: (dt: number, reducedMotion: boolean, pressed: boolean) => boolean
-  // 仅布局、主题、滚动等主动失效时重采样。水滴动画只改变透镜参数。
+  // 默认只在主动失效时重采样。滑块的填充轨道需要随弹簧位置重绘。
+  repaintOnMotion?: boolean
   paintBackdrop: (bg: CanvasRenderingContext2D, tokens: GlassTokens, theme: GlassThemeName) => void
   lens: (theme: GlassThemeName) => LensState
   cursorLight?: boolean
@@ -934,9 +935,6 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       for (const v of views) {
         if (v.canvas === entry.target) {
           v.visible = entry.isIntersecting
-          if (v.visible) {
-            v.dirty = true
-          }
         }
       }
     }
@@ -979,6 +977,10 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   window.addEventListener(
     'pointermove',
     (e) => {
+      // 触屏已有按压点光。滑动页面时不为屏幕上的每个玻璃控件重算鼠标方向。
+      if (e.pointerType === 'touch') {
+        return
+      }
       pointer.x = e.clientX
       pointer.y = e.clientY
       pointer.active = true
@@ -990,17 +992,23 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   window.addEventListener(
     'scroll',
     () => {
+      if (!pointer.active) {
+        return
+      }
       pointer.moved = true
       wake()
     },
     { passive: true, capture: true }
   )
   document.documentElement.addEventListener('pointerleave', () => {
+    if (!pointer.active) {
+      return
+    }
     pointer.active = false
     pointer.moved = true
     wake()
   })
-  for (const type of ['pointerdown', 'pointerup', 'pointercancel', 'pointerout'] as const) {
+  for (const type of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
     window.addEventListener(type, wake, { passive: true, capture: true })
   }
 
@@ -1091,7 +1099,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   ): { changed: boolean; moving: boolean } {
     const l = v.light
     const u = v.u.light
-    if (!LIGHT.on && l.glow.x === 0 && u[3] === 0) {
+    if ((!LIGHT.on || (beam.id === -1 && !l.key)) && l.glow.x === 0 && u[3] === 0) {
       return { changed: false, moving: false }
     }
     if (LIGHT.on && v.lensHx > 0 && beam.id !== -1 && !l.press) {
@@ -1346,7 +1354,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
         running = true
       }
       if (moving || v.dirty) {
-        const refresh = v.dirty
+        const refresh = v.dirty || Boolean(spec.repaintOnMotion)
         v.dirty = false
         render(v, refresh)
       } else if (relight && v.devW > 0) {

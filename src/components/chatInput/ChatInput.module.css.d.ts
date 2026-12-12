@@ -40,9 +40,6 @@ declare const styles: {
   readonly functionRow: string
   readonly toggles: string
   readonly collapsedToggles: string
-  readonly searchToggleSlot: string
-  readonly searchToggleSlotHidden: string
-  readonly searchToggleClip: string
   readonly searchLabelSwap: string
   readonly searchLabelText: string
   readonly searchLabelActive: string

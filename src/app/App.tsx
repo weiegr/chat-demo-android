@@ -327,6 +327,7 @@ export const App = () => {
                       )}
                     >
                       <img
+                        data-chat-wallpaper=""
                         src={activeChatBgUrl}
                         alt=""
                         draggable={false}

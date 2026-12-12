@@ -233,3 +233,22 @@
     filter: none;
   }
 }
+
+.host[data-glass-off] {
+  .fallbackBody,
+  .fallbackDroplet {
+    background-color: var(--dsw-alias-bg-layer-2);
+    border: 1px solid var(--dsw-alias-border-l2);
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .bodyRow,
+  .fallbackBody,
+  .fallbackDroplet,
+  .dropletIcon {
+    transition: none;
+    filter: none;
+  }
+}

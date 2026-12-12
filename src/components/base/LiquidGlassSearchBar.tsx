@@ -22,6 +22,7 @@ import {
   type RefObject,
   type TouchEventHandler,
 } from 'react'
+import { useSettings } from '../../services/settings.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { drawBackdropRegion } from './liquidGlassBackdrop.js'
 import {
@@ -387,12 +388,13 @@ export const LiquidGlassSearchBar = ({
 }: LiquidGlassSearchBarProps) => {
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const enabled = useSettings((state) => state.liquidGlassEnabled)
   const glassReady = useLiquidGlassCapsule({
     hostRef,
     canvasRef,
     height,
     dropletOpen,
-    active,
+    active: enabled && active,
     backdropSourceRef,
     backdropScrollRef,
     backdropRefreshKey,
@@ -405,6 +407,7 @@ export const LiquidGlassSearchBar = ({
   return (
     <div
       ref={hostRef}
+      data-glass-off={!enabled || undefined}
       style={{ '--lg-search-h': `${height}px` } as CSSProperties}
       className={clsx(styles.host, className)}
       onTouchStart={onTouchStart}
@@ -419,11 +422,13 @@ export const LiquidGlassSearchBar = ({
         }
       }}
     >
-      <canvas
-        ref={canvasRef}
-        aria-hidden="true"
-        className={clsx(styles.canvas, !glassReady && styles.canvasHidden)}
-      />
+      {enabled ? (
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className={clsx(styles.canvas, !glassReady && styles.canvasHidden)}
+        />
+      ) : null}
       <span
         aria-hidden="true"
         className={clsx(styles.fallbackBody, dropletOpen && styles.fallbackBodyApart)}
@@ -497,17 +502,19 @@ export const LiquidGlassSearchEntry = ({
 }: LiquidGlassSearchEntryProps) => {
   const hostRef = useRef<HTMLButtonElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
+  const enabled = useSettings((state) => state.liquidGlassEnabled)
   const glassReady = useLiquidGlassCapsule({
     hostRef,
     canvasRef,
     height,
     dropletOpen: false,
-    active,
+    active: enabled && active,
   })
 
   return (
     <button
       ref={hostRef}
+      data-glass-off={!enabled || undefined}
       type="button"
       style={{ '--lg-search-h': `${height}px` } as CSSProperties}
       className={clsx(styles.host, styles.entryHost, className)}
@@ -515,11 +522,13 @@ export const LiquidGlassSearchEntry = ({
       aria-label={ariaLabel}
       onClick={onClick}
     >
-      <canvas
-        ref={canvasRef}
-        aria-hidden="true"
-        className={clsx(styles.canvas, !glassReady && styles.canvasHidden)}
-      />
+      {enabled ? (
+        <canvas
+          ref={canvasRef}
+          aria-hidden="true"
+          className={clsx(styles.canvas, !glassReady && styles.canvasHidden)}
+        />
+      ) : null}
       <span aria-hidden="true" className={styles.fallbackBody} />
       <span className={styles.entryContent}>{children}</span>
     </button>

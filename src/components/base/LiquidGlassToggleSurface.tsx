@@ -3,6 +3,7 @@
  * See THIRD_PARTY_NOTICES.md. 只绘制玻璃底板，由原有按钮或 label 处理焦点与切换。
  */
 import { useEffect, useRef } from 'react'
+import { useSettings } from '../../services/settings.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import {
   getGlassControlRuntime,
@@ -22,12 +23,11 @@ const optics = { ...sliderOptics, restRefraction: 18, topReflection: 0.14 }
 export const LiquidGlassToggleSurface = ({
   checked,
   checkbox = false,
-  active = true,
 }: {
   checked: boolean
   checkbox?: boolean
-  active?: boolean
 }) => {
+  const enabled = useSettings((state) => state.liquidGlassEnabled)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<GlassViewHandle | null>(null)
   const checkedRef = useRef(checked)
@@ -40,7 +40,7 @@ export const LiquidGlassToggleSurface = ({
   useEffect(() => {
     const canvas = canvasRef.current
     const host = canvas?.parentElement
-    if (!active || !canvas || !host || isLowPerfTier()) {
+    if (!enabled || !canvas || !host || isLowPerfTier()) {
       return
     }
     const pressHost = checkbox ? host.closest('label') : host
@@ -67,7 +67,7 @@ export const LiquidGlassToggleSurface = ({
         height: h,
         unit,
         pressHost,
-        cursorLight: true,
+        cursorLight: !checkbox,
         step(dt, reducedMotion, pressed) {
           const target = checkedRef.current ? 1 : 0
           if (reducedMotion) {
@@ -140,7 +140,7 @@ export const LiquidGlassToggleSurface = ({
       viewRef.current = null
       delete host.dataset.glassReady
     }
-  }, [active, checkbox])
+  }, [checkbox, enabled])
 
-  return <canvas ref={canvasRef} aria-hidden="true" />
+  return enabled ? <canvas ref={canvasRef} aria-hidden="true" /> : null
 }

@@ -235,7 +235,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-/* 纯文字行：不带说明文字，按下、悬停与键盘选中都不加高亮底色 */
+/* 按下、悬停与键盘选中都不加高亮底色 */
 .commandOption {
   /* 命令名沿用品牌蓝的色相但压低饱和度，避免在输入区上方过于跳色 */
   --command-accent: var(--dsw-static-blue-600);
@@ -263,6 +263,13 @@
 
   [data-ds-dark-theme] & {
     --command-accent: var(--dsw-alias-label-tertiary);
+  }
+
+  small {
+    margin-inline-start: 10px;
+    color: var(--dsw-alias-label-tertiary);
+    font-size: 12px;
+    font-weight: 400;
   }
 
   strong {
@@ -765,6 +772,7 @@
 
 .toggles {
   display: flex;
+  gap: 10px;
   flex: 1;
   align-items: center;
   min-width: 0;
@@ -772,37 +780,6 @@
 
 .collapsedToggles .toggle .toggleLabel {
   display: none;
-}
-
-/* RP 模式隐藏搜索开关时的平滑缩隐槽：完整保留圆角胶囊形态，不做硬裁切 */
-.searchToggleSlot {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  margin-left: 10px;
-  opacity: 1;
-  transition:
-    margin-left 0.24s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.18s ease-out;
-}
-
-.searchToggleSlotHidden {
-  max-width: 0;
-  margin-left: 0;
-  opacity: 0;
-  pointer-events: none;
-}
-
-.searchToggleClip {
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-  transform-origin: left center;
-  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.searchToggleSlotHidden .searchToggleClip {
-  transform: translate3d(-10px, 0, 0) scale(0.86);
 }
 
 /* 「智能搜索」与「旁路搜索」切换时的微位移交叉淡入淡出 */
@@ -1713,8 +1690,6 @@
   .attachTrailingSlot,
   .attachTrailingInner,
   .attachSwapItem,
-  .searchToggleSlot,
-  .searchToggleClip,
   .searchLabelText {
     transition: none;
   }

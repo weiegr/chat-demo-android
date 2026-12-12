@@ -13,9 +13,17 @@
   cursor: pointer;
   outline: none;
   -webkit-tap-highlight-color: transparent;
+  /* 横向拖动交给开关切换，纵向仍然滚动设置页 */
+  touch-action: pan-y;
   transition:
     background-color 0.2s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.2s ease;
+
+  > canvas {
+    position: absolute;
+    pointer-events: none;
+    visibility: hidden;
+  }
 
   [data-ds-dark-theme] & {
     background-color: rgba(255, 255, 255, 0.22);
@@ -23,6 +31,19 @@
 
   &.checked {
     background-color: var(--dsw-alias-button-primary-fill);
+  }
+
+  /* 液态玻璃接管轨道与滑块，权重压过暗色主题的底色覆盖 */
+  &.switch[data-glass-ready] {
+    background-color: transparent;
+
+    > canvas {
+      visibility: visible;
+    }
+
+    .thumb {
+      visibility: hidden;
+    }
   }
 
   &:focus-visible {

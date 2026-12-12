@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { useTranslate } from '../../i18n/index.js'
-import type { ChatMode } from '../../services/settings.js'
+import { useSettings, type ChatMode } from '../../services/settings.js'
 import { CHAT_MODE_OPTIONS } from './chatModeMeta.js'
 import { useModeGlassLens } from './useModeGlassLens.js'
 import styles from './ModeSwitch.module.css'
@@ -228,7 +228,8 @@ export const ModeSwitch = ({
   const trackRef = useRef<HTMLDivElement>(null)
   const thumbSlotRef = useRef<HTMLDivElement>(null)
   const thumbRef = useRef<HTMLDivElement>(null)
-  const { canvasRef, updateLens } = useModeGlassLens(trackRef, OPTION_COUNT)
+  const glass = useSettings((state) => state.liquidGlassEnabled) && !isLowPerfTier()
+  const { canvasRef, updateLens } = useModeGlassLens(trackRef, OPTION_COUNT, glass)
   const activeLayerRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)
   const initializedRef = useRef(false)
@@ -283,9 +284,9 @@ export const ModeSwitch = ({
     const stretch = stretchRef.current
 
     // 按压时胶囊轻盈膨起，高速掠过时水平微拉、纵向微收（保持体积感的果冻形变）
-    const travel = prefersReducedMotion() ? 0 : Math.max(press, Math.min(1, stretch / 0.04))
-    const scaleX = 1 + 0.05 * travel + stretch
-    const scaleY = 1 + 0.13 * travel - 0.45 * stretch
+    const travel = !glass || prefersReducedMotion() ? 0 : Math.max(press, Math.min(1, stretch / 0.04))
+    const scaleX = 1 + (glass ? 0.05 * travel : 0.022 * press) + stretch
+    const scaleY = 1 + (glass ? 0.13 * travel : 0.032 * press) - 0.45 * stretch
     updateLens(progress, travel)
 
     const thumbSlot = thumbSlotRef.current
@@ -323,7 +324,7 @@ export const ModeSwitch = ({
       progress,
       direct: directRef.current,
     })
-  }, [updateLens])
+  }, [glass, updateLens])
 
   const stopLoop = useCallback(() => {
     if (rafIdRef.current !== null) {
@@ -856,7 +857,7 @@ export const ModeSwitch = ({
 
         <div ref={thumbSlotRef} aria-hidden="true" className={styles.modeThumbSlot}>
           <div ref={thumbRef} className={styles.modeThumb}>
-            <canvas ref={canvasRef} />
+            {glass ? <canvas ref={canvasRef} /> : null}
           </div>
         </div>
 

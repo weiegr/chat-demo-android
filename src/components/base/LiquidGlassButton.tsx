@@ -19,6 +19,7 @@ import {
   type RefObject,
   type TouchEventHandler,
 } from 'react'
+import { useSettings } from '../../services/settings.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { Tooltip, type TooltipPlacement } from './Tooltip.js'
 import { drawBackdropRegion } from './liquidGlassBackdrop.js'
@@ -143,7 +144,7 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
       size,
       surface = 'glass',
       glassVariant = 'frosted',
-      active = true,
+      active: visible = true,
       disabled = false,
       'aria-label': ariaLabel,
       'aria-expanded': ariaExpanded,
@@ -165,6 +166,8 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
     },
     forwardedRef
   ) {
+    const enabled = useSettings((state) => state.liquidGlassEnabled)
+    const active = enabled && visible
     const resolvedSize = size ?? 36
     const buttonRef = useRef<HTMLButtonElement | null>(null)
     const shellRef = useRef<HTMLSpanElement>(null)
@@ -206,7 +209,7 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
       const button = buttonRef.current
       const shell = shellRef.current
       const glow = glowRef.current
-      if (!button || !shell) {
+      if (!enabled || !button || !shell) {
         return
       }
 
@@ -501,7 +504,7 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
         button.removeEventListener('pointerup', handlePointerUp)
         button.removeEventListener('pointercancel', handlePointerCancel)
       }
-    }, [])
+    }, [enabled])
 
     // 2. WebGL2 液态玻璃圆球与缓存背景折射管线（仅 glass 模式且非低性能档时启用）
     useEffect(() => {
@@ -706,45 +709,48 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
         type="button"
         disabled={disabled}
         tabIndex={tabIndex}
-        className={clsx(styles.btn, surface === 'plain' && styles.plainBtn, className)}
+        data-glass-off={!enabled || undefined}
+        className={clsx(enabled && styles.btn, enabled && surface === 'plain' && styles.plainBtn, className)}
         style={buttonStyle}
         aria-label={ariaLabel ?? tooltip}
         aria-expanded={ariaExpanded}
         title={tooltip ? undefined : title}
-        onClick={handleClick}
+        onClick={enabled ? handleClick : onClick}
         onPointerDown={onPointerDown}
         onTouchStart={onTouchStart}
       >
-        <span
-          ref={shellRef}
-          className={clsx(styles.shell, surface === 'plain' && styles.plainShell, shellClassName)}
-        >
-          {surface === 'glass' ? (
-            <>
-              <span
-                className={clsx(
-                  styles.fallback,
-                  glassVariant === 'clear' && styles.fallbackClear,
-                  fallbackClassName
-                )}
-                aria-hidden="true"
-              />
-              <canvas
-                ref={canvasRef}
-                className={clsx(styles.canvas, !glassReady && styles.canvasHidden)}
-                aria-hidden="true"
-              />
-            </>
-          ) : null}
+        {enabled ? (
           <span
-            ref={glowRef}
-            className={clsx(styles.glow, surface === 'plain' && styles.plainGlow)}
-            aria-hidden="true"
-          />
-          <span className={clsx(styles.icon, iconClassName)} aria-hidden="true">
-            {icon}
+            ref={shellRef}
+            className={clsx(styles.shell, surface === 'plain' && styles.plainShell, shellClassName)}
+          >
+            {surface === 'glass' ? (
+              <>
+                <span
+                  className={clsx(
+                    styles.fallback,
+                    glassVariant === 'clear' && styles.fallbackClear,
+                    fallbackClassName
+                  )}
+                  aria-hidden="true"
+                />
+                <canvas
+                  ref={canvasRef}
+                  className={clsx(styles.canvas, !glassReady && styles.canvasHidden)}
+                  aria-hidden="true"
+                />
+              </>
+            ) : null}
+            <span
+              ref={glowRef}
+              className={clsx(styles.glow, surface === 'plain' && styles.plainGlow)}
+              aria-hidden="true"
+            />
+            <span className={clsx(styles.icon, iconClassName)} aria-hidden="true">
+              {icon}
+            </span>
           </span>
-        </span>
+        ) : icon}
       </button>
     )
 
