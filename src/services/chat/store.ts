@@ -59,10 +59,14 @@ import {
   isRetryableApiError,
 } from '../api/errors.js'
 import {
+  cancelBackgroundUploads,
   cancelUpload,
   checkImageFileIds,
   clearUploadTasks,
   describeUploadError,
+  getPendingUpload,
+  isImageUploadCoolingDown,
+  MAX_CONCURRENT_UPLOADS,
   requireImageReencode,
   uploadAttachment,
   useUploads,
@@ -95,7 +99,12 @@ import {
   type DraftVideoTranscript,
 } from './drafts.js'
 import { clearInlineFileCache, isTextAttachment, loadInlineTexts } from './inlineFiles.js'
-import { loadInlineImages } from './inlineImages.js'
+import {
+  clearRecentImages,
+  loadInlineImages,
+  retainInlineImage,
+  type InlineImage,
+} from './inlineImages.js'
 import { createLatestReminder } from './latestReminder.js'
 import { describeMedia, getMediaToDescribe } from './mediaDescriptions.js'
 import {
@@ -706,6 +715,12 @@ const trackHistoryMutation = (task: Promise<boolean>) => {
 const streamFlushes = new Map<string, () => void>()
 let accessSequence = 0
 let historyEpoch = 0
+useSettings.subscribe((settings, previous) => {
+  if (settings.apiKey !== previous.apiKey) {
+    cancelBackgroundUploads()
+    clearRecentImages()
+  }
+})
 let initTask: Promise<void> | undefined
 const sessionLoads = new Map<string, { promise: Promise<void> }>()
 
@@ -1152,6 +1167,8 @@ const installHistory = async (
     throw new Error('History replacement is already in progress')
   }
   set({ importingHistory: true })
+  cancelBackgroundUploads()
+  clearRecentImages()
   try {
     for (const controller of [...Object.values(get().streaming), ...Object.values(get().modeSwitching)]) {
       controller.abort()
@@ -1169,10 +1186,9 @@ const installHistory = async (
     pendingMemoryTurns.clear()
     pendingMemoryExclusions.clear()
     clearAllDrafts()
-    if (snapshot) {
-      clearUploadTasks()
-      clearInlineFileCache()
-    }
+    // 导入的附件可能沿用本地 ID，不能命中旧会话的上传结果或正文。
+    clearUploadTasks()
+    clearInlineFileCache()
     set({
       ready: true,
       initError: false,
@@ -1303,6 +1319,8 @@ const removeSessionsData = async (ids: ReadonlySet<string>): Promise<boolean> =>
   const epoch = historyEpoch
   for (const id of ids) {
     deletingSessions.add(id)
+    cancelBackgroundUploads(id)
+    clearRecentImages(id)
     getStreamController(id)?.abort()
     getModeSwitchController(id)?.abort()
   }
@@ -1873,6 +1891,8 @@ type PreparedRequest = Request & {
   texts?: Map<string, string>
   ocrTexts?: Map<string, string>
   inlineImages?: Map<string, InlineImageBlockParam>
+  inlineSources?: Map<string, InlineImage>
+  unavailableImages?: Set<string>
 }
 
 /**
@@ -1939,11 +1959,57 @@ const ensureServerId = async (
   if (task?.status === 'done') {
     return task.serverId
   }
+  const pending = getPendingUpload(file.id)
+  if (pending) {
+    return pending
+  }
   const blob = pendingBlobs?.get(file.id) ?? (await db.loadFile(file.id))
   if (!blob) {
     return null
   }
   return uploadAttachment(apiKey, file.id, blob, file.name, file.isImage)
+}
+
+/** 首次收到回复内容后复用已压缩的副本预传。后台失败不影响本轮，下轮仍能内联。 */
+const cacheImageIds = (
+  sessionId: string,
+  apiKey: string,
+  epoch: number,
+  images: Map<string, InlineImage>
+) => {
+  const isCurrent = () =>
+    epoch === historyEpoch &&
+    apiKey === useSettings.getState().apiKey &&
+    !get().importingHistory &&
+    !deletingSessions.has(sessionId) &&
+    !!getSession(sessionId)
+  if (!isCurrent()) {
+    return
+  }
+  for (const [id, image] of images) {
+    if (
+      getPendingUpload(id) ||
+      isImageUploadCoolingDown(id) ||
+      useUploads.getState().tasks[id]?.status === 'done'
+    ) {
+      continue
+    }
+    const release = retainInlineImage(sessionId, image)
+    void uploadAttachment(apiKey, id, image.blob, image.file.name, true, sessionId).then(
+      (serverId) => {
+        release()
+        const task = useUploads.getState().tasks[id]
+        if (isCurrent() && task?.status === 'done' && task.serverId === serverId) {
+          saveServerIds(sessionId, new Map([[id, serverId]]))
+        }
+      },
+      () => {
+        if (!isImageUploadCoolingDown(id)) {
+          release()
+        }
+      }
+    )
+  }
 }
 
 const prepareMediaDescriptions = async (
@@ -2117,6 +2183,8 @@ const prepareFiles = async (
   const serverIds = new Map<string, string>()
   const ocrTexts = new Map<string, string>()
   let inlineImages: Map<string, InlineImageBlockParam> | undefined
+  let inlineSources: Map<string, InlineImage> | undefined
+  const unavailableImages = new Set<string>()
   // 停止生成立即生效；上传本身不取消（输入框与其他消息可能共用同一任务），完成后照常写回 serverId
   const aborted = new Promise<never>((_, reject) => {
     signal.addEventListener('abort', () => reject(getAbortReason(signal)), { once: true })
@@ -2220,9 +2288,10 @@ const prepareFiles = async (
     }
   } else {
     // 旧图片超限时先清除 ID，交给下方已有的附件补传流程（补传前自动按长边 4096 压缩）。
+    let rounds = getContextRounds(fileHistory)
     const filesToCheck = [
       ...questionFiles,
-      ...getContextRounds(fileHistory).flatMap(([user]) => uploadableFiles(user)),
+      ...rounds.flatMap(([user]) => uploadableFiles(user)),
     ]
     const checked = await Promise.race([
       checkImageFileIds(filesToCheck, signal, pendingBlobs),
@@ -2232,26 +2301,48 @@ const prepareFiles = async (
       saveServerIds(sessionId, checked)
       request = refreshRequest(sessionId, request)
       fileHistory = useRpContext ? getRpHistoryForFiles(request.history) : request.history
+      rounds = getContextRounds(fileHistory)
       questionFiles = uploadableFiles(request.question)
     }
 
     if (allowInlineImages) {
-      // 当前提问优先，紧接的一轮追问仍能直接引用图片。更早的图片按需补齐可复用的 ID。
-      const previous = getContextRounds(fileHistory).at(-1)?.[0]
+      // 当前提问优先。只给进行中的预传一个短等待窗口，慢网时仍可带图追问。
       const candidates = imageTurnAttachments(request.question)
-      if (previous) {
-        candidates.push(...imageTurnAttachments(previous))
+      for (let i = rounds.length - 1; i >= 0; i--) {
+        const user = rounds[i][0]
+        if (!user.files.some((file) => file.isImage && !file.serverId)) {
+          continue
+        }
+        for (const file of imageTurnAttachments(user)) {
+          if (
+            !file.serverId &&
+            (i === rounds.length - 1 || getPendingUpload(file.id) || isImageUploadCoolingDown(file.id))
+          ) {
+            candidates.push(file)
+          }
+        }
       }
       if (candidates.length > 0) {
+        const uploads = candidates.map((file) => getPendingUpload(file.id)).filter(Boolean)
+        if (uploads.length) {
+          await withAbortDeadline(signal, 300, (deadline) =>
+            waitForAbortable(Promise.allSettled(uploads), deadline)
+          ).catch(() => throwIfAborted(signal))
+          // 预传结束时已写回 ID，避免再补传或重复保存同一批历史记录。
+          request = refreshRequest(sessionId, request)
+          rounds = getContextRounds(request.history)
+          questionFiles = uploadableFiles(request.question)
+        }
         const tasks = useUploads.getState().tasks
-        inlineImages = await Promise.race([
+        inlineSources = await Promise.race([
           loadInlineImages(
-            candidates.filter((file) => !tasks[file.id]),
+            candidates.filter((file) => tasks[file.id]?.status !== 'done'),
             (id) => pendingBlobs.get(id) ?? loadSessionAttachment(sessionId, id),
             signal
           ),
           aborted,
         ])
+        inlineImages = new Map([...inlineSources].map(([id, image]) => [id, image.block]))
       }
     }
 
@@ -2279,7 +2370,7 @@ const prepareFiles = async (
     }
 
     const pending = new Map<string, FileAttachment>()
-    for (const [user] of [...getContextRounds(fileHistory)].reverse()) {
+    for (const [user] of rounds.reverse()) {
       for (const file of uploadableFiles(user)) {
         if (
           !file.serverId &&
@@ -2293,31 +2384,43 @@ const prepareFiles = async (
         }
       }
     }
-    for (const file of pending.values()) {
-      throwIfAborted(signal)
-      try {
-        const serverId = await Promise.race([ensureServerId(apiKey, file, pendingBlobs), aborted])
-        if (serverId) {
-          serverIds.set(file.id, serverId)
-          saveServerIds(sessionId, new Map([[file.id, serverId]]))
-        }
-      } catch {
+    // 与上传队列同样限制并发，避免一次读出导入会话中的所有原件。批量写回一次。
+    const files = pending.values()
+    const restored = new Map<string, string>()
+    const worker = async () => {
+      for (const file of files) {
         throwIfAborted(signal)
+        if (allowInlineImages && file.isImage && isImageUploadCoolingDown(file.id)) {
+          unavailableImages.add(file.id)
+          continue
+        }
+        try {
+          const serverId = await Promise.race([ensureServerId(apiKey, file, pendingBlobs), aborted])
+          if (serverId) {
+            restored.set(file.id, serverId)
+          }
+        } catch {
+          throwIfAborted(signal)
+          if (file.isImage) {
+            unavailableImages.add(file.id)
+          }
+        }
       }
+    }
+    await Promise.all(Array.from({ length: Math.min(pending.size, MAX_CONCURRENT_UPLOADS) }, worker))
+    if (epoch === historyEpoch && apiKey === useSettings.getState().apiKey) {
+      saveServerIds(sessionId, restored)
     }
   }
 
   // 用补齐后的会话重新取历史与提问，保证请求里都是最新 serverId / ocrText
-  const session = getSession(sessionId)
-  const resolve = <T extends Message>(message: T): T =>
-    (session?.messages.find((m) => m.id === message.id) as T | undefined) ?? message
   return {
-    history: request.history.map(resolve),
-    question: resolve(request.question),
-    prefix: request.prefix,
+    ...refreshRequest(sessionId, request),
     texts,
     ocrTexts,
     inlineImages,
+    inlineSources,
+    unavailableImages,
   }
 }
 
@@ -3368,6 +3471,7 @@ const streamReply = async (
               useMediaDescriptions
             )
           }
+          prepared.unavailableImages?.forEach((id) => omittedHistoryFiles.add(id))
           if (invalidatedFiles.size > 0 || omittedHistoryFiles.size > 0) {
             throwIfAborted(controller.signal)
             const unavailable = prepared.question.files.find(
@@ -3772,6 +3876,16 @@ const streamReply = async (
         const blockIndexes = new Map<number, number>()
         try {
           for await (const event of events) {
+            if (
+              !receivedContent &&
+              event.type === 'content_block_start' &&
+              toolRound === 0 &&
+              apiKey &&
+              prepared.inlineSources?.size &&
+              !controller.signal.aborted
+            ) {
+              cacheImageIds(sessionId, apiKey, requestEpoch, prepared.inlineSources)
+            }
             receivedContent ||= event.type === 'content_block_start'
             if (event.type === 'content_block_start') {
               const previous = blockIndexes.get(event.index)

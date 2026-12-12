@@ -20,7 +20,7 @@ export const MAX_SIZE_MB = 64
 export const MAX_USER_DATA_SIZE_MB = 32
 export const MAX_COUNT = 50
 /** 同时上传的文件数 */
-const MAX_CONCURRENT = 3
+export const MAX_CONCURRENT_UPLOADS = 3
 
 /** 文件扩展名（小写，不含点）；没有扩展名时为空 */
 export const getFileExt = (name: string) => {
@@ -129,7 +129,7 @@ export const requireImageReencode = (id: string) => {
 }
 
 const next = () => {
-  while (running < MAX_CONCURRENT) {
+  while (running < MAX_CONCURRENT_UPLOADS) {
     const job = queue.shift()
     if (!job) {
       return
@@ -142,7 +142,7 @@ const next = () => {
   }
 }
 
-/** 排队上传，最多同时上传 MAX_CONCURRENT 个；排队期间中止的任务不会发出请求 */
+/** 排队期间中止的任务不会发出请求。 */
 const enqueueUpload = (
   apiKey: string,
   file: Blob,
@@ -203,7 +203,27 @@ const setTask = (id: string, task: UploadTask | null) =>
       : Object.fromEntries(Object.entries(state.tasks).filter(([key]) => key !== id)),
   }))
 
-const pending = new Map<string, { promise: Promise<string>; controller: AbortController }>()
+type PendingUpload = {
+  promise: Promise<string>
+  controller: AbortController
+  backgroundSession?: string
+}
+const pending = new Map<string, PendingUpload>()
+const imageRetryAfter = new Map<string, number>()
+export const getPendingUpload = (id: string) => pending.get(id)?.promise
+export const isImageUploadCoolingDown = (id: string) => (imageRetryAfter.get(id) ?? 0) > Date.now()
+
+/** 后台预传只服务于后续追问，不覆盖已成功发送的图片气泡状态。 */
+export const cancelBackgroundUploads = (sessionId?: string) => {
+  for (const [id, task] of pending) {
+    if (task.backgroundSession && (!sessionId || task.backgroundSession === sessionId)) {
+      cancelUpload(id)
+    }
+  }
+  if (!sessionId) {
+    imageRetryAfter.clear()
+  }
+}
 
 /** 开始（或复用进行中的）上传，返回服务端 file_id；失败时任务记为 error 并抛出原错误 */
 export const uploadAttachment = (
@@ -211,18 +231,23 @@ export const uploadAttachment = (
   id: string,
   blob: Blob,
   name: string,
-  isImage: boolean
+  isImage: boolean,
+  backgroundSession?: string
 ): Promise<string> => {
   const current = pending.get(id)
   if (current) {
     return current.promise
   }
   const controller = new AbortController()
-  setTask(id, { status: 'uploading' })
+  if (!backgroundSession) {
+    setTask(id, { status: 'uploading' })
+  }
+  const timer = backgroundSession ? setTimeout(() => controller.abort(), 30_000) : undefined
   const forceReencode = isImage && reencodeIds.has(id)
   const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal, forceReencode)
     .then((serverId) => {
       if (pending.get(id)?.controller === controller) {
+        imageRetryAfter.delete(id)
         setTask(id, { status: 'done', serverId })
       }
       return serverId
@@ -231,7 +256,16 @@ export const uploadAttachment = (
       if (pending.get(id)?.controller !== controller) {
         throw error
       }
-      if (controller.signal.aborted) {
+      if (isImage) {
+        const until = Date.now() + 30_000
+        imageRetryAfter.set(id, until)
+        setTimeout(() => {
+          if (imageRetryAfter.get(id) === until) {
+            imageRetryAfter.delete(id)
+          }
+        }, 30_000)
+      }
+      if (controller.signal.aborted || backgroundSession) {
         setTask(id, null)
       } else {
         const message = describeUploadError(error)
@@ -252,16 +286,19 @@ export const uploadAttachment = (
       throw error
     })
     .finally(() => {
+      clearTimeout(timer)
       if (pending.get(id)?.controller === controller) {
         pending.delete(id)
       }
     })
-  pending.set(id, { promise, controller })
+  pending.set(id, { promise, controller, backgroundSession })
   return promise
 }
 
 export const cancelUpload = (id: string) => {
   pending.get(id)?.controller.abort()
+  pending.delete(id)
+  imageRetryAfter.delete(id)
   setTask(id, null)
 }
 
@@ -270,6 +307,7 @@ export const clearUploadTasks = () => {
     controller.abort()
   }
   pending.clear()
+  imageRetryAfter.clear()
   useUploads.setState({ tasks: {} })
 }
 
