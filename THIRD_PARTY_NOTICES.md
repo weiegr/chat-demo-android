@@ -15,8 +15,8 @@ The Android WebView adaptation includes the WebGL2 renderer and spring physics
 (`liquidGlassBackdrop.ts`), settings back buttons (`LiquidGlassButton`), search fields
 and sidebar entry (`LiquidGlassSearchBar`), thinking and search toggles and session
 checkboxes (`LiquidGlassToggleSurface`), the settings switches (`Switch`, adapted from
-`controls/Switch.tsx`), the context compression slider
-(`ContextCompressionSettings`, adapted from RangeSlider), and the sliding lens in the three-mode
+`controls/Switch.tsx`), the context compression and font scale sliders
+(`ContextCompressionSettings` and `FontScaleSettings`, adapted from RangeSlider), and the sliding lens in the three-mode
 selector (`src/components/session/useModeGlassLens.ts`, adapted from GlassLens and GlassTabs).
 These adaptations and their styles retain the MIT license.
 

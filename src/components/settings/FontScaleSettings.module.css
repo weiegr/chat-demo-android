@@ -139,6 +139,35 @@
   height: 34px; /* keep-px */
   display: flex;
   align-items: center;
+  /* 横向拖动交给滑块，纵向仍可滚动设置页 */
+  touch-action: pan-y;
+}
+
+/* 液态玻璃：轨道、填充与节点由画布绘制，原生 input 只保留键盘与无障碍 */
+.sliderCanvas {
+  position: absolute;
+  top: -15px; /* keep-px */
+  left: -16px; /* keep-px */
+  width: calc(100% + 32px); /* keep-px */
+  height: 64px; /* keep-px */
+  pointer-events: none;
+}
+
+.sliderTrackArea[data-glass-ready] {
+  > .sliderRail {
+    visibility: hidden;
+  }
+
+  .sliderInput {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  &:has(.sliderInput:focus-visible) {
+    outline: 2px solid var(--dsw-alias-brand-primary); /* keep-px */
+    outline-offset: 2px; /* keep-px */
+    border-radius: 12px; /* keep-px */
+  }
 }
 
 .sliderRail {

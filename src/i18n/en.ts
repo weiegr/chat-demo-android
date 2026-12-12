@@ -354,7 +354,7 @@ export const en = {
   settingsFontScaleFollowSystemShort: 'System',
   settingsFontScaleSystemBadge: 'System · {percent}%',
   settingsFontScaleDesc:
-    'Automatically matches your system font size when enabled, or adjust manually with the slider when off. Both typography and UI layout scale proportionally.',
+    'Automatically matches your system font size when enabled, or adjust manually with the slider when off; releasing snaps to the nearest step. Both typography and UI layout scale proportionally.',
   settingsDarkBackgroundIntensity: 'Dark background intensity',
   settingsDarkBackgroundSoft: 'Soft',
   settingsDarkBackgroundBalanced: 'Balanced',

@@ -120,4 +120,4 @@ src/
 
 [MIT](LICENSE), derived from [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo). The build copies `LICENSE` and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) to `dist/`. Include both when redistributing.
 
-The glass rendering engine, settings back buttons, search fields, thinking and search toggles, session checkboxes, settings switches, context compression slider and mode selector adapt [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT, Copyright (c) 2026 Bilal Abdullah Gürşen). See [third-party notices](THIRD_PARTY_NOTICES.md) for the full license. Other dependencies retain their own licenses.
+The glass rendering engine, settings back buttons, search fields, thinking and search toggles, session checkboxes, settings switches, context compression and font scale sliders, and mode selector adapt [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT, Copyright (c) 2026 Bilal Abdullah Gürşen). See [third-party notices](THIRD_PARTY_NOTICES.md) for the full license. Other dependencies retain their own licenses.

@@ -338,7 +338,7 @@ export const zh = {
   settingsFontScaleFollowSystemShort: '跟随系统',
   settingsFontScaleSystemBadge: '跟随系统 · {percent}%',
   settingsFontScaleDesc:
-    '开启后将自动匹配系统字体大小；关闭后可通过滑块自由调节。调整时，字体与整体界面布局会按比例联动缩放。',
+    '开启后将自动匹配系统字体大小；关闭后可通过滑块调节，松手会吸附到最近的档位。调整时，字体与整体界面布局会按比例联动缩放。',
   settingsDarkBackgroundIntensity: '深色背景强度',
   settingsDarkBackgroundSoft: '柔和',
   settingsDarkBackgroundBalanced: '均衡',
