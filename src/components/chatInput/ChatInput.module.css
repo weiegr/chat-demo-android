@@ -20,14 +20,14 @@
 }
 
 .commandPanelVisible:not(.commandPanelFloating) {
-  margin-bottom: 8px;
+  margin-bottom: 4px;
   transition: margin-bottom 0.48s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .commandPanelFloating {
   position: absolute;
   right: 0;
-  bottom: calc(100% + 6px);
+  bottom: calc(100% + 2px);
   left: 0;
   margin-bottom: 0;
 }
@@ -51,14 +51,14 @@
 
 .commandFrost {
   position: absolute;
-  inset: -36px -36px -56px;
+  inset: -36px -36px -52px;
   z-index: 0;
   pointer-events: none;
   background: linear-gradient(
     to bottom,
     rgba(var(--dsw-alias-bg-base-rgb, 255, 255, 255), 0.78) 0%,
-    rgba(var(--dsw-alias-bg-base-rgb, 255, 255, 255), 0.88) calc(100% - 56px),
-    rgb(var(--dsw-alias-bg-base-rgb, 255, 255, 255)) calc(100% - 20px),
+    rgba(var(--dsw-alias-bg-base-rgb, 255, 255, 255), 0.88) calc(100% - 52px),
+    rgb(var(--dsw-alias-bg-base-rgb, 255, 255, 255)) calc(100% - 18px),
     rgb(var(--dsw-alias-bg-base-rgb, 255, 255, 255)) 100%
   );
   opacity: 0;
@@ -72,7 +72,7 @@
       transparent 0%,
       rgba(0, 0, 0, 0.55) 26px,
       #000 46px,
-      #000 calc(100% - 22px),
+      #000 calc(100% - 20px),
       transparent 100%
     ),
     linear-gradient(to right, transparent 0%, #000 36px, #000 calc(100% - 36px), transparent 100%);
@@ -83,7 +83,7 @@
       transparent 0%,
       rgba(0, 0, 0, 0.55) 26px,
       #000 46px,
-      #000 calc(100% - 22px),
+      #000 calc(100% - 20px),
       transparent 100%
     ),
     linear-gradient(to right, transparent 0%, #000 36px, #000 calc(100% - 36px), transparent 100%);
@@ -93,8 +93,8 @@
     background: linear-gradient(
       to bottom,
       rgba(var(--dsw-alias-bg-base-rgb, 24, 24, 26), 0.82) 0%,
-      rgba(var(--dsw-alias-bg-base-rgb, 24, 24, 26), 0.92) calc(100% - 56px),
-      rgb(var(--dsw-alias-bg-base-rgb, 24, 24, 26)) calc(100% - 20px),
+      rgba(var(--dsw-alias-bg-base-rgb, 24, 24, 26), 0.92) calc(100% - 52px),
+      rgb(var(--dsw-alias-bg-base-rgb, 24, 24, 26)) calc(100% - 18px),
       rgb(var(--dsw-alias-bg-base-rgb, 24, 24, 26)) 100%
     );
     -webkit-backdrop-filter: blur(20px) saturate(1.15);
@@ -145,13 +145,13 @@
 
 @media not all and (min-width: 768px) {
   .commandFrost {
-    inset: -38px -12px -56px;
+    inset: -38px -12px -52px;
     -webkit-mask-image: linear-gradient(
       to bottom,
       transparent 0%,
       rgba(0, 0, 0, 0.52) 24px,
       #000 44px,
-      #000 calc(100% - 18px),
+      #000 calc(100% - 16px),
       transparent 100%
     );
     -webkit-mask-composite: source-over;
@@ -160,25 +160,66 @@
       transparent 0%,
       rgba(0, 0, 0, 0.52) 24px,
       #000 44px,
-      #000 calc(100% - 18px),
+      #000 calc(100% - 16px),
       transparent 100%
     );
     mask-composite: add;
   }
 
-  /* 移动端两条完整 + 第三条露出文字上半截，配合底部渐隐提示还能继续滑 */
+  /* 移动端隐藏原生滚动条轨道，露出第 3 项上大半字身并平滑渐隐，避免残字或竖杠顶在输入框上产生割裂 */
   .commandList {
     max-height: min(
-      calc(var(--command-row-height) * 2 + 24px),
+      calc(var(--command-row-height) * 2 + 32px),
       calc(var(--visible-height) * 0.4)
     );
+    scrollbar-width: none;
+
+    &::-webkit-scrollbar {
+      display: none;
+    }
   }
 }
 
-/* 还有更多命令时底部渐隐，提示可以继续滑动；滑到底后自动消失 */
+/* 还有更多命令时底部渐隐，提示可以继续滑动；滚动到中间或底部时同步调整上下渐隐 */
 .commandListOverflow {
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent 100%);
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 28px),
+    rgba(0, 0, 0, 0.45) calc(100% - 10px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    #000 0%,
+    #000 calc(100% - 28px),
+    rgba(0, 0, 0, 0.45) calc(100% - 10px),
+    transparent 100%
+  );
+}
+
+.commandListOverflowTop {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 18px, #000 100%);
+}
+
+.commandListOverflowBoth {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 28px),
+    rgba(0, 0, 0, 0.45) calc(100% - 10px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0%,
+    #000 18px,
+    #000 calc(100% - 28px),
+    rgba(0, 0, 0, 0.45) calc(100% - 10px),
+    transparent 100%
+  );
 }
 
 .commandOption,
@@ -1656,8 +1697,8 @@
   background: linear-gradient(
     to bottom,
     rgba(var(--dsw-alias-bg-base-rgb, 255, 255, 255), 0.92) 0%,
-    rgba(var(--dsw-alias-bg-base-rgb, 255, 255, 255), 0.96) calc(100% - 56px),
-    rgb(var(--dsw-alias-bg-base-rgb, 255, 255, 255)) calc(100% - 20px),
+    rgba(var(--dsw-alias-bg-base-rgb, 255, 255, 255), 0.96) calc(100% - 52px),
+    rgb(var(--dsw-alias-bg-base-rgb, 255, 255, 255)) calc(100% - 18px),
     rgb(var(--dsw-alias-bg-base-rgb, 255, 255, 255)) 100%
   );
   -webkit-backdrop-filter: none;
@@ -1668,8 +1709,8 @@
   background: linear-gradient(
     to bottom,
     rgba(var(--dsw-alias-bg-base-rgb, 24, 24, 26), 0.92) 0%,
-    rgba(var(--dsw-alias-bg-base-rgb, 24, 24, 26), 0.96) calc(100% - 56px),
-    rgb(var(--dsw-alias-bg-base-rgb, 24, 24, 26)) calc(100% - 20px),
+    rgba(var(--dsw-alias-bg-base-rgb, 24, 24, 26), 0.96) calc(100% - 52px),
+    rgb(var(--dsw-alias-bg-base-rgb, 24, 24, 26)) calc(100% - 18px),
     rgb(var(--dsw-alias-bg-base-rgb, 24, 24, 26)) 100%
   );
 }

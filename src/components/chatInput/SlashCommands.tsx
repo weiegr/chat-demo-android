@@ -28,6 +28,7 @@ import { usePresence } from '../base/usePresence.js'
 import styles from './ChatInput.module.css'
 
 type Props = {
+  active?: boolean
   draftKey: string | null
   mode: ChatMode
   inputRef: RefObject<HTMLTextAreaElement>
@@ -36,8 +37,11 @@ type Props = {
 
 const EXIT_DURATION_MS = 440
 
-export function SlashCommands(props: Props) {
+export function SlashCommands({ active = true, ...props }: Props) {
   const query = useDrafts((state) => {
+    if (!active) {
+      return null
+    }
     const text = state.drafts.get(props.draftKey)?.text ?? ''
     return /^\/[^\s/]*$/u.test(text) ? text : null
   })
@@ -127,9 +131,9 @@ function CommandList({
   const open = Boolean(query) && !listState.dismissed && (matches.length > 0 || Boolean(hint))
   const { mounted, visible } = usePresence(open, EXIT_DURATION_MS)
   const [contentHeight, setContentHeight] = useState(0)
-  const [hasMore, setHasMore] = useState(false)
+  const [scrollMask, setScrollMask] = useState<'none' | 'bottom' | 'top' | 'both'>('none')
 
-  /** 列表被裁成两行后，测一次是否还有更多内容没露出来 */
+  /** 列表被裁成两行后，测一次上下溢出，按滚动位置渐隐提示 */
   const measure = useCallback(() => {
     const list = listRef.current
     if (!list) {
@@ -140,10 +144,11 @@ function CommandList({
       setContentHeight((prev) => (prev === next ? prev : next))
     }
     // 列表可能被父级裁到 0 高度，此时量不出溢出，等下一次可见再测
-    const more =
-      list.clientHeight > 0 &&
-      list.scrollHeight - Math.max(0, list.scrollTop) - list.clientHeight > 1
-    setHasMore((prev) => (prev === more ? prev : more))
+    const canScroll = list.clientHeight > 0 && list.scrollHeight > list.clientHeight + 1
+    const hasPrev = canScroll && list.scrollTop > 2
+    const hasMore = canScroll && list.scrollHeight - list.scrollTop - list.clientHeight > 2
+    const nextMask = hasPrev && hasMore ? 'both' : hasMore ? 'bottom' : hasPrev ? 'top' : 'none'
+    setScrollMask((prev) => (prev === nextMask ? prev : nextMask))
   }, [])
 
   const snapshotRef = useRef<{ matches: CommandItem[]; hint: string | null }>({
@@ -261,7 +266,12 @@ function CommandList({
           id={id}
           role={displayHint ? 'status' : 'listbox'}
           aria-label={t('slashCommands')}
-          className={clsx(styles.commandList, hasMore && styles.commandListOverflow)}
+          className={clsx(
+            styles.commandList,
+            scrollMask === 'bottom' && styles.commandListOverflow,
+            scrollMask === 'top' && styles.commandListOverflowTop,
+            scrollMask === 'both' && styles.commandListOverflowBoth
+          )}
           onScroll={measure}
         >
           {displayHint ? <div className={styles.commandHint}>{displayHint}</div> : null}

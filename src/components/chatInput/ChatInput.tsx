@@ -1535,14 +1535,13 @@ const Input = ({
       data-composer-shell="true"
       className={clsx(styles.root, activeEdit && styles.rootEditing)}
     >
-      {inputFocused && !voiceActive && !importingHistory && !attachMenuOpen && !desktopAttachMenuOpen ? (
-        <SlashCommands
-          draftKey={draftKey}
-          mode={activeMode}
-          inputRef={textareaRef}
-          isSession={sessionId !== null}
-        />
-      ) : null}
+      <SlashCommands
+        active={inputFocused && !voiceActive && !importingHistory && !attachMenuOpen && !desktopAttachMenuOpen}
+        draftKey={draftKey}
+        mode={activeMode}
+        inputRef={textareaRef}
+        isSession={sessionId !== null}
+      />
       <div
         className={clsx(
           styles.wrapper,

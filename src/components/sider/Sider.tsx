@@ -578,7 +578,6 @@ export const MobileSider = () => {
     let startTime = 0
     let drawerWidth = 0
     let wasOpen = false
-    let didDismissKeyboard = false
     let mode: 'idle' | 'pending' | 'dragging' | 'ignored' = 'idle'
     let lastDx = 0
     let dragRaf = 0
@@ -638,7 +637,6 @@ export const MobileSider = () => {
       startY = touch.clientY
       startTime = Date.now()
       wasOpen = useMobileSider.getState().open
-      didDismissKeyboard = false
       drawerWidth = 0
       lastDx = 0
       mode = 'pending'
@@ -674,10 +672,6 @@ export const MobileSider = () => {
         if (canScrollHorizontally(event.target, dx)) {
           mode = 'ignored'
           return
-        }
-        if (!wasOpen && !didDismissKeyboard && isKeyboardOpen()) {
-          didDismissKeyboard = true
-          dismissKeyboard()
         }
         drawerWidth = drawerRef.current?.offsetWidth || Math.min(window.innerWidth * 0.8, 320)
         // 从这里开始到抬手为止禁用文本选择，否则输入框会把横向滑动当成选字，把抽屉手势吃掉。
