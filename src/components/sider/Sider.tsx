@@ -615,6 +615,8 @@ export const MobileSider = () => {
     }
 
     const onTouchStart = (event: TouchEvent) => {
+      // 上一轮若异常收尾（例如拖动中列表被卸载），标记可能残留，这里兜底清一次
+      clearDragFlag()
       if (
         event.touches.length !== 1 ||
         (event.target instanceof Element && event.target.closest('[data-sider-swipe-ignore]')) ||
@@ -640,6 +642,10 @@ export const MobileSider = () => {
       drawerWidth = 0
       lastDx = 0
       mode = 'pending'
+    }
+
+    const clearDragFlag = () => {
+      delete document.documentElement.dataset.siderDragging
     }
 
     const onTouchMove = (event: TouchEvent) => {
@@ -674,6 +680,9 @@ export const MobileSider = () => {
           dismissKeyboard()
         }
         drawerWidth = drawerRef.current?.offsetWidth || Math.min(window.innerWidth * 0.8, 320)
+        // 从这里开始到抬手为止禁用文本选择，否则输入框会把横向滑动当成选字，把抽屉手势吃掉。
+        // 不在这里收键盘：软键盘收起会改变视口高度并重排，正在进行的拖动会被打断。
+        document.documentElement.dataset.siderDragging = 'true'
         mode = 'dragging'
       }
 
@@ -693,6 +702,7 @@ export const MobileSider = () => {
     }
 
     const onTouchEnd = () => {
+      clearDragFlag()
       if (mode !== 'dragging') {
         mode = 'idle'
         return
@@ -723,6 +733,11 @@ export const MobileSider = () => {
       }
       scheduleClearSiderMainInline(350)
       if (shouldOpen) {
+        // 键盘收起会改变视口高度并触发重排，放到手势结束之后，
+        // 拖动过程中才不会被布局跳动打断。
+        if (isKeyboardOpen()) {
+          dismissKeyboard()
+        }
         openMobileSider()
       } else {
         closeMobileSider()
@@ -735,6 +750,7 @@ export const MobileSider = () => {
     window.addEventListener('touchcancel', onTouchEnd, { passive: true })
     return () => {
       cancelDragRaf()
+      clearDragFlag()
       window.removeEventListener('touchstart', onTouchStart)
       window.removeEventListener('touchmove', onTouchMove)
       window.removeEventListener('touchend', onTouchEnd)

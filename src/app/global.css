@@ -17,6 +17,16 @@ html {
   touch-action: pan-x pan-y;
 }
 
+/*
+ * 抽屉拖动期间临时关掉文本选择：输入框聚焦时，横向滑动会被浏览器当成选字或移光标，
+ * 触摸序列被它接管后抽屉手势就断了。只在拖动判定成立后的这一小段时间生效。
+ */
+html[data-sider-dragging],
+html[data-sider-dragging] * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
 body {
   overflow: hidden;
   margin: 0;
