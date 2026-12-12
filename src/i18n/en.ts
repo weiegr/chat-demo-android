@@ -95,7 +95,7 @@ export const en = {
   writingLengthRevising: 'Revising ({attempt}/{limit}) · Measured {actual}, target {amount}',
   writingLengthVerified: 'Verified · {amount}',
   writingLengthStopped: 'Exact-length writing stopped',
-  writingLengthTargetMissing: 'Add the target length after the command, e.g. «/length 800 write a short article».',
+  writingLengthTargetMissing: 'Add the target length after the command, e.g. «/writing 800 write a short article».',
   writingLengthMismatch:
     'The body failed the length check (target {target}, measured {actual}). You can regenerate it.',
   writingLengthIncomplete:
@@ -804,7 +804,7 @@ export const en = {
     'Fast mode only. When image keys or gateways are configured, allows /image (or /生成图片) or drawing/editing prompts to plan and generate images.',
   settingsToolWritingLength: 'Exact writing length',
   settingsToolWritingLengthDesc:
-    'Fast mode only. Specify the body length with a command such as «/length 800»; the app verifies the count and revises until it matches. Length requirements are no longer inferred from ordinary wording.',
+    'Fast mode only. Specify the body length with a command such as «/writing 800»; the app verifies the count and revises until it matches. Length requirements are no longer inferred from ordinary wording.',
   settingsToolRenderHtml: 'Render UI styling (HTML)',
   settingsToolRenderHtmlDesc:
     'Applies to all chat modes. When enabled, raw HTML in AI replies not wrapped in Markdown code blocks (such as styled cards, status panels, and inline styling tags) renders directly in chat instead of as raw text. HTML inside code blocks is unaffected. Off by default.',

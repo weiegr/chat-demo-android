@@ -67,10 +67,11 @@ const readWritingLengthNumber = (value: string): number => {
 }
 
 /**
- * 正文长度只认显式命令：`/字数 800`、`/字数 800字`、`/字数 500单词`、`/length 800 words`。
+ * 正文长度只认显式命令：`/写作工具 800`、`/写作工具 800字`、`/写作工具 500单词`、`/writing 800 words`。
+ * `/字数`、`/精准字数`、`/length` 是改名前的写法，继续接受，避免已用惯旧命令的人失效。
  * 之前靠自然语言识别「写 300 字左右」这类要求，误触发太多：提问、引用、并列要求都会被当成正文目标。
  */
-const LENGTH_COMMAND = /^\/(?:字数|精准字数|length)(?=\s|$)/iu
+const LENGTH_COMMAND = /^\/(?:写作工具|字数|精准字数|writing|length)(?=\s|$)/iu
 const NUMBER_AT_START = /^(?:[+-]?\d+(?:,\d{3})*|[零〇一二两兩三四五六七八九十百千万萬]+)/u
 const UNIT_AT_START = /^(?:个)?(字符|汉字|个字|字|英文单词|单词|词|characters?|chars?|words?|letters?)/iu
 

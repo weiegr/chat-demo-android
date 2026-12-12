@@ -116,6 +116,8 @@
   --visible-height: calc(
     var(--app-viewport-height, 100vh) - var(--ime-settled, 0px) - var(--safe-top) - var(--safe-bottom)
   );
+  /* 面板只完整展示两条，其余靠上下滑动查看；留一点余量让第三条露出边缘，提示还有更多 */
+  --command-row-height: 42px;
   position: relative;
   z-index: 1;
   box-sizing: border-box;
@@ -164,16 +166,26 @@
     mask-composite: add;
   }
 
-  .commandPanel:not(.commandPanelFloating) .commandList {
-    max-height: min(calc(var(--visible-height) * 0.26), 210px);
+  /* 移动端两条完整 + 第三条露出文字上半截，配合底部渐隐提示还能继续滑 */
+  .commandList {
+    max-height: min(
+      calc(var(--command-row-height) * 2 + 24px),
+      calc(var(--visible-height) * 0.4)
+    );
   }
+}
+
+/* 还有更多命令时底部渐隐，提示可以继续滑动；滑到底后自动消失 */
+.commandListOverflow {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), transparent 100%);
 }
 
 .commandOption,
 .commandHint {
   display: flex;
   align-items: center;
-  min-height: 42px;
+  min-height: var(--command-row-height, 42px);
   padding: 8px 12px;
   box-sizing: border-box;
   font: inherit;
@@ -197,8 +209,9 @@
   }
 
   strong {
-    font-size: 15px;
-    font-weight: 600;
+    /* 命令名只是候选项，不做强调：字重与字号压到和正文一致，避免整块列表抢走输入区的注意力 */
+    font-size: 14px;
+    font-weight: 500;
     color: var(--command-accent);
     overflow-wrap: anywhere;
   }
@@ -213,7 +226,7 @@
 
   strong {
     text-decoration: line-through;
-    text-decoration-thickness: 1.5px;
+    text-decoration-thickness: 1px;
     text-decoration-color: currentColor;
   }
 }

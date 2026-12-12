@@ -7,6 +7,7 @@ declare const styles: {
   readonly commandFrost: string
   readonly commandSlotClip: string
   readonly commandList: string
+  readonly commandListOverflow: string
   readonly commandOption: string
   readonly commandOptionDisabled: string
   readonly commandHint: string

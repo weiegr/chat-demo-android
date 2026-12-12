@@ -1,5 +1,13 @@
 import clsx from 'clsx'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import { setDraftText, useDrafts } from '../../services/chat/drafts.js'
@@ -39,7 +47,13 @@ export function SlashCommands(props: Props) {
 type CommandItem = {
   text: string
   enabled: boolean
+  /** 改名前的命令写法，只参与过滤，不在列表里显示 */
+  aliases?: readonly string[]
 }
+
+/** 别名参与过滤，这样输入旧命令 `/字数` 的前缀仍能找到改名后的条目 */
+const matchesCommandPrefix = (item: CommandItem, prefix: string) =>
+  [item.text, ...(item.aliases ?? [])].some((text) => text.toLowerCase().startsWith(prefix))
 
 function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
   const locale = useSettings((state) => state.locale)
@@ -50,7 +64,8 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
   const settings = useImageGateway()
   const pixelCommand = locale === 'en-US' ? '/pixel-art' : '/像素画'
   const imageCommand = locale === 'en-US' ? '/image' : '/生成图片'
-  const lengthCommand = locale === 'en-US' ? '/length' : '/字数'
+  const lengthCommand = locale === 'en-US' ? '/writing' : '/写作工具'
+  const lengthAliases = locale === 'en-US' ? ['/length'] : ['/字数', '/精准字数']
   const prefix = (query ?? '').toLowerCase().replace('/pixelart', '/pixel-art')
   const offerImages = Boolean(query) && mode === 'fast' && image && imageCommand.startsWith(prefix)
 
@@ -87,8 +102,8 @@ function useCommands(mode: ChatMode, query: string | null): CommandItem[] {
       }
     }
   }
-  commands.push({ text: lengthCommand, enabled: length })
-  return commands.filter((item) => item.text.toLowerCase().startsWith(prefix))
+  commands.push({ text: lengthCommand, enabled: length, aliases: lengthAliases })
+  return commands.filter((item) => matchesCommandPrefix(item, prefix))
 }
 
 function CommandList({
@@ -112,6 +127,24 @@ function CommandList({
   const open = Boolean(query) && !listState.dismissed && (matches.length > 0 || Boolean(hint))
   const { mounted, visible } = usePresence(open, EXIT_DURATION_MS)
   const [contentHeight, setContentHeight] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+
+  /** 列表被裁成两行后，测一次是否还有更多内容没露出来 */
+  const measure = useCallback(() => {
+    const list = listRef.current
+    if (!list) {
+      return
+    }
+    const next = list.offsetHeight
+    if (next > 0) {
+      setContentHeight((prev) => (prev === next ? prev : next))
+    }
+    // 列表可能被父级裁到 0 高度，此时量不出溢出，等下一次可见再测
+    const more =
+      list.clientHeight > 0 &&
+      list.scrollHeight - Math.max(0, list.scrollTop) - list.clientHeight > 1
+    setHasMore((prev) => (prev === more ? prev : more))
+  }, [])
 
   const snapshotRef = useRef<{ matches: CommandItem[]; hint: string | null }>({
     matches: [],
@@ -125,6 +158,15 @@ function CommandList({
 
   const displayMatches = open ? matches : snapshotRef.current.matches
   const displayHint = open ? hint : snapshotRef.current.hint
+
+  // 展开动画结束后再量一次：挂载瞬间列表可能还被父级裁着，量不出真实溢出
+  useEffect(() => {
+    if (!visible) {
+      return
+    }
+    const frame = requestAnimationFrame(measure)
+    return () => cancelAnimationFrame(frame)
+  }, [visible, displayMatches, measure])
   const firstEnabled = matches.findIndex((item) => item.enabled)
   const defaultSelected = firstEnabled >= 0 ? firstEnabled : 0
   const active = matches.length
@@ -151,16 +193,13 @@ function CommandList({
       return
     }
     const syncHeight = () => {
-      const next = list.offsetHeight
-      if (next > 0) {
-        setContentHeight((prev) => (prev === next ? prev : next))
-      }
+      measure()
     }
     syncHeight()
     const observer = new ResizeObserver(syncHeight)
     observer.observe(list)
     return () => observer.disconnect()
-  }, [mounted, isSession, displayMatches, displayHint])
+  }, [mounted, isSession, displayMatches, displayHint, measure])
 
   useLayoutEffect(() => {
     const input = inputRef.current
@@ -222,7 +261,8 @@ function CommandList({
           id={id}
           role={displayHint ? 'status' : 'listbox'}
           aria-label={t('slashCommands')}
-          className={styles.commandList}
+          className={clsx(styles.commandList, hasMore && styles.commandListOverflow)}
+          onScroll={measure}
         >
           {displayHint ? <div className={styles.commandHint}>{displayHint}</div> : null}
           {displayMatches.map((item, index) => (
