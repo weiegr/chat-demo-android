@@ -5,7 +5,7 @@
 基于 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo) 开发的 **Android WebView 应用与静态聊天前端（API demo）**。无需应用后端，应用内页面直接请求配置的 DeepSeek API 服务。
 
 - **应用名称**：`API demo`
-- **当前版本**：`3.5.0`
+- **当前版本**：`3.6.0`
 - **Android 包名**：`xyz.app566512.apidemo`
 - **系统要求**：Android 8.0+（`minSdkVersion 26`，`targetSdkVersion 34`）
 - **签名方式**：免 Gradle 构建，自动使用本地 `~/.android/debug.keystore` 签名，输出 `dist-apk/abyss.apk`
@@ -50,9 +50,13 @@ pnpm build:single
 
 - 多会话、自动标题、重命名与删除；编辑提问、重新生成与切换消息分支。
 - 欢迎页支持「快速模式（Flash） / 专家模式（Pro + 自动 OCR + 发送前旁路搜索） / RP 模式（长上下文、支持突破单条 32K 上限与纯文本附件本地内联，并在设置页独立切换 Flash/Pro 模型）」。
-- 流式回答、深度思考、智能搜索（专家模式走旁路搜索，先搜后答并复用同一套来源引用）、链接阅读与来源引用；支持停止和符合条件的继续生成。
+- 仅 RP 模式支持自动上下文压缩。在「设置 → 对话设置 → 上下文压缩」调整触发比例（默认 80%，范围 10% 到 95%）。Flash 生成剧情摘要会消耗额外 Token，原聊天记录保留，下一轮思考链可查看压缩前后的占用和摘要。
+- 在 RP 模式发送 `/压缩上下文` 可立即整理当前分支的剧情，结果仅显示在本轮可展开的时间线中。「工具 → RP模式」和「上下文压缩」中的「压缩上下文工具」开关同步，关闭后仍可自动压缩。
+- 流式回答、深度思考、智能搜索（专家模式和 RP 模式的 Flash、Pro 均走旁路搜索，先搜后答并复用同一套来源引用，可在「设置 → 工具 → RP模式」单独关闭 RP 旁路搜索）、链接阅读与来源引用；支持停止和符合条件的继续生成。
 - 快速模式支持文生图和图生图。在 **设置 → API Key → 图片生成模型** 保存提供商的 Key，之后可直接描述图片、上传参考图，或用 `/生成图片 gpt-image-2.6-flare 画一只猫` 指定本轮型号。Android 支持火山方舟、千问（中国内地）、OpenAI 和 Agnes。静态网页支持前三家。
   - 临时试用自定义网关可发送 `/生成图片 https://example.com/v1 model-id 画一只猫`。在 **图片生成模型** 选择提供商后，展开 **高级选项** 可保存该协议的 Base URL、逗号分隔的模型 ID 和独立 Key。把 **连接方式** 切到 **自定义网关**，该提供商的生图请求才会改走保存的地址；切回 **官方接口** 即停用网关，但网关配置和官方 Key 都会保留。可用 `/生成图片 model-id 画一只猫` 指定已保存的模型。启用默认网关后，列表中的第一个 ID 用作兜底型号。未保存的地址按 OpenAI Images 协议请求。自定义网关需要允许应用来源的跨域请求。
+- 在快速模式输入 `/`，点 `/时间` 查看设备时间，点 `/余额` 查询当前 API Key 的余额。选择 `/应用功能文档` 后补充问题，例如 `/应用功能文档 怎么关闭液态玻璃？`。
+- 在「设置 → 个性化 → 液态玻璃」中可关闭或重新开启液态玻璃效果。
 - 在快速模式发送 `/像素画 一只橘猫`，即可在设备上绘制 64×64 像素画。
 - 附件上传（纯文本本地解码内联、图片与多种文档/代码格式，Pro 模型自动接入 DeepSeek OCR 识别图片文字）、语音输入（ASR）与回复朗读（TTS，可开启回答完成后自动朗读）；移动端录音时输入框首行显示实时频谱。
 - 在「对话设置」中开启「允许上传视频」，即可在快速模式的每条提问中附一段最长 60 秒的视频。每段视频均匀抽取 16 帧，拼成 4 张 2×2 图片发送。原视频可在应用内播放，Android 可在发送时转写视频对白。
@@ -116,4 +120,4 @@ src/
 
 [MIT](LICENSE)，衍生自 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)。构建会将 `LICENSE` 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 一并复制到 `dist/`。分发时请全部保留。
 
-液态玻璃渲染引擎、设置页返回按钮、搜索框、深度思考与智能／旁路搜索开关、会话多选框和模式切换器改编自 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)（MIT，Copyright (c) 2026 Bilal Abdullah Gürşen）。完整许可见[第三方声明](THIRD_PARTY_NOTICES.md)。其他依赖遵循各自的许可证。
+液态玻璃渲染引擎、设置页返回按钮、搜索框、深度思考与智能／旁路搜索开关、会话多选框、设置开关、上下文压缩滑块和模式切换器改编自 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)（MIT，Copyright (c) 2026 Bilal Abdullah Gürşen）。完整许可见[第三方声明](THIRD_PARTY_NOTICES.md)。其他依赖遵循各自的许可证。

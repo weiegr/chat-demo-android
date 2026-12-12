@@ -5,7 +5,7 @@ English | [简体中文](README.zh-CN.md)
 An **Android WebView app and static chat client (`API demo`)** built on top of [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo). No application backend is required: the embedded web app connects directly to the configured DeepSeek API service.
 
 - **App Name**: `API demo`
-- **Current Version**: `3.5.0`
+- **Current Version**: `3.6.0`
 - **Android Package Name**: `xyz.app566512.apidemo`
 - **Minimum / Target SDK**: Android 8.0+ (`minSdkVersion 26`, `targetSdkVersion 34`)
 - **Signing**: Gradle-free build using `~/.android/debug.keystore`, outputting `dist-apk/abyss.apk`
@@ -50,9 +50,13 @@ pnpm build:single
 
 - Multiple conversations with automatic titles, renaming, and deletion; edit prompts, regenerate replies, and switch between message branches.
 - Three welcome modes: Fast mode (Flash), Expert mode (Pro with automatic DeepSeek OCR for images and pre-send bypass search), and RP mode (long-context mode beyond the 32K single-message limit, with local plain-text attachment inlining and configurable Flash/Pro model in RP mode settings).
-- Streaming replies, deep thinking, smart search (expert mode uses bypass search and shares the same source citations), link reading, and source citations; stop generation or continue eligible replies.
+- RP mode automatically summarizes earlier turns at a configurable threshold (10–95%, default 80%) under Settings → Chat → Context compression. Flash uses extra tokens for summaries. Original messages remain available. Expand the next thinking timeline to see the summary and context usage change.
+- In RP mode, send `/compress` to summarize the current branch immediately. The result appears only in that turn’s expandable timeline. Tools → RP mode and Context compression share the same manual command switch. Automatic compression works independently.
+- Streaming replies, deep thinking, smart search (Expert and both RP models use bypass search with the same source citations), link reading, and source citations; stop generation or continue eligible replies. Disable bypass search for both RP models under Settings → Tools → RP mode.
 - In Fast mode, configure a provider key under **Settings → API Key → Image generation models**, then describe an image or attach a reference. Use `/生成图片 gpt-image-2.6-flare Draw a cat` to choose a model for one turn. Android supports Volcengine Ark, Qwen (Mainland China), OpenAI, and Agnes. The static web client supports Ark, Qwen, and OpenAI.
   - Try a custom gateway for one turn with `/生成图片 https://example.com/v1 model-id Draw a cat`. Under **Image generation models**, choose a provider and open **Advanced options** to save a base URL, comma-separated model IDs, and a separate key for that protocol. Set **Connection** to **Custom gateway** to route that provider through the saved address; switching back to **Official** stops using it but keeps both the gateway settings and the official key. Select a saved model with `/生成图片 model-id Draw a cat`. The first ID is the fallback for the default gateway. Unsaved gateways use OpenAI Images. Custom gateways need to allow cross-origin requests from the app.
+- In Fast mode, type `/` and tap `/time` for device time or `/balance` for the current API key balance. Choose `/app-guide` and add a question, such as `/app-guide How do I turn off liquid glass?`.
+- Toggle Liquid Glass under Settings → Personalization → Liquid Glass.
 - In Fast mode, send `/pixel-art an orange cat` to draw 64×64 pixel art on the device.
 - Attachment uploads (local inlining for plain-text files, automatic OCR for images on Pro, plus documents and code), voice input (ASR), and read-aloud playback (TTS, with optional auto read-aloud when a reply finishes) with a live audio spectrum while recording on mobile.
 - Fast mode accepts one video of up to 60 seconds per message after **Allow video uploads** is enabled in chat settings. Each video sends 16 evenly sampled frames arranged into four 2×2 images. Original videos play in the app, and Android can transcribe their dialogue when you send them.
@@ -116,4 +120,4 @@ src/
 
 [MIT](LICENSE), derived from [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo). The build copies `LICENSE` and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) to `dist/`. Include both when redistributing.
 
-The glass rendering engine, settings back buttons, search fields, thinking and search toggles, session checkboxes and mode selector adapt [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT, Copyright (c) 2026 Bilal Abdullah Gürşen). See [third-party notices](THIRD_PARTY_NOTICES.md) for the full license. Other dependencies retain their own licenses.
+The glass rendering engine, settings back buttons, search fields, thinking and search toggles, session checkboxes, settings switches, context compression slider and mode selector adapt [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass) (MIT, Copyright (c) 2026 Bilal Abdullah Gürşen). See [third-party notices](THIRD_PARTY_NOTICES.md) for the full license. Other dependencies retain their own licenses.
