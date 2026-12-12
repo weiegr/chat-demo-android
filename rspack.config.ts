@@ -142,7 +142,14 @@ export const createConfig = ({
       __BETA__: JSON.stringify(process.env.BETA !== '0'),
     }),
     new rspack.CopyRspackPlugin({
-      patterns: [{ from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' }],
+      patterns: [
+        { from: path.resolve(root, 'LICENSE'), to: 'LICENSE', toType: 'file' },
+        {
+          from: path.resolve(root, 'THIRD_PARTY_NOTICES.md'),
+          to: 'THIRD_PARTY_NOTICES.md',
+          toType: 'file',
+        },
+      ],
     }),
   ],
   optimization: {

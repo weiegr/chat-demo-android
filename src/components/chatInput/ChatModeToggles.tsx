@@ -4,6 +4,7 @@ import { useTranslate } from '../../i18n/index.js'
 import { changeSessionModeSettings, useChatStore } from '../../services/chat/store.js'
 import { setSearch, setThinking, useSettings, type ChatMode } from '../../services/settings.js'
 import { IconGlobeLanguageOutline14, IconThinkOutline14 } from '../base/icons.js'
+import { LiquidGlassToggleSurface } from '../base/LiquidGlassToggleSurface.js'
 import { Tooltip } from '../base/Tooltip.js'
 import styles from './ChatInput.module.css'
 
@@ -56,7 +57,7 @@ export const ChatModeToggles = memo(function ChatModeToggles({
     const observer = new ResizeObserver(updateLabels)
     observer.observe(toggles)
     return () => observer.disconnect()
-  }, [showSearch, t])
+  }, [showSearch, shownBypass, t])
 
   const smartLabel = t('search')
   const bypassLabel = t('bypassSearch')
@@ -81,6 +82,7 @@ export const ChatModeToggles = memo(function ChatModeToggles({
             }
           }}
         >
+          <LiquidGlassToggleSurface checked={thinking} />
           <IconThinkOutline14 active={thinking} />
           <span className={styles.toggleLabel}>{t('thinkingSwitch')}</span>
         </button>
@@ -107,6 +109,7 @@ export const ChatModeToggles = memo(function ChatModeToggles({
                 }
               }}
             >
+              <LiquidGlassToggleSurface checked={search} active={showSearch} />
               <IconGlobeLanguageOutline14 active={search} />
               <span className={clsx(styles.toggleLabel, styles.searchLabelSwap)}>
                 <span

@@ -25,10 +25,11 @@ import {
 } from '../../services/chat/search.js'
 import { selectSession, useChatStore } from '../../services/chat/store.js'
 import { requestMessageReveal } from '../messages/messageRevealState.js'
+import { LiquidGlassSearchBar } from '../base/LiquidGlassSearchBar.js'
 import { IconButton } from '../base/IconButton.js'
 import {
   IconBackOutline20,
-  IconCloseFill14,
+  IconCloseOutline16,
   IconFileOutline16,
   IconSearchOutline16,
   IconVideoOutline16,
@@ -377,42 +378,35 @@ export const ChatSearchView = () => {
               onClick={() => closeChatSearch()}
             />
           </div>
-          <div className={styles.field}>
-            <span className={styles.fieldIcon} aria-hidden="true">
-              <IconSearchOutline16 />
-            </span>
-            <input
-              ref={inputRef}
-              className={styles.input}
-              type="text"
-              value={query}
-              placeholder={t('searchChatsPlaceholder')}
-              aria-label={t('searchChatsPlaceholder')}
-              enterKeyHint="search"
-              autoComplete="off"
-              autoCorrect="off"
-              spellCheck={false}
-              onChange={(event) => {
-                const next = event.target.value
-                setQuery(next)
-                setResultQuery(next)
-              }}
-            />
-            {query ? (
-              <button
-                type="button"
-                className={styles.clear}
-                aria-label={t('searchClear')}
-                onClick={() => {
-                  setQuery('')
-                  setResultQuery('')
-                  inputRef.current?.focus({ preventScroll: true })
-                }}
-              >
-                <IconCloseFill14 />
-              </button>
-            ) : null}
-          </div>
+          <LiquidGlassSearchBar
+            className={styles.field}
+            inputClassName={styles.input}
+            inputRef={inputRef}
+            height={44}
+            active={presenting}
+            value={query}
+            placeholder={t('searchChatsPlaceholder')}
+            ariaLabel={t('searchChatsPlaceholder')}
+            enterKeyHint="search"
+            autoComplete="off"
+            autoCorrect="off"
+            spellCheck={false}
+            leadingIcon={<IconSearchOutline16 />}
+            dropletOpen={Boolean(query)}
+            actionLabel={t('searchClear')}
+            actionIcon={<IconCloseOutline16 />}
+            actionPreventFocusLoss
+            onChange={(event) => {
+              const next = event.target.value
+              setQuery(next)
+              setResultQuery(next)
+            }}
+            onActionClick={() => {
+              setQuery('')
+              setResultQuery('')
+              inputRef.current?.focus({ preventScroll: true })
+            }}
+          />
         </div>
       </div>
       <div className={styles.results}>

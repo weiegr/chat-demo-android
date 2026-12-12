@@ -23,6 +23,7 @@ import {
 import type { SessionSummary } from '../../services/chat/types.js'
 import { Button } from '../base/Button.js'
 import { IconButton } from '../base/IconButton.js'
+import { LiquidGlassSearchEntry } from '../base/LiquidGlassSearchBar.js'
 import { hasOpenMenu } from '../base/Menu.js'
 import { hasOpenModal, Modal } from '../base/Modal.js'
 import { showToast } from '../base/toastState.js'
@@ -75,6 +76,7 @@ export const Sider = memo(function Sider({
   const showPersonalCenter = __BETA__ && personalCenterEnabled
   const account = useMockAccount()
   const accountLabel = getAccountDisplayLabel(account)
+  const desktopCollapsed = useSettings((state) => (mobile ? false : state.siderCollapsed))
   const mobileOpen = useMobileSider((state) => mobile && state.open)
   const searching = useChatSearch((state) => state.open)
   const chatSearchPresenting = useChatSearch((state) => mobile && state.presenting)
@@ -286,11 +288,12 @@ export const Sider = memo(function Sider({
           </>
         ) : (
           <>
-            <button
-              type="button"
+            <LiquidGlassSearchEntry
+              height={mobile ? 44 : 36}
+              active={mobile ? mobileOpen && !chatSearchPresenting : !desktopCollapsed}
+              dataMobileSearchEntry={mobile}
+              ariaLabel={t('searchChats')}
               className={styles.searchEntry}
-              data-mobile-search-entry={mobile ? 'true' : undefined}
-              aria-label={t('searchChats')}
               onClick={openChatSearch}
             >
               <span className={styles.searchEntryIcon} aria-hidden="true">
@@ -304,7 +307,7 @@ export const Sider = memo(function Sider({
                   Ctrl+K
                 </span>
               )}
-            </button>
+            </LiquidGlassSearchEntry>
             {/* 移动端由对话界面顶栏的菜单按钮负责收起，抽屉里不再重复放一个 */}
             {mobile ? null : (
               <IconButton

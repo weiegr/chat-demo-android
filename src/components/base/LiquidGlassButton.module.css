@@ -1,0 +1,188 @@
+.btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: var(--lg-btn-size, 36px);
+  height: var(--lg-btn-size, 36px);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  flex-shrink: 0;
+
+  &:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  &:focus-visible {
+    box-shadow: 0 0 0 2px var(--dsw-alias-button-primary-fill);
+  }
+}
+
+.plainBtn {
+  color: var(--dsw-alias-label-primary);
+}
+
+.shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  isolation: isolate;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.plainShell {
+  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+@media (hover: hover) {
+  .plainBtn:hover:not(:disabled) .plainShell {
+    background-color: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.plainBtn:active:not(:disabled) .plainShell {
+  background-color: var(--dsw-alias-interactive-bg-hover);
+}
+
+.canvas {
+  position: absolute;
+  z-index: 0;
+  display: block;
+  pointer-events: none;
+}
+
+.canvasHidden {
+  visibility: hidden;
+}
+
+.fallback {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background-color: rgba(255, 255, 255, 0.74);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
+
+  [data-ds-dark-theme] & {
+    background-color: rgba(28, 30, 38, 0.74);
+    border-color: rgba(255, 255, 255, 0.16);
+    box-shadow:
+      0 3px 12px rgba(0, 0, 0, 0.3),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+  }
+}
+
+.fallbackClear {
+  background-color: rgba(255, 255, 255, 0.66);
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.1),
+    inset 0 1px 0 rgba(255, 255, 255, 0.8);
+
+  [data-ds-dark-theme] & {
+    background-color: rgba(28, 30, 38, 0.62);
+    border-color: rgba(255, 255, 255, 0.18);
+    box-shadow:
+      0 2px 12px rgba(0, 0, 0, 0.36),
+      inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  }
+}
+
+.btn[data-glass-ready='true'] .fallback {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* 按压扩散亮光叠层（GLOW），兼容玻璃态、降级态及纯物理动效按钮 */
+.glow {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(
+    circle at var(--lg-glow-x, 50%) var(--lg-glow-y, 50%),
+    rgba(255, 255, 255, 0.52) 0%,
+    rgba(255, 255, 255, 0.16) 48%,
+    rgba(255, 255, 255, 0) 80%
+  );
+  will-change: opacity, transform;
+
+  [data-ds-dark-theme] & {
+    background: radial-gradient(
+      circle at var(--lg-glow-x, 50%) var(--lg-glow-y, 50%),
+      rgba(255, 255, 255, 0.34) 0%,
+      rgba(255, 255, 255, 0.1) 50%,
+      rgba(255, 255, 255, 0) 82%
+    );
+  }
+}
+
+.plainGlow {
+  background: radial-gradient(
+    circle at var(--lg-glow-x, 50%) var(--lg-glow-y, 50%),
+    rgba(15, 23, 42, 0.12) 0%,
+    rgba(15, 23, 42, 0.04) 52%,
+    rgba(15, 23, 42, 0) 82%
+  );
+
+  [data-ds-dark-theme] & {
+    background: radial-gradient(
+      circle at var(--lg-glow-x, 50%) var(--lg-glow-y, 50%),
+      rgba(255, 255, 255, 0.24) 0%,
+      rgba(255, 255, 255, 0.08) 52%,
+      rgba(255, 255, 255, 0) 82%
+    );
+  }
+}
+
+.icon {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+
+  svg {
+    display: block;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .plainShell,
+  .fallback {
+    transition: none;
+  }
+
+  .glow {
+    display: none;
+  }
+}

@@ -77,7 +77,9 @@ import { hasVideoAudioSupport } from '../../services/video/audio.js'
 import type { TtsVoice } from '../../services/api/speech.js'
 import { useTranslate, type TranslationKey, type TranslationMessage } from '../../i18n/index.js'
 import { Button } from '../base/Button.js'
+import { LiquidGlassButton } from '../base/LiquidGlassButton.js'
 import { IconButton } from '../base/IconButton.js'
+import { LiquidGlassSearchBar } from '../base/LiquidGlassSearchBar.js'
 import { Modal } from '../base/Modal.js'
 import { Select } from '../base/Select.js'
 import { Switch } from '../base/Switch.js'
@@ -559,12 +561,24 @@ const MobileSubLayer = ({
 }) => {
   const t = useTranslate()
   const ref = useRef<HTMLDivElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+  const [backdropKey, setBackdropKey] = useState(0)
 
   useEffect(() => {
     if (ref.current) {
       ref.current.inert = pushed
     }
   }, [pushed])
+
+  useEffect(() => {
+    if (!visible) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setBackdropKey((k) => k + 1)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [visible])
 
   return (
     <div
@@ -579,23 +593,30 @@ const MobileSubLayer = ({
     >
       <div className={styles.mobileSubPageHeader}>
         <div className={styles.mobileSubHeader}>
-          <button
-            type="button"
+          <LiquidGlassButton
+            surface="glass"
+            glassVariant="frosted"
+            active={visible && !pushed}
             className={styles.mobileBackButton}
+            fallbackClassName={styles.mobileBackFallback}
             aria-label={t('back')}
+            backdropSourceRef={bodyRef}
+            backdropScrollRef={bodyRef}
+            backdropRefreshKey={backdropKey}
+            icon={<IconChevronRightOutline14 />}
             onClick={() => {
               if (!visible || pushed) {
                 return
               }
               onBack()
             }}
-          >
-            <IconChevronRightOutline14 />
-          </button>
+          />
           <span className={styles.mobileHeaderTitle}>{title}</span>
         </div>
       </div>
-      <div className={styles.mobileSubPageBody}>{children}</div>
+      <div ref={bodyRef} className={styles.mobileSubPageBody}>
+        {children}
+      </div>
     </div>
   )
 }
@@ -699,6 +720,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement>(null)
   const mobileSearchBarRef = useRef<HTMLDivElement>(null)
+  const mobileSearchOverlayRef = useRef<HTMLDivElement>(null)
+  const mobileSearchScrollRef = useRef<HTMLDivElement>(null)
+  const [searchBackdropKey, setSearchBackdropKey] = useState(0)
+  const [searchDockVisible, setSearchDockVisible] = useState(!immersiveMobile)
   const mobileSearchDockInnerRef = useRef<HTMLDivElement>(null)
   const searchPrewarmTimerRef = useRef<number | null>(null)
   const desktopSearchListRef = useRef<HTMLDivElement>(null)
@@ -708,6 +733,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const mobileSearchKeepVisibleRef = useRef(false)
   const syncMobileSearchBarVisibility = useCallback(() => {
     const visible = mobileSearchKeepVisibleRef.current || inMobileSettingsViewRef.current
+    setSearchDockVisible(visible)
     const inner = mobileSearchDockInnerRef.current
     if (inner) {
       inner.classList.toggle(styles.mobileSearchDockInnerVisible, visible)
@@ -1129,6 +1155,22 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
     syncMobileSearchBarVisibility,
   ])
   const showMobileCancel = mobileSearchFocused || hasSearchInput
+  const glassBackdrop = {
+    backdropSourceRef: hasSearchQuery && !hasL1 ? mobileSearchOverlayRef : mobileMainRef,
+    backdropScrollRef: hasSearchQuery && !hasL1
+      ? mobileSearchScrollRef
+      : immersiveMobile ? mobileScrollRef : mobilePlainScrollRef,
+    backdropRefreshKey: searchBackdropKey,
+  }
+
+  // 页面和搜索结果滑入后，按最终位置重新采样浮动控件下的内容。
+  useEffect(() => {
+    if (!isMobile || !open || hasL1) {
+      return
+    }
+    const timer = window.setTimeout(() => setSearchBackdropKey((key) => key + 1), 300)
+    return () => window.clearTimeout(timer)
+  }, [isMobile, open, hasL1, hasSearchQuery, searchDockVisible])
 
   const apiKeyStatus =
     apiKeyStorageMode === 'loading'
@@ -1321,6 +1363,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         visualShift = 0
       }
       resetSearchAncestorScroll()
+      setSearchBackdropKey((k) => k + 1)
     }
 
     const settle = (shift: number, smoothSettle: boolean) => {
@@ -2193,37 +2236,27 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         footer={
           !isMobile ? (
             <div className={styles.desktopSearchRow}>
-              <div className={styles.desktopSearchField}>
-                <IconSearchOutline16 />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  className={styles.desktopSearchInput}
-                  value={searchQuery}
-                  placeholder={t('settingsSearchPlaceholder')}
-                  aria-label={t('settingsSearchPlaceholder')}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                  onKeyDown={handleDesktopSearchKeyDown}
-                />
-              </div>
-              <button
-                type="button"
-                tabIndex={hasSearchInput ? 0 : -1}
-                disabled={!hasSearchInput}
-                aria-hidden={!hasSearchInput || undefined}
-                aria-label={t('cancel')}
-                className={clsx(
-                  styles.desktopSearchCancelButton,
-                  hasSearchInput && styles.desktopSearchCancelButtonVisible
-                )}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
+              <LiquidGlassSearchBar
+                className={styles.desktopSearchField}
+                inputClassName={styles.desktopSearchInput}
+                inputRef={searchInputRef}
+                height={36}
+                active={visible && open}
+                value={searchQuery}
+                placeholder={t('settingsSearchPlaceholder')}
+                ariaLabel={t('settingsSearchPlaceholder')}
+                leadingIcon={<IconSearchOutline16 />}
+                dropletOpen={hasSearchInput}
+                actionLabel={t('cancel')}
+                actionIcon={<IconCloseOutline16 />}
+                actionPreventFocusLoss
+                onChange={(event) => setSearchQuery(event.target.value)}
+                onKeyDown={handleDesktopSearchKeyDown}
+                onActionClick={() => {
                   setSearchQuery('')
                   searchInputRef.current?.focus({ preventScroll: true })
                 }}
-              >
-                <IconCloseOutline16 />
-              </button>
+              />
             </div>
           ) : undefined
         }
@@ -2270,15 +2303,20 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   )}
                 />
                 <div className={styles.mobileSubHeader}>
-                  <button
+                  <LiquidGlassButton
                     ref={backButtonRef}
-                    type="button"
+                    surface="glass"
+                    glassVariant={immersiveMobile && !hasSearchQuery ? 'clear' : 'frosted'}
+                    active={visible && open && !hasL1}
                     className={clsx(
                       styles.mobileBackButton,
                       immersiveMobile && !hasSearchQuery && styles.mobileBackButtonOverlay,
                       hasSearchQuery && styles.mobileBackButtonForceSolid
                     )}
+                    fallbackClassName={styles.mobileBackFallback}
                     aria-label={t(hasSearchQuery ? 'back' : 'close')}
+                    {...glassBackdrop}
+                    icon={<IconChevronRightOutline14 />}
                     onClick={() => {
                       if (hasSearchQuery) {
                         exitMobileSearch()
@@ -2286,9 +2324,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                         closeSettings()
                       }
                     }}
-                  >
-                    <IconChevronRightOutline14 />
-                  </button>
+                  />
                   <span className={styles.mobileHeaderTitle}>
                     {immersiveMobile ? (
                       <span
@@ -2531,12 +2567,14 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
               )}
               {mobileSearchPresence.mounted ? (
                 <div
+                  ref={mobileSearchOverlayRef}
                   className={clsx(
                     styles.mobileSearchOverlay,
                     mobileSearchPresence.visible && styles.mobileSearchOverlayVisible
                   )}
                 >
                   <div
+                    ref={mobileSearchScrollRef}
                     className={styles.mobileSearchScroll}
                     onTouchStart={(event) => {
                       mobileSearchTouchStartYRef.current = event.touches[0]?.clientY ?? null
@@ -2611,72 +2649,48 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     showMobileSearchBar && styles.mobileSearchDockInnerVisible
                   )}
                 >
-                  <div
+                  <LiquidGlassSearchBar
                     className={styles.mobileSearchField}
+                    inputClassName={styles.mobileSearchInput}
+                    inputRef={searchInputRef}
+                    height={48}
+                    active={visible && open && !hasL1 && searchDockVisible}
+                    value={searchQuery}
+                    placeholder={t('settingsSearchPlaceholder')}
+                    ariaLabel={t('settingsSearchPlaceholder')}
+                    enterKeyHint="search"
+                    tabIndex={showMobileSearchBar ? 0 : -1}
+                    leadingIcon={<IconSearchOutline16 />}
+                    dropletOpen={showMobileCancel}
+                    actionLabel={t('cancel')}
+                    actionIcon={<IconCloseOutline16 />}
+                    actionPreventFocusLoss
+                    {...glassBackdrop}
                     onTouchStart={prewarmSearchImeLayer}
                     onPointerDown={prewarmSearchImeLayer}
-                    onClick={(event) => {
-                      if (event.target !== searchInputRef.current) {
-                        searchInputRef.current?.focus({ preventScroll: true })
+                    onFocus={() => {
+                      prewarmSearchImeLayer()
+                      setMobileSearchFocused(true)
+                      requestAnimationFrame(resetSearchAncestorScroll)
+                    }}
+                    onBlur={() => setMobileSearchFocused(false)}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.nativeEvent.isComposing) {
+                        return
+                      }
+                      if (event.key === 'Enter') {
+                        event.preventDefault()
+                        searchInputRef.current?.blur()
+                        dismissKeyboard()
+                      } else if (event.key === 'Escape' && showMobileCancel) {
+                        event.preventDefault()
+                        event.nativeEvent.stopImmediatePropagation()
+                        exitMobileSearch()
                       }
                     }}
-                  >
-                    <IconSearchOutline16 />
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      enterKeyHint="search"
-                      tabIndex={showMobileSearchBar ? 0 : -1}
-                      className={styles.mobileSearchInput}
-                      value={searchQuery}
-                      placeholder={t('settingsSearchPlaceholder')}
-                      aria-label={t('settingsSearchPlaceholder')}
-                      onFocus={() => {
-                        prewarmSearchImeLayer()
-                        setMobileSearchFocused(true)
-                        requestAnimationFrame(resetSearchAncestorScroll)
-                      }}
-                      onBlur={() => setMobileSearchFocused(false)}
-                      onChange={(event) => setSearchQuery(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.nativeEvent.isComposing) {
-                          return
-                        }
-                        if (event.key === 'Enter') {
-                          event.preventDefault()
-                          searchInputRef.current?.blur()
-                          dismissKeyboard()
-                        } else if (event.key === 'Escape' && showMobileCancel) {
-                          event.preventDefault()
-                          event.nativeEvent.stopImmediatePropagation()
-                          exitMobileSearch()
-                        }
-                      }}
-                    />
-                  </div>
-                  <div
-                    className={clsx(
-                      styles.mobileSearchCancelWrap,
-                      showMobileCancel && styles.mobileSearchCancelWrapVisible
-                    )}
-                  >
-                    <button
-                      type="button"
-                      tabIndex={showMobileCancel ? 0 : -1}
-                      disabled={!showMobileCancel}
-                      aria-hidden={!showMobileCancel || undefined}
-                      aria-label={t('cancel')}
-                      className={clsx(
-                        styles.mobileSearchCancelButton,
-                        showMobileCancel && styles.mobileSearchCancelButtonVisible
-                      )}
-                      onPointerDown={(event) => event.preventDefault()}
-                      onMouseDown={(event) => event.preventDefault()}
-                      onClick={exitMobileSearch}
-                    >
-                      <IconCloseOutline16 />
-                    </button>
-                  </div>
+                    onActionClick={exitMobileSearch}
+                  />
                 </div>
               </div>
             </div>

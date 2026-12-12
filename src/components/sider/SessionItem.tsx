@@ -19,6 +19,7 @@ import {
 import { renameSession, selectSession } from '../../services/chat/store.js'
 import type { SessionSummary } from '../../services/chat/types.js'
 import { IconButton } from '../base/IconButton.js'
+import { LiquidGlassToggleSurface } from '../base/LiquidGlassToggleSurface.js'
 import { Menu } from '../base/Menu.js'
 import { closeMobileSider, dismissKeyboard } from './mobileSiderState.js'
 import styles from './SessionItem.module.css'
@@ -31,6 +32,7 @@ const SelectionCheckIcon = () => (
   <svg width={12} height={12} viewBox="0 0 12 12" fill="none" aria-hidden="true">
     <path
       d="M2.3 6.2L4.85 8.75L9.7 3.45"
+      pathLength={1}
       stroke="currentColor"
       strokeWidth={1.9}
       strokeLinecap="round"
@@ -238,6 +240,7 @@ export const SessionItem = memo(function SessionItem({
     const selectionEntering = selectionPhase === 'entering'
     return (
       <label
+        data-disabled={selectionPending || selectionExiting || undefined}
         className={clsx(
           styles.item,
           styles.selectionItem,
@@ -259,6 +262,7 @@ export const SessionItem = memo(function SessionItem({
           )}
           aria-hidden="true"
         >
+          <LiquidGlassToggleSurface checked={selected} checkbox />
           <SelectionCheckIcon />
         </span>
         <span

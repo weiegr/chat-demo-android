@@ -114,4 +114,6 @@ src/
 
 ## 许可证
 
-[MIT](LICENSE)，衍生自 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)。构建会将许可证复制到 `dist/LICENSE`，分发时请一并保留；第三方依赖遵循各自的许可证。
+[MIT](LICENSE)，衍生自 [deepseek-ai/chat-demo](https://github.com/deepseek-ai/chat-demo)。构建会将 `LICENSE` 与 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 一并复制到 `dist/`。分发时请全部保留。
+
+液态玻璃渲染引擎、设置页返回按钮、搜索框、深度思考与智能／旁路搜索开关、会话多选框和模式切换器改编自 [bilalgursen/liquid-glass](https://github.com/bilalgursen/liquid-glass)（MIT，Copyright (c) 2026 Bilal Abdullah Gürşen）。完整许可见[第三方声明](THIRD_PARTY_NOTICES.md)。其他依赖遵循各自的许可证。

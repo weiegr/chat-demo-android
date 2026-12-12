@@ -42,6 +42,8 @@
 .top {
   --selection-header-inset: 10px;
   --selection-close-size: 28px;
+  position: relative;
+  z-index: 25;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -52,32 +54,16 @@
   padding: 10px 0;
 }
 
-/* 搜索入口：占据原先应用名的位置，点开进入独立搜索页；圆角与搜索页输入框一致 */
+/* 搜索入口：占据原先应用名的位置，点开进入独立搜索页；材质与圆角由 LiquidGlassSearchEntry 渲染 */
 .searchEntry {
-  display: flex;
-  align-items: center;
   flex: 1;
   min-width: 0;
-  gap: 8px;
-  box-sizing: border-box;
   height: 36px;
   padding: 0 14px;
-  border: none;
-  border-radius: 999px;
-  background-color: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-tertiary);
   font: inherit;
   font-size: 14px;
   text-align: left;
-  cursor: pointer;
-  user-select: none;
-  transition: background-color var(--ds-transition-duration) var(--ds-ease-in-out);
-
-  @media (hover: hover) {
-    &:hover {
-      background-color: var(--dsw-alias-interactive-bg-active);
-    }
-  }
 
   &:focus-visible {
     outline: none;

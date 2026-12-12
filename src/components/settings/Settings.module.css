@@ -758,36 +758,32 @@
     white-space: nowrap;
   }
 
-  .mobileBackButton {
+  .mobileSubHeader .mobileBackButton {
     position: absolute;
     left: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
     width: 36px;
     height: 36px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background-color: var(--settings-card-bg);
-    box-shadow: var(--settings-float-shadow);
+    background: transparent;
+    box-shadow: none;
     color: var(--dsw-alias-label-primary);
     pointer-events: auto;
-    cursor: pointer;
-    transition:
-      transform 0.14s ease,
-      background-color 0.2s ease,
-      box-shadow 0.2s ease;
-
-    &:active {
-      transform: scale(0.92);
-    }
 
     svg {
       width: 16px;
       height: 16px;
       transform: scaleX(-1);
     }
+  }
+
+  .mobileBackFallback.mobileBackFallback {
+    border: none;
+    background-color: var(--settings-card-bg);
+    box-shadow: var(--settings-float-shadow);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    transition:
+      background-color 0.2s ease,
+      box-shadow 0.2s ease;
   }
 
   .dialogMain {
@@ -1868,7 +1864,7 @@
     transition: opacity 0.2s ease;
   }
 
-  .mobileBackButton.mobileBackButtonOverlay {
+  .mobileBackButton.mobileBackButtonOverlay .mobileBackFallback {
     background-color: rgba(255, 255, 255, 0.72);
     box-shadow:
       inset 0 0 0 1px rgba(255, 255, 255, 0.8),
@@ -1876,7 +1872,6 @@
     -webkit-backdrop-filter: blur(10px) saturate(1.4);
     backdrop-filter: blur(10px) saturate(1.4);
     transition:
-      transform 0.14s ease,
       background-color 0.2s ease,
       box-shadow 0.2s ease;
 
@@ -1890,7 +1885,7 @@
     }
   }
 
-  .mobileBackButton.mobileBackButtonSolid {
+  .mobileBackButton.mobileBackButtonSolid .mobileBackFallback.mobileBackFallback {
     background-color: var(--settings-card-bg);
     box-shadow: var(--settings-float-shadow);
     -webkit-backdrop-filter: none;
@@ -2595,96 +2590,13 @@
 }
 
 .desktopSearchField {
-  display: flex;
-  align-items: center;
   flex: 1;
   min-width: 0;
-  gap: 8px;
-  box-sizing: border-box;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: 10px;
-  background-color: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-tertiary);
-  box-shadow: inset 0 0 0 1px transparent;
-  transition:
-    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
-    box-shadow var(--ds-transition-duration) var(--ds-ease-in-out);
-
-  &:focus-within {
-    background-color: var(--dsw-alias-bg-layer-2);
-    box-shadow: inset 0 0 0 1.5px var(--dsw-alias-button-primary-fill);
-  }
 }
 
-.desktopSearchInput {
-  flex: 1;
-  min-width: 0;
-  border: none;
-  background: none;
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
+.desktopSearchField .desktopSearchInput {
   font-size: 13px;
   line-height: 20px;
-  outline: none;
-
-  &::placeholder {
-    color: var(--dsw-alias-label-tertiary);
-  }
-}
-
-.desktopSearchCancelButton {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  box-sizing: border-box;
-  width: 0;
-  height: 36px;
-  margin-left: 0;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background-color: var(--dsw-alias-interactive-bg-hover);
-  color: var(--dsw-alias-label-secondary);
-  opacity: 0;
-  overflow: hidden;
-  transform: scale(0.76);
-  pointer-events: none;
-  cursor: pointer;
-  transition:
-    width 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    margin-left 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.16s ease,
-    transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
-    background-color var(--ds-transition-duration) var(--ds-ease-in-out),
-    color var(--ds-transition-duration) var(--ds-ease-in-out);
-
-  svg {
-    width: 14px;
-    height: 14px;
-    flex-shrink: 0;
-  }
-
-  @media (hover: hover) {
-    &:hover {
-      background-color: var(--dsw-alias-interactive-bg-active);
-      color: var(--dsw-alias-label-primary);
-    }
-  }
-
-  &:focus-visible {
-    outline: none;
-    box-shadow: inset 0 0 0 1.5px var(--dsw-alias-button-primary-fill);
-  }
-}
-
-.desktopSearchCancelButtonVisible {
-  width: 36px;
-  margin-left: 8px;
-  opacity: 1;
-  transform: scale(1);
-  pointer-events: auto;
 }
 
 .desktopSearchResults {
@@ -2875,7 +2787,7 @@
     transition: opacity 0.18s ease;
   }
 
-  .mobileBackButton.mobileBackButtonForceSolid {
+  .mobileBackButton.mobileBackButtonForceSolid .mobileBackFallback.mobileBackFallback {
     background-color: var(--settings-card-bg);
     box-shadow: var(--settings-float-shadow);
     -webkit-backdrop-filter: none;
@@ -3023,100 +2935,17 @@
   }
 
   .mobileSearchField {
-    display: flex;
-    align-items: center;
     flex: 1;
     min-width: 0;
-    gap: 12px;
-    box-sizing: border-box;
-    height: 48px;
-    padding: 0 18px;
-    border-radius: 999px;
-    background-color: var(--settings-card-bg);
-    box-shadow: var(--settings-float-shadow);
-    color: var(--dsw-alias-label-tertiary);
     pointer-events: none;
-
-    > svg {
-      width: 18px;
-      height: 18px;
-      flex-shrink: 0;
-    }
   }
 
   .mobileSearchInput {
-    flex: 1;
-    min-width: 0;
-    border: none;
-    background: none;
-    color: var(--dsw-alias-label-primary);
-    caret-color: var(--dsw-alias-brand-primary);
-    font: inherit;
     font-size: 16px;
     line-height: 22px;
-    outline: none;
-
-    &::placeholder {
-      color: var(--dsw-alias-label-tertiary);
-    }
   }
 
-  /* 外层驱动平滑收展占位，内层维持 48x48 正圆纯 GPU 缩放淡入淡出，收回时完整不压扁不裁投影 */
-  .mobileSearchCancelWrap {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    width: 0;
-    height: 48px;
-    margin-left: 0;
-    pointer-events: none;
-    transition:
-      width 0.22s cubic-bezier(0.22, 1, 0.36, 1),
-      margin-left 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .mobileSearchCancelWrapVisible {
-    width: 48px;
-    margin-left: 12px;
-  }
-
-  .mobileSearchCancelButton {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    box-sizing: border-box;
-    width: 48px;
-    height: 48px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background-color: var(--settings-card-bg);
-    box-shadow: var(--settings-float-shadow);
-    color: var(--dsw-alias-label-primary);
-    opacity: 0;
-    transform: scale(0.68);
-    transform-origin: center center;
-    pointer-events: none;
-    cursor: pointer;
-    -webkit-tap-highlight-color: transparent;
-    transition:
-      opacity 0.18s ease,
-      transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
-
-    svg {
-      width: 18px;
-      height: 18px;
-      flex-shrink: 0;
-    }
-
-    &:active {
-      transform: scale(0.92);
-    }
-  }
-
-  .dialog.dialog[data-animating='true'] .mobileBackButton.mobileBackButtonOverlay {
+  .dialog.dialog[data-animating='true'] .mobileBackButton.mobileBackButtonOverlay .mobileBackFallback {
     background-color: rgba(255, 255, 255, 0.9);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -3168,13 +2997,13 @@
     box-shadow: none;
   }
 
-  [data-perf-tier='low'] .mobileBackButton.mobileBackButtonOverlay {
+  [data-perf-tier='low'] .mobileBackButton.mobileBackButtonOverlay .mobileBackFallback {
     background-color: rgba(255, 255, 255, 0.92);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 
-  [data-perf-tier='low'] [data-ds-dark-theme] .mobileBackButton.mobileBackButtonOverlay {
+  [data-perf-tier='low'] [data-ds-dark-theme] .mobileBackButton.mobileBackButtonOverlay .mobileBackFallback {
     background-color: rgba(28, 30, 38, 0.9);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -3219,12 +3048,6 @@
   [data-perf-tier='low'] .dialog.dialog[data-animating='true'] .mobileSubPage {
     will-change: auto;
   }
-
-  .mobileSearchCancelButtonVisible {
-    opacity: 1;
-    transform: scale(1);
-    pointer-events: auto;
-  }
 }
 
 [data-perf-tier='low'] .heroAvatar3d {
@@ -3241,7 +3064,8 @@
   .dialog.dialogVisible,
   .dialog.dialog.dialogVisible,
   .mobileBackButton,
-  .mobileBackButton.mobileBackButtonOverlay,
+  .mobileBackFallback,
+  .mobileBackButton.mobileBackButtonOverlay .mobileBackFallback,
   .mobileMainPage,
   .mobileMainPage::after,
   .mobileSubPage,
@@ -3253,11 +3077,8 @@
   .mobileHeaderBackdropSolid,
   .mobileSearchOverlay,
   .mobileSearchDockInner,
-  .mobileSearchCancelWrap,
-  .mobileSearchCancelButton,
   .mobileRootTitleInner.mobileRootTitleForceVisible,
   .desktopSearchField,
-  .desktopSearchCancelButton,
   .desktopSearchItem,
   .themeModal.themeModal,
   .themeModal.themeModalVisible,

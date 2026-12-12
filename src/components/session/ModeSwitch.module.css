@@ -73,7 +73,7 @@
   pointer-events: none;
 }
 
-/* 蓝色高亮区略大于外层胶囊范围，上下与左右适度突出；拖拽/按压时微膨 */
+/* 保留静态胶囊作为首帧、低性能设备与 WebGL2 不可用时的底板。 */
 .modeThumb {
   position: absolute;
   top: -5px;
@@ -87,7 +87,27 @@
     var(--mode-thumb-shadow);
   pointer-events: none;
 
+  canvas {
+    position: absolute;
+    display: block;
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  &[data-glass-ready] {
+    background-color: transparent;
+    box-shadow: none;
+
+    canvas {
+      visibility: visible;
+    }
+  }
+
   [data-chat-bg='true'] & {
+    canvas {
+      opacity: 0.74;
+    }
+
     -webkit-backdrop-filter: blur(14px) saturate(1.55);
     backdrop-filter: blur(14px) saturate(1.55);
   }
@@ -346,6 +366,14 @@
 
 [data-perf-tier='low'] .modeActiveLayer {
   display: none;
+}
+
+[data-perf-tier='low'] .modeThumbSlot {
+  z-index: 0;
+}
+
+[data-perf-tier='low'] .modeOption {
+  z-index: 1;
 }
 
 [data-perf-tier='low'] .modeOptionActive {

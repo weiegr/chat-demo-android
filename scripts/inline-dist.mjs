@@ -41,6 +41,9 @@ const inline = scripts
   // 代码里若出现 </script（模板字符串、正则等），需转义，否则会提前结束标签
   .map((code) => `<script>${code.replace(/<\/script/gi, '<\\/script')}</script>`)
   .join('')
+// 单文件可独立分发，将原项目和第三方的许可全文随页面保留。
+const notices = await Promise.all(['LICENSE', 'THIRD_PARTY_NOTICES.md'].map(readAsset))
+html = html.replace('</head>', () => `<!--\n${notices.join('\n')}\n-->\n</head>`)
 html = html.replace('</body>', () => `${inline}</body>`)
 
 await writeFile(htmlPath, html)

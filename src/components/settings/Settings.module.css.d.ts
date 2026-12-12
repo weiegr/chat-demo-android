@@ -29,6 +29,7 @@ declare const styles: {
   readonly mobileSubHeader: string
   readonly mobileHeaderTitle: string
   readonly mobileBackButton: string
+  readonly mobileBackFallback: string
   readonly mobilePageViewport: string
   readonly mobileMainPage: string
   readonly mobileMainPagePushed: string
@@ -218,8 +219,6 @@ declare const styles: {
   readonly desktopSearchRow: string
   readonly desktopSearchField: string
   readonly desktopSearchInput: string
-  readonly desktopSearchCancelButton: string
-  readonly desktopSearchCancelButtonVisible: string
   readonly desktopSearchResults: string
   readonly desktopSearchHeader: string
   readonly desktopSearchList: string
@@ -238,10 +237,6 @@ declare const styles: {
   readonly mobileSearchDockInnerVisible: string
   readonly mobileSearchField: string
   readonly mobileSearchInput: string
-  readonly mobileSearchCancelWrap: string
-  readonly mobileSearchCancelWrapVisible: string
-  readonly mobileSearchCancelButton: string
-  readonly mobileSearchCancelButtonVisible: string
   readonly mobileSearchOverlay: string
   readonly mobileSearchOverlayVisible: string
   readonly mobileSearchScroll: string

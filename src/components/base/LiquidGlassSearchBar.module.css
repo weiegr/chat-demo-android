@@ -1,0 +1,235 @@
+.host {
+  position: relative;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--lg-search-h, 44px);
+  border-radius: 999px;
+  isolation: isolate;
+  overflow: visible;
+  cursor: text;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.entryHost {
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+:where(.entryHost) {
+  padding: 0;
+}
+
+.canvas {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.canvasHidden {
+  visibility: hidden;
+}
+
+.fallbackBody {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  border-radius: 999px;
+  pointer-events: none;
+  background-color: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  transition:
+    right 0.3s cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+
+  [data-ds-dark-theme] & {
+    background-color: rgba(28, 30, 38, 0.72);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 3px 12px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+
+.fallbackBodyApart {
+  right: calc(var(--lg-search-h, 44px) * 1.25);
+}
+
+.fallbackDroplet {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+  background-color: rgba(255, 255, 255, 0.72);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    0 2px 10px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.7);
+  -webkit-backdrop-filter: blur(12px) saturate(1.4);
+  backdrop-filter: blur(12px) saturate(1.4);
+  opacity: 0;
+  transform: scale(0.6);
+  transition:
+    opacity 0.22s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  [data-ds-dark-theme] & {
+    background-color: rgba(28, 30, 38, 0.72);
+    border-color: rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 3px 12px rgba(0, 0, 0, 0.28),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+}
+
+.fallbackDropletVisible {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.host[data-glass-ready='true'] .fallbackBody,
+.host[data-glass-ready='true'] .fallbackDroplet {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.bodyRow {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  box-sizing: border-box;
+  gap: 8px;
+  padding: 0 14px;
+  transition: padding-right 0.3s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.bodyRowApart {
+  padding-right: calc(var(--lg-search-h, 44px) * 1.25 + 10px);
+}
+
+.leadingIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-tertiary);
+  opacity: 0.72;
+  pointer-events: none;
+}
+
+.input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  caret-color: var(--dsw-alias-brand-primary);
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+
+  &::placeholder {
+    color: var(--dsw-alias-label-tertiary);
+  }
+}
+
+.dropletButton {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: var(--lg-search-h, 44px);
+  height: var(--lg-search-h, 44px);
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: 2px;
+  }
+}
+
+.dropletButtonHidden {
+  pointer-events: none;
+}
+
+.dropletIcon {
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transform: scale(0.4);
+  filter: blur(6px);
+  transition:
+    opacity 0.15s cubic-bezier(0.2, 0.8, 0.2, 1),
+    transform 0.15s cubic-bezier(0.2, 0.8, 0.2, 1),
+    filter 0.15s cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  svg {
+    width: 16px;
+    height: 16px;
+    display: block;
+  }
+}
+
+.dropletIconVisible {
+  opacity: 0.78;
+  transform: scale(1);
+  filter: blur(0px);
+  transition:
+    opacity 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s,
+    transform 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s,
+    filter 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s;
+}
+
+.entryContent {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fallbackBody,
+  .fallbackDroplet,
+  .bodyRow,
+  .dropletIcon {
+    transition: none !important;
+  }
+
+  .dropletIconVisible {
+    transform: none;
+    filter: none;
+  }
+}

@@ -62,7 +62,12 @@
     svg {
       opacity: 1;
       transform: scale(1);
+      stroke-dashoffset: 0;
     }
+  }
+
+  &:disabled + .selectionMark {
+    opacity: 0.5;
   }
 
   &:focus-visible + .selectionMark {
@@ -90,13 +95,36 @@
     border-color 0.16s ease,
     background-color 0.16s ease;
 
+  > canvas {
+    position: absolute;
+    inset: -4px;
+    width: calc(100% + 8px);
+    height: calc(100% + 8px);
+    visibility: hidden;
+    pointer-events: none;
+  }
+
+  .selectionInput + &[data-glass-ready] {
+    overflow: visible;
+    border: none;
+    background-color: transparent;
+
+    > canvas {
+      visibility: visible;
+    }
+  }
+
   svg {
+    position: relative;
     display: block;
     width: 12px;
     height: 12px;
     opacity: 0;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
     transform: scale(0.55);
     transition:
+      stroke-dashoffset 0.22s ease-out,
       opacity 0.14s ease,
       transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
   }
