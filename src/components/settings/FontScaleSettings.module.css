@@ -4,6 +4,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  overflow-x: clip;
   box-sizing: border-box;
   font-size: 14px; /* keep-px */
   line-height: 22px; /* keep-px */
@@ -11,10 +12,12 @@
 
 .mobilePage {
   margin: 0;
+  --glass-surface: var(--settings-page-bg, var(--dsw-alias-bg-base));
 }
 
 .desktopPage {
   margin: 0;
+  --glass-surface: var(--dsw-alias-bg-base);
 }
 
 /* 上半部分独立弹性滚动区：预览文字缩放绝不顶动下方调节控件 */
@@ -22,6 +25,7 @@
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
+  contain: layout style;
   box-sizing: border-box;
   scrollbar-color: var(--scroll-color) transparent;
 }
@@ -146,14 +150,27 @@
 /* 液态玻璃：轨道、填充与节点由画布绘制，原生 input 只保留键盘与无障碍 */
 .sliderCanvas {
   position: absolute;
-  top: -15px; /* keep-px */
-  left: -16px; /* keep-px */
-  width: calc(100% + 32px); /* keep-px */
-  height: 64px; /* keep-px */
+  top: -13px; /* keep-px */
+  left: -32.5px; /* keep-px */
+  width: calc(100% + 65px); /* keep-px */
+  height: 92.5px; /* keep-px */
   pointer-events: none;
 }
 
-.sliderTrackArea[data-glass-ready] {
+.fontSliderTrackArea[data-glass-ready] {
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+
+  &:active:not([data-disabled]) {
+    cursor: grabbing;
+  }
+
+  &[data-disabled] {
+    cursor: default;
+  }
+
   > .sliderRail {
     visibility: hidden;
   }
@@ -168,6 +185,15 @@
     outline-offset: 2px; /* keep-px */
     border-radius: 12px; /* keep-px */
   }
+}
+
+/* 玻璃轨道模式下，「小 / 大」标签对齐两端档位节点与滑块静止中心 */
+.fontSliderTrackArea[data-glass-ready] + .sliderTicks .tickStart {
+  left: 19px; /* keep-px */
+}
+
+.fontSliderTrackArea[data-glass-ready] + .sliderTicks .tickEnd {
+  right: 19px; /* keep-px */
 }
 
 .sliderRail {

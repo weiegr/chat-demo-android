@@ -1069,7 +1069,11 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     for (const v of views) {
       const host = v.spec().pressHost ?? v.canvas.parentElement
       const held =
-        down && Boolean(focused) && Boolean(host) && host !== null && (host.contains(focused) || focused?.contains(host) === true)
+        down &&
+        Boolean(focused) &&
+        Boolean(host) &&
+        host !== null &&
+        (host.contains(focused) || focused?.contains(host) === true)
       if (held && !v.light.key && !v.light.press) {
         v.light.x = 0
         v.light.y = 0
@@ -1163,8 +1167,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
             shine * Math.min(1, Math.max(0, strength)),
           ]
         : [0, 0, 1, 0]
-    const changed =
-      next[0] !== u[0] || next[1] !== u[1] || next[2] !== u[2] || next[3] !== u[3]
+    const changed = next[0] !== u[0] || next[1] !== u[1] || next[2] !== u[2] || next[3] !== u[3]
     if (changed) {
       u[0] = next[0]
       u[1] = next[1]
@@ -1247,7 +1250,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     v.ctx.drawImage(glCanvas, 0, 0, v.devW, v.devH, 0, 0, v.devW, v.devH)
   }
 
-  function render(v: View, refresh: boolean): void {
+  function render(v: View, refresh: boolean, refreshSurface: boolean): void {
     const spec = v.spec()
     resizeLayers(v, spec)
     const theme = themeOf(v.canvas)
@@ -1313,7 +1316,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     u.shift[1] = 0
     setVec3FromColor(u.frostCenter, lens.frostCenter ?? tokens.frostCenter, tokens.frostCenter)
     setVec3FromColor(u.frostEdge, lens.frostEdge ?? tokens.frostEdge, tokens.frostEdge)
-    if (refresh || !v.surface) {
+    if (refreshSurface || !v.surface) {
       v.surface =
         getComputedStyle(v.canvas).getPropertyValue('--glass-surface').trim() || tokens.surface
     }
@@ -1354,9 +1357,10 @@ async function createRuntime(): Promise<GlassControlRuntime> {
         running = true
       }
       if (moving || v.dirty) {
-        const refresh = v.dirty || Boolean(spec.repaintOnMotion)
+        const wasDirty = v.dirty
+        const refresh = wasDirty || Boolean(spec.repaintOnMotion)
         v.dirty = false
-        render(v, refresh)
+        render(v, refresh, wasDirty)
       } else if (relight && v.devW > 0) {
         if ((spec.cursorLight && aimLight(v, spec)) || lit.changed) {
           present(v)
