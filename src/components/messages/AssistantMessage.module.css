@@ -18,6 +18,11 @@
   height: 34px;
 }
 
+.compactingStatus {
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+}
+
 .writingStatus {
   display: flex;
   align-items: center;

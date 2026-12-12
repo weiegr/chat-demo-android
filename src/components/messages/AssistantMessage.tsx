@@ -63,8 +63,9 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
   onSelectVersion: SelectMessageVersion
 }) {
   const t = useTranslate()
-  const busy = useChatStore((state) =>
-    Object.hasOwn(state.streaming, sessionId) || Object.hasOwn(state.modeSwitching, sessionId)
+  const busy = useChatStore(
+    (state) =>
+      Object.hasOwn(state.streaming, sessionId) || Object.hasOwn(state.modeSwitching, sessionId)
   )
   return (
     <div className={styles.bottom}>
@@ -181,7 +182,10 @@ export const AssistantMessage = memo(function AssistantMessage({
     [message.blocks]
   )
   const stoppedCompression =
-    message.mode === 'rp' && message.status === 'stopped' && !message.prefix && !message.blocks.length
+    message.mode === 'rp' &&
+    message.status === 'stopped' &&
+    !message.prefix &&
+    !message.blocks.length
   const waiting =
     streaming &&
     !imageTurn &&
@@ -236,7 +240,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           ))
         : null}
       {compacting || stoppedCompression ? (
-        <div className={styles.waiting} role="status">
+        <div className={clsx(styles.waiting, styles.compactingStatus)} role="status">
           {t(stoppedCompression ? 'messageThinkStopped' : 'rpCompacting')}
         </div>
       ) : waiting ? (

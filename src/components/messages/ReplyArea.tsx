@@ -52,10 +52,7 @@ import {
 } from '../../services/chat/view.js'
 import { Tooltip } from '../base/Tooltip.js'
 import { GeneratedImageCard } from './GeneratedImageCard.js'
-import {
-  openSettingsPage,
-  readSettingsPageFromUrl,
-} from '../settings/settingsDialogState.js'
+import { openSettingsPage, readSettingsPageFromUrl } from '../settings/settingsDialogState.js'
 import { Markdown } from '../markdown/Markdown.js'
 import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
@@ -313,9 +310,10 @@ function CompactionTimeline({
   const percent = (tokens: number) => Math.round((tokens * 1000) / Math.max(1, result.window)) / 10
   const before = percent(result.before)
   const after = percent(result.after)
-  const title = before === after
-    ? t('rpCompressedTokens', { before: result.before, after: result.after })
-    : t('rpCompressed', { before, after })
+  const title =
+    before === after
+      ? t('rpCompressedTokens', { before: result.before, after: result.after })
+      : t('rpCompressed', { before, after })
   const content = (
     <Markdown
       className={styles.compaction}
@@ -326,9 +324,19 @@ function CompactionTimeline({
     />
   )
   return (
-    <ThinkingTimeline id={id} title={title} nested={nested} hasContent hasResponse streaming={false}>
+    <ThinkingTimeline
+      id={id}
+      title={title}
+      kind="compaction"
+      nested={nested}
+      hasContent
+      hasResponse
+      streaming={false}
+    >
       {() =>
-        nested ? content : (
+        nested ? (
+          content
+        ) : (
           <ContentItem isLast active={false}>
             {content}
           </ContentItem>
@@ -341,6 +349,7 @@ function CompactionTimeline({
 function ThinkingTimeline({
   id,
   title,
+  kind = 'thinking',
   hasContent,
   streaming,
   hasResponse,
@@ -349,6 +358,7 @@ function ThinkingTimeline({
 }: {
   id: string
   title: string | null
+  kind?: 'thinking' | 'compaction'
   hasContent: boolean
   streaming: boolean
   hasResponse: boolean
@@ -400,7 +410,10 @@ function ThinkingTimeline({
   const collapseVisible = effectiveMode !== 'collapsed'
   const shouldRenderSteps = collapseVisible || animating
   const activeSticky =
-    !nested && hasContent && hasTitle && (isExpanded || (animating && !isPreview && !keepPreviewFade))
+    !nested &&
+    hasContent &&
+    hasTitle &&
+    (isExpanded || (animating && !isPreview && !keepPreviewFade))
 
   const applyMode = (nextMode: ThinkDisplayMode, animate: boolean, userInitiated = false) => {
     const steps = stepsRef.current
@@ -1057,8 +1070,15 @@ function ThinkingTimeline({
     applyMode('expanded', true, true)
   }
 
+  const compaction = kind === 'compaction'
+
   return (
-    <div ref={areaRef} className={nested ? styles.nestedTimeline : styles.area}>
+    <div
+      ref={areaRef}
+      className={
+        nested ? styles.nestedTimeline : clsx(styles.area, compaction && styles.compactionArea)
+      }
+    >
       {title ? (
         <div ref={sentinelRef} className={styles.stickySentinel} aria-hidden="true" />
       ) : null}
@@ -1097,8 +1117,14 @@ function ThinkingTimeline({
           onClick={toggleOpen}
         >
           {!nested && (
-            <span className={clsx(styles.titleIcon, stopped && styles.stoppedIcon)}>
-              <IconThinkOutline16 />
+            <span
+              className={clsx(
+                styles.titleIcon,
+                stopped && styles.stoppedIcon,
+                compaction && styles.compactionIcon
+              )}
+            >
+              {compaction ? <IconDocumentOutline16 /> : <IconThinkOutline16 />}
             </span>
           )}
           <span className={clsx(styles.titleText, titleActive && styles.shimmer)}>{title}</span>
@@ -1118,9 +1144,7 @@ function ThinkingTimeline({
           isPreview
             ? (event) => {
                 const touch = event.touches[0]
-                previewTouchStartRef.current = touch
-                  ? { x: touch.clientX, y: touch.clientY }
-                  : null
+                previewTouchStartRef.current = touch ? { x: touch.clientX, y: touch.clientY } : null
                 previewTouchMovedRef.current = false
               }
             : undefined

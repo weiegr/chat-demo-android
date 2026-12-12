@@ -596,19 +596,85 @@
   }
 }
 
+.compactionArea {
+  margin-bottom: 6px;
+}
+
+.compactionArea .title {
+  min-height: 28px;
+  margin-bottom: 0;
+  color: var(--dsw-alias-label-tertiary);
+  font-variant-numeric: tabular-nums;
+  transition: color 0.16s ease;
+
+  &:hover {
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  .titleText {
+    font: var(--dsw-font-xs-13);
+    line-height: 20px;
+  }
+
+  > svg {
+    opacity: 0.72;
+  }
+}
+
+.compactionIcon {
+  color: var(--dsw-alias-label-tertiary);
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+
+.compactionArea .content {
+  padding: 3px 0 2px 20px;
+
+  &::after {
+    top: 24px;
+    height: calc(100% - 24px);
+    background-color: var(--dsw-alias-border-l2);
+  }
+}
+
+.compactionArea .dot {
+  top: 6px;
+}
+
+.compactionArea .dotInner.inactive {
+  width: 4px;
+  height: 4px;
+  background-color: var(--dsw-alias-label-caption);
+}
+
 .nestedTimeline {
   display: flow-root;
 }
 
 .nestedTimeline .title {
   box-sizing: border-box;
-  min-height: 34px;
-  margin-block: -5px;
-  padding-block: 5px;
+  min-height: 26px;
+  margin-block: -2px;
+  padding-block: 3px;
+  color: var(--dsw-alias-label-tertiary);
   font-variant-numeric: tabular-nums;
+  transition: color 0.16s ease;
+
+  &:hover,
+  &[aria-expanded='true'] {
+    color: var(--dsw-alias-label-secondary);
+  }
 
   .titleText {
-    font: var(--dsw-font-markdown-small-strong);
+    font: var(--dsw-font-xs-13);
+    line-height: 20px;
+  }
+
+  > svg {
+    opacity: 0.7;
   }
 }
 
@@ -617,18 +683,89 @@
 }
 
 .steps .compaction.compaction {
-  color: var(--dsw-alias-label-primary);
-  font: var(--dsw-font-markdown-base);
-  line-height: 1.75;
+  color: var(--dsw-alias-label-tertiary);
+  font: var(--dsw-font-xs-13);
+  line-height: 1.65;
   overflow-wrap: anywhere;
   user-select: text;
 
-  strong, h1, h2, h3, h4, h5, h6 {
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6,
+  :global(.ds-markdown-paragraph),
+  ul,
+  ol {
+    margin: 6px 0;
+  }
+
+  strong,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
     font-size: inherit;
-    font-weight: 600;
+    line-height: inherit;
+    font-weight: 500;
+    color: var(--dsw-alias-label-secondary);
+  }
+
+  ul,
+  ol {
+    padding-left: 16px;
+  }
+
+  li::marker {
+    color: var(--dsw-alias-label-caption);
   }
 }
 
 .nestedTimeline .compaction {
-  padding-top: 8px;
+  padding: 2px 0 4px;
+}
+
+[data-chat-bg='true'] .compactionArea .title,
+[data-chat-bg='true'] .nestedTimeline .title,
+[data-chat-bg='true'] .compactionIcon {
+  color: rgba(15, 17, 21, 0.64);
+}
+
+[data-ds-dark-theme] [data-chat-bg='true'] .compactionArea .title,
+[data-ds-dark-theme] [data-chat-bg='true'] .nestedTimeline .title,
+[data-ds-dark-theme] [data-chat-bg='true'] .compactionIcon {
+  color: rgba(249, 250, 251, 0.68);
+}
+
+[data-chat-bg='true'] .steps .compaction.compaction {
+  color: rgba(15, 17, 21, 0.72);
+  font-weight: 400;
+
+  strong,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    color: rgba(15, 17, 21, 0.84);
+  }
+}
+
+[data-ds-dark-theme] [data-chat-bg='true'] .steps .compaction.compaction {
+  color: rgba(249, 250, 251, 0.74);
+  font-weight: 400;
+
+  strong,
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    color: rgba(249, 250, 251, 0.86);
+  }
 }

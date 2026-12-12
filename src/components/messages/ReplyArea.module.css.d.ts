@@ -1,4 +1,6 @@
 declare const styles: {
+  readonly compactionArea: string
+  readonly compactionIcon: string
   readonly nestedTimeline: string
   readonly compaction: string
   readonly area: string
