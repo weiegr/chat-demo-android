@@ -39,10 +39,8 @@ import {
   cancelClearSiderMainInline,
   clearSiderMainInline,
   closeMobileSider,
-  dismissKeyboard,
   getSiderMain,
   getSiderShadow,
-  isKeyboardOpen,
   openMobileSider,
   scheduleClearSiderMainInline,
   useMobileSider,
@@ -290,7 +288,7 @@ export const Sider = memo(function Sider({
           <>
             <LiquidGlassSearchEntry
               height={mobile ? 44 : 36}
-              active={mobile ? mobileOpen && !chatSearchPresenting : !desktopCollapsed}
+              active={mobile ? !chatSearchPresenting : !desktopCollapsed}
               dataMobileSearchEntry={mobile}
               ariaLabel={t('searchChats')}
               className={styles.searchEntry}
@@ -594,17 +592,12 @@ export const MobileSider = () => {
       const drawerMotion = drawerMotionRef.current
       // 侧边栏从左侧滑入，右边缘紧贴对话界面左边缘，同步将其往右推
       if (main) {
-        main.dataset.siderDragging = 'true'
-        main.style.transition = 'none'
         main.style.transform = `translate3d(${pendingOffset.toFixed(2)}px, 0, 0)`
       }
       if (shadow) {
-        shadow.style.transition = 'none'
         shadow.style.opacity = (pendingOffset / pendingWidth).toFixed(3)
       }
       if (drawerMotion) {
-        drawerMotion.dataset.siderDragging = 'true'
-        drawerMotion.style.transition = 'none'
         applySiderDrawerProgress(drawerMotion, pendingOffset, pendingWidth)
       }
     }
@@ -616,9 +609,17 @@ export const MobileSider = () => {
       }
     }
 
+    const cancelDrag = () => {
+      if (mode === 'dragging') {
+        cancelDragRaf()
+        clearDragFlag()
+        clearSiderMainInline()
+      }
+      mode = 'idle'
+    }
+
     const onTouchStart = (event: TouchEvent) => {
-      // 上一轮若异常收尾（例如拖动中列表被卸载），标记可能残留，这里兜底清一次
-      clearDragFlag()
+      cancelDrag()
       if (
         event.touches.length !== 1 ||
         (event.target instanceof Element && event.target.closest('[data-sider-swipe-ignore]')) ||
@@ -679,12 +680,26 @@ export const MobileSider = () => {
         drawerWidth = drawerRef.current?.offsetWidth || Math.min(window.innerWidth * 0.8, 320)
         // 从这里开始到抬手为止禁用文本选择，否则输入框会把横向滑动当成选字，把抽屉手势吃掉。
         // 不在这里收键盘：软键盘收起会改变视口高度并重排，正在进行的拖动会被打断。
+        cancelClearSiderMainInline()
         document.documentElement.dataset.siderDragging = 'true'
+        const main = getSiderMain()
+        const shadow = getSiderShadow()
+        const drawer = drawerMotionRef.current
+        if (main) {
+          main.dataset.siderDragging = 'true'
+          main.style.transition = 'none'
+        }
+        if (drawer) {
+          drawer.dataset.siderDragging = 'true'
+          drawer.style.transition = 'none'
+        }
+        if (shadow) {
+          shadow.style.transition = 'none'
+        }
         mode = 'dragging'
       }
 
       if (mode === 'dragging') {
-        cancelClearSiderMainInline()
         lastDx = dx
         const width = Math.max(1, drawerWidth)
         const offset = wasOpen
@@ -699,11 +714,11 @@ export const MobileSider = () => {
     }
 
     const onTouchEnd = () => {
-      clearDragFlag()
       if (mode !== 'dragging') {
         mode = 'idle'
         return
       }
+      clearDragFlag()
       mode = 'idle'
       cancelDragRaf()
       const elapsed = Math.max(1, Date.now() - startTime)
@@ -730,28 +745,25 @@ export const MobileSider = () => {
       }
       scheduleClearSiderMainInline(350)
       if (shouldOpen) {
-        // 键盘收起会改变视口高度并触发重排，放到手势结束之后，
-        // 拖动过程中才不会被布局跳动打断。
-        if (isKeyboardOpen()) {
-          dismissKeyboard()
-        }
         openMobileSider()
       } else {
         closeMobileSider()
       }
     }
 
+    window.addEventListener('blur', cancelDrag)
     window.addEventListener('touchstart', onTouchStart, { passive: true })
     window.addEventListener('touchmove', onTouchMove, { passive: true })
     window.addEventListener('touchend', onTouchEnd, { passive: true })
-    window.addEventListener('touchcancel', onTouchEnd, { passive: true })
+    window.addEventListener('touchcancel', cancelDrag, { passive: true })
     return () => {
       cancelDragRaf()
       clearDragFlag()
+      window.removeEventListener('blur', cancelDrag)
       window.removeEventListener('touchstart', onTouchStart)
       window.removeEventListener('touchmove', onTouchMove)
       window.removeEventListener('touchend', onTouchEnd)
-      window.removeEventListener('touchcancel', onTouchEnd)
+      window.removeEventListener('touchcancel', cancelDrag)
     }
   }, [])
 

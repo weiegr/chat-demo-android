@@ -41,10 +41,10 @@ let siderShadowElement: HTMLElement | null = null
 let drawerMotionElement: HTMLElement | null = null
 let mainInlineTimer: number | undefined
 
-const prefersReducedMotion = () =>
-  typeof window !== 'undefined' &&
-  typeof window.matchMedia === 'function' &&
-  window.matchMedia('(prefers-reduced-motion: reduce)').matches
+// 拖动时每帧只读 matches，系统偏好变化会同步到同一个 MediaQueryList。
+const reducedMotion = typeof window === 'undefined'
+  ? undefined
+  : window.matchMedia?.('(prefers-reduced-motion: reduce)')
 
 export const bindSiderMain = (element: HTMLElement | null) => {
   mainElement = element
@@ -68,7 +68,7 @@ export const getSiderDrawerMotion = () => drawerMotionElement
 export const applySiderDrawerProgress = (element: HTMLElement, offset: number, width: number) => {
   const safeWidth = Math.max(1, width)
   const clampedOffset = offset <= 0 ? 0 : offset >= safeWidth ? safeWidth : offset
-  if (prefersReducedMotion()) {
+  if (reducedMotion?.matches) {
     element.style.transform =
       clampedOffset >= safeWidth * 0.5 ? 'translate3d(0, 0, 0)' : 'translate3d(-100%, 0, 0)'
     return
