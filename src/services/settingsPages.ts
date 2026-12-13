@@ -4,6 +4,7 @@
  */
 export type SettingsPage =
   | 'general'
+  | 'billing'
   | 'data'
   | 'apiKey'
   | 'imageModels'
@@ -30,6 +31,7 @@ export type SettingsPage =
 
 const ALL_PAGES = new Set<string>([
   'general',
+  'billing',
   'data',
   'apiKey',
   'imageModels',
@@ -125,6 +127,7 @@ export const mobileSettingsPath = (page: SettingsPage): SettingsPage[] => {
 /** 桌面端真正有独立子页的入口；其余只需切到对应分组 */
 export const desktopSettingsPage = (page: SettingsPage): SettingsPage | null => {
   switch (page) {
+    case 'billing':
     case 'autoBackup':
     case 'apiKey':
     case 'imageModels':

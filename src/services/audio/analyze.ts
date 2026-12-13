@@ -1,5 +1,6 @@
 import { getAbortReason } from '../../utils/abort.js'
 import { transcribe } from '../api/speech.js'
+import { collectMediaCharges, inheritBilling } from '../billing/capture.js'
 import { encodeWav } from '../speech/recorder.js'
 import { MAX_AUDIO_SECONDS } from './format.js'
 import type { AudioAnalysis, AudioSegment } from './metadata.js'
@@ -218,6 +219,7 @@ const countSpeechUnits = (text: string) => {
 
 const transcribeSegment = async (pcm: Float32Array, apiKey: string, signal: AbortSignal) => {
   const request = new AbortController()
+  inheritBilling(signal, request.signal)
   const cancel = () => request.abort(getAbortReason(signal))
   signal.addEventListener('abort', cancel, { once: true })
   const timer = setTimeout(() => request.abort(), 75_000)
@@ -241,6 +243,7 @@ export const analyzeAudio = async (
   onProgress: (progress: AudioProgress) => void,
   transcripts: Map<number, string>
 ): Promise<PreparedAudio> => {
+  collectMediaCharges(blob, signal)
   onProgress({ phase: 'analyzing' })
   const samples = await decodeAudio(blob, signal)
   const features = measure(samples)

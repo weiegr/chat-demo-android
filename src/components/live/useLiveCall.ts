@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { synthesize, transcribe } from '../../services/api/speech.js'
+import { collectIndependent } from '../../services/billing/capture.js'
+import type { BillEntry } from '../../services/billing/model.js'
 import { describeReply } from '../../services/chat/describe.js'
 import { noteMemoryActivity } from '../../services/chat/globalMemory.js'
-import { sendLiveMessage, type LiveToolActivity } from '../../services/chat/store.js'
+import { appendLiveSpeech, sendLiveMessage, type LiveToolActivity } from '../../services/chat/store.js'
 import type { Session } from '../../services/chat/types.js'
 import { buildReplyView } from '../../services/chat/view.js'
 import { useSettings } from '../../services/settings.js'
@@ -48,6 +50,9 @@ export const useLiveCall = (call: LiveCall) => {
       interrupt()
       const controller = new AbortController()
       const { signal } = controller
+      const speech: BillEntry[] = []
+      collectIndependent(signal, speech)
+      let replyId: string | undefined
       const { apiKey, ttsVoice, locale } = useSettings.getState()
       turn.current = controller
       const filler: {
@@ -100,6 +105,7 @@ export const useLiveCall = (call: LiveCall) => {
           }
           filler.triggered = true
           const cueController = new AbortController()
+          collectIndependent(cueController.signal, speech)
           filler.controller = cueController
           filler.task = playLiveToolCue(
             call.output,
@@ -129,8 +135,10 @@ export const useLiveCall = (call: LiveCall) => {
           call.session,
           text,
           controller,
-          __BETA__ ? onLiveTool : undefined
+          __BETA__ ? onLiveTool : undefined,
+          speech
         )
+        replyId = reply?.id
         setToolActivity(null)
         if (!reply || signal.aborted) {
           abortFiller()
@@ -180,6 +188,10 @@ export const useLiveCall = (call: LiveCall) => {
       } finally {
         signal.removeEventListener('abort', abortFiller)
         abortFiller()
+        if (replyId) {
+          const id = replyId
+          void Promise.resolve(filler.task).then(() => appendLiveSpeech(call.session.id, id, speech))
+        }
         if (turn.current === controller) {
           turn.current = null
           playing.current = false

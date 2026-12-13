@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { collectMediaCharges } from '../../services/billing/capture.js'
 import {
   addDraftVideoFrames,
   getDraft,
@@ -229,6 +230,7 @@ export const useVideoInput = (draftKey: string | null, sessionId: string | null)
     if (text === undefined) {
       const controller = new AbortController()
       const work: Work = { kind: 'audio', controller, draft, apiKey }
+      collectMediaCharges(video.file, controller.signal)
       current.current = work
       try {
         text = await transcribeVideoAudio(

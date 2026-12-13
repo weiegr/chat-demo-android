@@ -6,6 +6,8 @@ import { uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
 import type { FilePurpose } from './api/types.js'
 import { getAudioMimeType, MAX_AUDIO_MB } from './audio/format.js'
+import { collectIndependent, linkCharge } from './billing/capture.js'
+import type { BillEntry } from './billing/model.js'
 import { loadFile } from './chat/db.js'
 import type { FileAttachment } from './chat/types.js'
 import { ACCEPT_FILE_EXTS } from './uploadExts.js'
@@ -196,6 +198,19 @@ type UploadState = { tasks: Record<string, UploadTask> }
 
 export const useUploads = create<UploadState>(() => ({ tasks: {} }))
 
+// A parsed upload can be reused by many questions, but only its first use owns the fee.
+const uploadCharges = new WeakMap<UploadTask, BillEntry>()
+export const claimUploadCharge = (signal: AbortSignal, id: string, serverId: string) => {
+  const task = useUploads.getState().tasks[id]
+  if (task?.status === 'done' && task.serverId === serverId) {
+    const entry = uploadCharges.get(task)
+    if (entry) {
+      uploadCharges.delete(task)
+      linkCharge(signal, entry)
+    }
+  }
+}
+
 const setTask = (id: string, task: UploadTask | null) =>
   useUploads.setState((state) => ({
     tasks: task
@@ -244,11 +259,19 @@ export const uploadAttachment = (
   }
   const timer = backgroundSession ? setTimeout(() => controller.abort(), 30_000) : undefined
   const forceReencode = isImage && reencodeIds.has(id)
+  const charges: BillEntry[] = []
+  if (getUploadPurpose(name, isImage) === 'rich_layout_recognition') {
+    collectIndependent(controller.signal, charges)
+  }
   const promise = enqueueUpload(apiKey, blob, name, isImage, controller.signal, forceReencode)
     .then((serverId) => {
       if (pending.get(id)?.controller === controller) {
         imageRetryAfter.delete(id)
-        setTask(id, { status: 'done', serverId })
+        const task: UploadTask = { status: 'done', serverId }
+        if (charges[0]) {
+          uploadCharges.set(task, charges[0])
+        }
+        setTask(id, task)
       }
       return serverId
     })

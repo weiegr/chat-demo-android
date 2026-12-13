@@ -1,5 +1,6 @@
 import { createId } from '../../utils/id.js'
 import { transcribe } from '../api/speech.js'
+import { inheritBilling } from '../billing/capture.js'
 
 interface AndroidVideoAudioBridge {
   supportsVideoAudio?: () => boolean
@@ -46,6 +47,7 @@ export const transcribeVideoAudio = async (
 
   // 提取与转写共享一个取消信号，任一阶段超时都能结束发送预处理。
   const operation = new AbortController()
+  inheritBilling(signal, operation.signal)
   const abort = () => {
     operation.abort(signal.reason)
     bridge.cancelVideoAudioRequest(requestId)
