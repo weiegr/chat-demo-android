@@ -62,6 +62,7 @@ export type SettingsSearchItemId =
   | 'toolRpCompression'
   | 'toolRenderHtml'
   | 'locale'
+  | 'billing'
   | 'debug'
   | 'theme'
   | 'location'
@@ -916,6 +917,12 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         'render html',
         'ui styling',
       ],
+    },
+    {
+      id: 'billing',
+      title: t('billTitle'),
+      path: appGroupLabel,
+      keywords: ['用量', '费用', '总览', '计费统计', '账单', '缓存', 'billing', 'usage', 'cost', 'tokens', 'overview'],
     },
     {
       id: 'debug',

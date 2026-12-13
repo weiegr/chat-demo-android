@@ -1,3 +1,4 @@
+import { BillingIcon, openBilling } from '../billing/billingState.js'
 import { useTranslate } from '../../i18n/index.js'
 import clsx from 'clsx'
 import { memo, useMemo } from 'react'
@@ -75,6 +76,13 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
         {responseText && !refused ? (
           <ReadAloudButton messageId={message.id} text={responseText} />
         ) : null}
+        <IconButton
+          icon={<BillingIcon />}
+          tooltip={t('billTitle')}
+          tooltipPlacement="bottom"
+          aria-haspopup="dialog"
+          onClick={() => openBilling(sessionId, message.id)}
+        />
         <IconButton
           className={styles.regenerateButton}
           icon={<IconRefreshOutline16 />}

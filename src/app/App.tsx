@@ -1,3 +1,5 @@
+import { BillingDialog } from '../components/billing/BillingDialog.js'
+import { closeBilling } from '../components/billing/billingState.js'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import { useTranslate } from '../i18n/index.js'
@@ -70,7 +72,9 @@ export const App = () => {
   const initError = useChatStore((state) => state.initError)
   const saveError = useChatStore((state) => Object.values(state.sessionSaveErrors).some(Boolean))
   const importingHistory = useChatStore((state) => state.importingHistory)
-  const restoreAvailable = useChatStore((state) => state.sessions.length ? 0 : state.restoreAvailable)
+  const restoreAvailable = useChatStore((state) =>
+    state.sessions.length ? 0 : state.restoreAvailable
+  )
   const [restoreDismissed, setRestoreDismissed] = useState(false)
   const snapshotRestoreCount = useChatStore((state) => state.snapshotRestoreCount)
   const session = useChatStore((state) =>
@@ -127,6 +131,7 @@ export const App = () => {
     if (snapshotRestoreCount) {
       setLiveCall(null)
       closeSearchPanel()
+      closeBilling()
       closeImagePreview()
       stopReadAloud()
     }
@@ -134,6 +139,8 @@ export const App = () => {
 
   // 搜索结果面板只属于当前会话
   useEffect(closeSearchPanel, [activeId])
+  // 切换会话时收起单轮用量弹窗
+  useEffect(closeBilling, [activeId])
   // 切换会话时收起图片预览
   useEffect(closeImagePreview, [activeId])
   // 切换会话时停止朗读
@@ -285,11 +292,7 @@ export const App = () => {
                 <div className={styles.restoreNotice} role="alert">
                   <span>{t('restoreBackupNotice', { count: restoreAvailable })}</span>
                   <div className={styles.restoreNoticeActions}>
-                    <Button
-                      variant="outlined"
-                      size="s"
-                      onClick={() => openSettingsPage('data')}
-                    >
+                    <Button variant="outlined" size="s" onClick={() => openSettingsPage('data')}>
                       {t('restoreBackupAction')}
                     </Button>
                     <Button variant="outlined" size="s" onClick={() => setRestoreDismissed(true)}>
@@ -383,6 +386,7 @@ export const App = () => {
         <ChatSearchView />
       </div>
       <SettingsDialog />
+      <BillingDialog />
       <ImagePreview />
       <Toast />
     </RpContextProgress>

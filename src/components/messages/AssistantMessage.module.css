@@ -159,6 +159,8 @@
 
   .actions {
     flex: 1;
+    /* Earlier replies need a discoverable usage button on touchscreens without hover. */
+    opacity: 1;
   }
 
   .regenerateButton {

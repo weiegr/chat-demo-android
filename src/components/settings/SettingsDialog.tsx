@@ -1,3 +1,4 @@
+import { BillingPage } from '../billing/BillingPage.js'
 import clsx from 'clsx'
 import {
   useCallback,
@@ -131,6 +132,7 @@ import {
 import styles from './Settings.module.css'
 
 type MobileRootSubPage =
+  | 'billing'
   | 'data'
   | 'autoBackup'
   | 'debug'
@@ -156,6 +158,7 @@ type MemoryPage = 'globalMemory' | 'memoryFile'
 type MobileL2SubPage = MemoryPage | 'chatBackground' | 'imageModels' | 'autoBackup'
 type DesktopSubPage =
   | MemoryPage
+  | 'billing'
   | 'debug'
   | 'autoBackup'
   | 'apiKey'
@@ -525,6 +528,7 @@ const readSafeTop = () => {
 }
 
 const MOBILE_SUB_TITLE_KEY: Record<MobileSubPage, TranslationKey> = {
+  billing: 'billTitle',
   data: 'settingDialogAsideDataOptionLabel',
   debug: 'settingsDebug',
   autoBackup: 'autoBackupTitle',
@@ -715,6 +719,19 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const storePage = useSettingsDialog((state) => state.page)
   // 打开时按调用方指定的分组选中，之后在弹窗内切换；退场未结束时快速重开同步复位
   const [section, setSection] = useState<SettingsSection>(storeSection)
+  const mobileBillingEntry = (
+    <button
+      type="button"
+      data-setting-id="billing"
+      className={styles.mobileNavRow}
+      onClick={() => openMobileSubPage('billing')}
+    >
+      <span className={styles.label}>{t('billTitle')}</span>
+      <span className={styles.mobileNavRight}>
+        <IconChevronRightOutline14 />
+      </span>
+    </button>
+  )
   const [mobileStack, setMobileStack] = useState<MobileSubPage[]>([])
   const [renderedL1, setRenderedL1] = useState<MobileRootSubPage | null>(null)
   const [renderedL2, setRenderedL2] = useState<MobileL2SubPage | null>(null)
@@ -1680,6 +1697,9 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
 
     if (isMobile) {
       switch (id) {
+        case 'billing':
+          openMobileSubPage('billing')
+          return
         case 'apiKey':
           openMobileSettingStack(['apiKey'], 'apiKey')
           return
@@ -1812,6 +1832,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
 
     setSearchQuery('')
     switch (id) {
+      case 'billing':
+        setSection('general')
+        setDesktopSubPage('billing')
+        return
       case 'debug':
         setSection('general')
         setDesktopSubPage('debug')
@@ -2278,6 +2302,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         <MobileLocaleSetting openTrigger={localeTrigger} />
         <MobileThemeSetting openTrigger={themeTrigger} />
         <MobileLocationNavRow onOpen={() => openMobileSubPage('location')} />
+        {mobileBillingEntry}
         {mobileDebugEntry}
       </div>
       {APP_VERSION ? <div className={styles.version}>{`v${APP_VERSION}`}</div> : null}
@@ -2583,6 +2608,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <MobileLocaleSetting openTrigger={localeTrigger} />
                     <MobileThemeSetting openTrigger={themeTrigger} />
                     <MobileLocationNavRow onOpen={() => openMobileSubPage('location')} />
+                    {mobileBillingEntry}
                     {mobileDebugEntry}
                   </div>
                   <div className={styles.mobileGroupTitle}>{t('settingGroupChat')}</div>
@@ -2809,6 +2835,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   renderApiKeyPage()
                 ) : renderedL1 === 'debug' ? (
                   <DebugSettingsPage />
+                ) : renderedL1 === 'billing' ? (
+                  <div className={styles.content}>
+                    <BillingPage />
+                  </div>
                 ) : renderedL1 === 'autoBackup' ? (
                   <AutoBackupSettingsPage disabled={manualHistoryBusy} />
                 ) : renderedL1 === 'personalCenter' ? (
@@ -3045,6 +3075,10 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   renderApiKeyPage()
                 ) : desktopSubPage === 'debug' ? (
                   <DebugSettingsPage />
+                ) : desktopSubPage === 'billing' ? (
+                  <div className={styles.desktopSubScroll}>
+                    <BillingPage />
+                  </div>
                 ) : desktopSubPage === 'autoBackup' ? (
                   <AutoBackupSettingsPage disabled={manualHistoryBusy} />
                 ) : desktopSubPage === 'imageModels' ? (
@@ -3065,6 +3099,21 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     <AiLocationSetting />
                     <SystemPromptSetting />
                     <VideoSettings />
+                    <SettingCell
+                      dataSettingId="billing"
+                      label={t('billTitle')}
+                      status={null}
+                      action={
+                        <Button
+                          variant="outlined"
+                          size="m"
+                          className={styles.cellButton}
+                          onClick={() => setDesktopSubPage('billing')}
+                        >
+                          {t('billShow')}
+                        </Button>
+                      }
+                    />
                     <SettingCell
                       dataSettingId="debug"
                       label={t('settingsDebug')}
