@@ -1,3 +1,4 @@
+import { clearIndependent } from '../billing/independent.js'
 import { formatDate } from '../../utils/format.js'
 import * as db from './db.js'
 import { BackupError } from './history/errors.js'
@@ -449,7 +450,7 @@ export const openExportFolder = (): boolean => {
   }
 }
 
-export type ExportFolderKind = 'backup' | 'log'
+export type ExportFolderKind = 'backup' | 'log' | 'billing'
 
 export const canOpenSavedExportFolder = (): boolean =>
   Boolean(getAndroidExportBridge()?.openSavedExportFolder) || canOpenExportFolder()
@@ -638,4 +639,5 @@ export const importHistoryFromUrl = async (
 export const clearHistory = (): Promise<void> =>
   enqueueBackup(async () => {
     await replaceHistory(async () => new Map())
+    await clearIndependent()
   })

@@ -1,3 +1,4 @@
+import { inheritBilling, observePlanner } from '../billing/capture.js'
 import { withAbortDeadline } from '../../utils/abort.js'
 import { API_ORIGIN, ApiError, request } from '../api/client.js'
 import { imageGatewayModelId, normalizeImageGatewayUrl } from './gateway.js'
@@ -271,6 +272,7 @@ const askDeepSeek = async (
     choice: 'auto' | 'none' | 'required'
   }
 ): Promise<Choice> => {
+  const meter = observePlanner(signal)
   try {
     const response = await request(`${API_ORIGIN}/chat/completions`, {
       method: 'POST',
@@ -286,6 +288,7 @@ const askDeepSeek = async (
       signal,
     })
     const data = (await response.json()) as { choices?: Choice[] }
+    meter.accept(response, data)
     if (data?.choices?.[0]?.message) {
       return data.choices[0]
     }
@@ -294,6 +297,8 @@ const askDeepSeek = async (
       throw error
     }
     throw promptFailure(error instanceof ApiError ? error.status : undefined)
+  } finally {
+    meter.finish()
   }
   throw promptFailure()
 }
@@ -305,6 +310,7 @@ export const planImageGeneration = async (
 ): Promise<ImagePlan> => {
   try {
     return await withAbortDeadline(outerSignal, 60_000, async (signal) => {
+      inheritBilling(outerSignal, signal)
       const messages: Message[] = [
         { role: 'system', content: SYSTEM_PROMPT },
         {

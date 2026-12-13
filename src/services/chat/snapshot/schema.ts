@@ -1,3 +1,4 @@
+import { modelCalls, previousRateCard, rateCard, toolCalls } from '../../billing/model.js'
 import { isTranslationKey, translate } from '../../../i18n/index.js'
 import { BUILTIN_IMAGE_PROVIDERS, IMAGE_MIME_TYPES, IMAGE_PROVIDERS } from '../../image/models.js'
 import { IMAGE_GENERATION_PHASES, IMAGE_MODEL_SELECTIONS } from '../../image/trace.js'
@@ -329,6 +330,31 @@ const usage = shape(
   },
   true
 )
+const billingEntry = shape(
+  {
+    id,
+    kind: oneOf(...modelCalls, ...toolCalls, 'legacy'),
+    source: oneOf('deepseek', 'other', 'unknown'),
+    status: oneOf('done', 'partial', 'legacy'),
+  },
+  {
+    model: oneOf('flash', 'pro', 'unknown'),
+    at: nullable(finite),
+    card: oneOf(previousRateCard, rateCard),
+    read: count,
+    fresh: count,
+    write: count,
+    output: count,
+    thinking: count,
+    safety: count,
+    serverSearch: count,
+    serverFetch: count,
+    searchResults: count,
+    fetchBlocks: count,
+    imageSearch: count,
+    units: count,
+  }
+)
 const rpCompaction = shape({ before: count, after: count, window: positive, summary: string })
 const rpContext = shape(
   {
@@ -379,6 +405,8 @@ const assistantMessage = shape(
       explanation: (value) => value === null || invalidSnapshot(),
     }),
     usage,
+    billing: array(billingEntry),
+    archivedContext: count,
     writingLength: shape({ ...writingLength, attempt: count }, { actual: count }),
     imageGeneration,
     rpSummary: string,
@@ -456,6 +484,8 @@ export const snapshot32Session = (session: Session): Session => {
       return legacy
     }
     // 3.2 的助手消息白名单里没有 RP 压缩记录，留着会被整包拒绝。
+    delete legacy.billing
+    delete legacy.archivedContext
     delete legacy.rpCompaction
     delete legacy.rpNextCompaction
     if (!legacy.error?.localMessage) {

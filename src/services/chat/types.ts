@@ -1,3 +1,4 @@
+import type { BillEntry } from '../billing/model.js'
 import type { TranslationParams } from '../../i18n/index.js'
 import type { ApiErrorKind } from '../api/client.js'
 import type {
@@ -241,6 +242,10 @@ export type AssistantMessage = MessageBranch & {
   stopDetails?: StopDetails
   /** 最近一次请求的用量，续写后更新 */
   usage?: MessageUsage
+  /** One measurement per actual request. An absent ledger means a pre-meter reply. */
+  billing?: BillEntry[]
+  /** Imported cumulative context is informational, never an invoice or per-call counter. */
+  archivedContext?: number
   writingLength?: WritingLengthProgress
   /** 生图流程的可见记录，随回复保存。 */
   imageGeneration?: ImageGenerationTrace

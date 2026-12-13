@@ -1,3 +1,4 @@
+import { withToolBilling } from '../billing/capture.js'
 import { getAbortReason, throwIfAborted } from '../../utils/abort.js'
 import { API_ORIGIN, ApiError, request, streamMessage } from './client.js'
 
@@ -60,31 +61,36 @@ export const getRequestedPageUrls = (text: string): string[] => {
 /** 由独立接口读取明确指定的页面，返回纯文本供专家模式引用。 */
 export const fetchWebPage = async (apiKey: string, url: string, signal: AbortSignal) => {
   throwIfAborted(signal)
-  const controller = new AbortController()
-  const abort = () => controller.abort(getAbortReason(signal))
-  const timeout = setTimeout(() => controller.abort(), 30_000)
-  signal.addEventListener('abort', abort, { once: true })
-  try {
-    const response = await request(FETCH_URL, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
-      signal: controller.signal,
-    })
-    const raw: unknown = await response.json()
-    if (
-      !isRecord(raw) ||
-      typeof raw.title !== 'string' ||
-      typeof raw.content !== 'string' ||
-      !raw.content.trim()
-    ) {
-      throw new ApiError('protocol', 'The page contains no readable text.')
+  return withToolBilling('fetch', signal, async (record) => {
+    const controller = new AbortController()
+    const abort = () => controller.abort(getAbortReason(signal))
+    const timeout = setTimeout(() => controller.abort(), 30_000)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      const response = await request(FETCH_URL, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url }),
+        signal: controller.signal,
+      })
+      const raw: unknown = await response.json()
+      if (isRecord(raw) && typeof raw.content === 'string') {
+        record(response, raw.content.trim() ? 1 : 0)
+      }
+      if (
+        !isRecord(raw) ||
+        typeof raw.title !== 'string' ||
+        typeof raw.content !== 'string' ||
+        !raw.content.trim()
+      ) {
+        throw new ApiError('protocol', 'The page contains no readable text.')
+      }
+      return { title: raw.title.trim().slice(0, 200), content: raw.content.trim().slice(0, 6000) }
+    } finally {
+      clearTimeout(timeout)
+      signal.removeEventListener('abort', abort)
     }
-    return { title: raw.title.trim().slice(0, 200), content: raw.content.trim().slice(0, 6000) }
-  } finally {
-    clearTimeout(timeout)
-    signal.removeEventListener('abort', abort)
-  }
+  })
 }
 
 /** 查询词长度上限（服务端约束 1~128 个 Unicode 字符） */
@@ -126,30 +132,34 @@ export const searchWeb = async (
   apiKey: string,
   { query, oriQuestion, count = 8 }: { query: string; oriQuestion?: string; count?: number },
   signal: AbortSignal
-): Promise<SearchApiResult[]> => {
-  const response = await request(SEARCH_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      query,
-      ori_question: oriQuestion ?? '',
-      count,
-      need_content: false,
-    }),
-    signal,
+): Promise<SearchApiResult[]> =>
+  withToolBilling('search', signal, async (record) => {
+    const response = await request(SEARCH_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query,
+        ori_question: oriQuestion ?? '',
+        count,
+        need_content: false,
+      }),
+      signal,
+    })
+    const raw = (await response.text()).trim()
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new ApiError('protocol', raw)
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.results)) {
+      throw new ApiError('protocol', raw)
+    }
+    record(response, parsed.results.length > 0 ? 1 : 0)
+    return parsed.results
+      .map(toSearchResult)
+      .filter((item): item is SearchApiResult => item !== null)
   })
-  const raw = (await response.text()).trim()
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new ApiError('protocol', raw)
-  }
-  if (!isRecord(parsed) || !Array.isArray(parsed.results)) {
-    throw new ApiError('protocol', raw)
-  }
-  return parsed.results.map(toSearchResult).filter((item): item is SearchApiResult => item !== null)
-}
 
 /** 按服务端约束把查询词清洗并截断到 128 个 Unicode 字符 */
 export const truncateSearchQuery = (text: string): string =>
@@ -157,7 +167,9 @@ export const truncateSearchQuery = (text: string): string =>
 
 /** 判定上下文裁剪，避免把超长提问/OCR 文本整段塞进短调用 */
 const clip = (text: string, max: number): string =>
-  Array.from(text.slice(0, max * 2)).slice(0, max).join('')
+  Array.from(text.slice(0, max * 2))
+    .slice(0, max)
+    .join('')
 
 /** 长篇设定后的查证要求通常在末尾。只裁剪搜索判断输入，主请求保留全文。 */
 const searchQuestion = (text: string) => {
@@ -227,7 +239,8 @@ export const planSearchQuery = async (
       messages: [{ role: 'user', content: input }],
       thinking: { type: 'disabled' },
     },
-    signal
+    signal,
+    'planSearch'
   )
   let text = ''
   for await (const event of events) {

@@ -1,3 +1,4 @@
+import { ocrPages, withToolBilling } from '../billing/capture.js'
 import { getUploadPurpose } from '../attachments.js'
 import type { FileAttachment } from '../chat/types.js'
 import { ApiError, API_ORIGIN, isErrorBody, request } from './client.js'
@@ -37,36 +38,39 @@ export const recognizeFileText = async (
   const bodyFile = file instanceof File ? file : new File([file], name, { type: file.type })
   form.append('file', bodyFile, name)
 
-  const response = await request(OCR_URL, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}` },
-    body: form,
-    signal,
+  return withToolBilling('ocr', signal, async (record) => {
+    const response = await request(OCR_URL, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal,
+    })
+
+    const raw = (await response.text()).trim()
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(raw)
+    } catch {
+      throw new ApiError('protocol', raw)
+    }
+    if (isErrorBody(parsed)) {
+      throw new ApiError('ocr', parsed.error.message)
+    }
+    if (!isRecord(parsed) || !Array.isArray(parsed.pages)) {
+      throw new ApiError('protocol', raw)
+    }
+
+    record(response, ocrPages(parsed))
+    const pages = parsed.pages
+      .filter((item): item is OcrPage => isRecord(item))
+      .map((page, idx) => ({
+        index: typeof page.index === 'number' ? page.index : idx,
+        text: typeof page.text === 'string' ? page.text.trim() : '',
+      }))
+      .sort((a, b) => a.index - b.index)
+      .map((page) => page.text)
+      .filter(Boolean)
+
+    return pages.join('\n\n')
   })
-
-  const raw = (await response.text()).trim()
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(raw)
-  } catch {
-    throw new ApiError('protocol', raw)
-  }
-  if (isErrorBody(parsed)) {
-    throw new ApiError('ocr', parsed.error.message)
-  }
-  if (!isRecord(parsed) || !Array.isArray(parsed.pages)) {
-    throw new ApiError('protocol', raw)
-  }
-
-  const pages = parsed.pages
-    .filter((item): item is OcrPage => isRecord(item))
-    .map((page, idx) => ({
-      index: typeof page.index === 'number' ? page.index : idx,
-      text: typeof page.text === 'string' ? page.text.trim() : '',
-    }))
-    .sort((a, b) => a.index - b.index)
-    .map((page) => page.text)
-    .filter(Boolean)
-
-  return pages.join('\n\n')
 }

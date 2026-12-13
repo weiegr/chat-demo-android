@@ -1,3 +1,4 @@
+import { inheritBilling } from '../billing/capture.js'
 import { throwIfAborted, waitForAbortable, withAbortDeadline } from '../../utils/abort.js'
 import { createId } from '../../utils/id.js'
 import { ApiError, streamMessage } from '../api/client.js'
@@ -360,6 +361,7 @@ export const recallWithFallback = async (
   let text = ''
   let completed = false
   const controller = new AbortController()
+  inheritBilling(signal, controller.signal)
   const cancel = () => controller.abort()
   const unsubscribe = onMemoryChange((change) => {
     if (change === 'profile') {
@@ -395,7 +397,8 @@ export const recallWithFallback = async (
         thinking: { type: 'disabled' },
         max_tokens: 128,
       },
-      controller.signal
+      controller.signal,
+      'recall'
     )) {
       if (event.type === 'content_block_start' && event.content_block.type === 'text') {
         text += event.content_block.text

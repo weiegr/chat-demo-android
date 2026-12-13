@@ -1,3 +1,4 @@
+import { asrSeconds, speechCharacters, withToolBilling } from '../billing/capture.js'
 import { ApiError, API_ORIGIN, request } from './client.js'
 
 /**
@@ -18,32 +19,34 @@ export const transcribe = async (
   apiKey: string,
   audio: Blob,
   signal?: AbortSignal
-): Promise<string> => {
-  const form = new FormData()
-  form.append('file', audio, 'recording.wav')
-  const response = await request(`${TOOLS_BASE_URL}/asr`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}` },
-    body: form,
-    signal,
+): Promise<string> =>
+  withToolBilling('asr', signal, async (record) => {
+    const form = new FormData()
+    form.append('file', audio, 'recording.wav')
+    const response = await request(`${TOOLS_BASE_URL}/asr`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}` },
+      body: form,
+      signal,
+    })
+    const raw = await response.text()
+    let body: unknown
+    try {
+      body = JSON.parse(raw)
+    } catch {
+      throw new ApiError('protocol', raw)
+    }
+    if (
+      typeof body !== 'object' ||
+      body === null ||
+      !('text' in body) ||
+      typeof body.text !== 'string'
+    ) {
+      throw new ApiError('protocol', raw)
+    }
+    record(response, asrSeconds('duration_ms' in body ? body.duration_ms : undefined))
+    return body.text
   })
-  const raw = await response.text()
-  let body: unknown
-  try {
-    body = JSON.parse(raw)
-  } catch {
-    throw new ApiError('protocol', raw)
-  }
-  if (
-    typeof body !== 'object' ||
-    body === null ||
-    !('text' in body) ||
-    typeof body.text !== 'string'
-  ) {
-    throw new ApiError('protocol', raw)
-  }
-  return body.text
-}
 
 /** 语音合成：返回裸 PCM 字节流；服务端默认过滤代码块、表格、引用标记与长公式 */
 export const synthesize = async (
@@ -51,15 +54,17 @@ export const synthesize = async (
   text: string,
   voice: TtsVoice,
   signal: AbortSignal
-): Promise<ReadableStream<Uint8Array>> => {
-  const response = await request(`${TOOLS_BASE_URL}/tts`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text, voice_id: voice, format: 'pcm', filter_markdown: true }),
-    signal,
+): Promise<ReadableStream<Uint8Array>> =>
+  withToolBilling('tts', signal, async (record) => {
+    const response = await request(`${TOOLS_BASE_URL}/tts`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text, voice_id: voice, format: 'pcm', filter_markdown: true }),
+      signal,
+    })
+    if (!response.body) {
+      throw new ApiError('protocol', await response.text())
+    }
+    record(response, speechCharacters(text))
+    return response.body
   })
-  if (!response.body) {
-    throw new ApiError('protocol', await response.text())
-  }
-  return response.body
-}

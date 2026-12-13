@@ -77,7 +77,7 @@ const generateSummary = async (apiKey: string, body: CreateMessageRequest, signa
   let text = ''
   let stop: string | undefined
   let output: number | undefined
-  for await (const event of streamMessage(apiKey, body, signal)) {
+  for await (const event of streamMessage(apiKey, body, signal, 'compact')) {
     if (event.type === 'content_block_start' && event.content_block.type === 'text') {
       text += event.content_block.text
     } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {

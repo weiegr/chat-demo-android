@@ -1,3 +1,4 @@
+import { withToolBilling } from '../billing/capture.js'
 import { translate, type TranslationKey } from '../../i18n/index.js'
 import {
   getAbortReason,
@@ -385,8 +386,12 @@ export const generateImage = async (
         throwIfAborted(deadline)
         throw providerError(model, 'imageGenerationReferenceInvalid')
       }
-      const { status, body } = await postImages(model, apiKey, prompt, prepared, deadline, report)
-      return readResult(model, status, body, deadline)
+      return withToolBilling('image', signal, async (record) => {
+        const { status, body } = await postImages(model, apiKey, prompt, prepared, deadline, report)
+        const result = await readResult(model, status, body, deadline)
+        record(undefined, 1)
+        return result
+      })
     })
   } catch (error) {
     throwIfAborted(signal)

@@ -328,7 +328,7 @@ const readGeneratedMemory = async (
   let text = ''
   let ended = false
   let usage: MessageUsage | undefined
-  for await (const event of streamMessage(apiKey, body, signal)) {
+  for await (const event of streamMessage(apiKey, body, signal, 'memory')) {
     if (event.type === 'content_block_start' && event.content_block.type === 'text') {
       text += event.content_block.text
     } else if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') {

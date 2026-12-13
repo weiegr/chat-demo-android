@@ -1,3 +1,5 @@
+import { observeMessage, withToolBilling } from '../billing/capture.js'
+import type { ModelCall } from '../billing/model.js'
 import { translate, type TranslationMessage } from '../../i18n/index.js'
 import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import { recordDiagnostic } from '../diagnostics.js'
@@ -135,13 +137,20 @@ export const uploadFile = async (
     'file',
     purpose === null ? await resizeUploadImage(file, signal, { forceReencode }) : file
   )
-  const response = await request(`${ANTHROPIC_BASE_URL}/files`, {
-    method: 'POST',
-    headers: anthropicHeaders(apiKey, true),
-    body: form,
-    signal,
-  })
-  return (await response.json()) as FileObject
+  const upload = async (report?: (response: Response, units?: number) => void) => {
+    const response = await request(`${ANTHROPIC_BASE_URL}/files`, {
+      method: 'POST',
+      headers: anthropicHeaders(apiKey, true),
+      body: form,
+      signal,
+    })
+    const result = (await response.json()) as FileObject & { page_count?: number }
+    if (result?.id) {
+      report?.(response, result.page_count)
+    }
+    return result
+  }
+  return purpose === 'rich_layout_recognition' ? withToolBilling('parse', signal, upload) : upload()
 }
 
 /** DELETE /anthropic/v1/files/{file_id} */
@@ -169,19 +178,23 @@ const hasFile = (body: CreateMessageRequest) =>
 export async function* streamMessage(
   apiKey: string,
   body: CreateMessageRequest,
-  signal: AbortSignal
+  signal: AbortSignal,
+  purpose: ModelCall = 'chat'
 ): AsyncGenerator<MessageStreamEvent> {
-  const response = await request(`${ANTHROPIC_BASE_URL}/messages`, {
-    method: 'POST',
-    headers: {
-      ...anthropicHeaders(apiKey, hasFile(body)),
-      'Content-Type': 'application/json',
-      Accept: 'text/event-stream',
-    },
-    body: JSON.stringify({ ...body, stream: true }),
-    signal,
-  })
+  const meter = observeMessage(purpose, signal, body.model)
+  let response: Response | undefined
   try {
+    response = await request(`${ANTHROPIC_BASE_URL}/messages`, {
+      method: 'POST',
+      headers: {
+        ...anthropicHeaders(apiKey, hasFile(body)),
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify({ ...body, stream: true }),
+      signal,
+    })
+    meter.response(response)
     const contentType = response.headers.get('Content-Type') ?? ''
     if (!response.body || !contentType.includes('text/event-stream')) {
       throw await readErrorResponse(response, 'protocol', '')
@@ -205,6 +218,13 @@ export async function* streamMessage(
       if (!event) {
         continue
       }
+      if (
+        event.type === 'message_start' ||
+        event.type === 'message_delta' ||
+        event.type === 'content_block_start'
+      ) {
+        meter.event(payload)
+      }
       yield event
       if (event.type === 'message_stop') {
         return
@@ -213,9 +233,11 @@ export async function* streamMessage(
     // 服务端没有提供错误内容时保持为空，不推测断流原因。
     throw new ApiError('interrupted', '')
   } catch (error) {
-    if (!signal.aborted) {
+    if (response && !signal.aborted) {
       recordDiagnostic('api_stream_error', response.status)
     }
     throw error
+  } finally {
+    meter.finish()
   }
 }

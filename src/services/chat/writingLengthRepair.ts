@@ -144,7 +144,8 @@ const requestRevision = async (
         thinking: { type: 'disabled' },
         safety_check: { level: 'low' },
       },
-      signal
+      signal,
+      'rewrite'
     )) {
       if (event.type === 'content_block_start' && event.content_block.type === 'text') {
         text += event.content_block.text

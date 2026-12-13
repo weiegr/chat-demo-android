@@ -114,7 +114,8 @@ export const describeMedia = async (
       thinking: { type: 'disabled' },
       max_tokens: 1024,
     },
-    signal
+    signal,
+    'describe'
   )) {
     if (event.type === 'content_block_start' && event.content_block.type === 'text') {
       text += event.content_block.text

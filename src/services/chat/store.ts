@@ -1,3 +1,5 @@
+import { beginBilling, checkpointBilling, inheritBilling, takeMediaCharges } from '../billing/capture.js'
+import type { BillEntry } from '../billing/model.js'
 import { create } from 'zustand'
 import { isLowRamDevice } from '../../app/perfTier.js'
 import { showToast } from '../../components/base/toastState.js'
@@ -64,6 +66,7 @@ import {
   cancelBackgroundUploads,
   cancelUpload,
   checkImageFileIds,
+  claimUploadCharge,
   clearUploadTasks,
   describeUploadError,
   getPendingUpload,
@@ -827,7 +830,9 @@ const updateReply = (sessionId: string, reply: AssistantMessage) => {
 export const commitDraftReplies = (sessionId?: string) => {
   for (const [id, reply] of Object.entries(get().draftReplies)) {
     if (sessionId === undefined || id === sessionId) {
-      commitReply(id, reply)
+      const controller = getStreamController(id)
+      const billing = controller && checkpointBilling(controller.signal)
+      commitReply(id, billing ? { ...reply, billing } : reply)
     }
   }
 }
@@ -952,6 +957,7 @@ const createReply = (
     search,
     prefix: true,
     status: 'pending',
+    billing: [],
     blocks: [],
   }
 }
@@ -1526,6 +1532,7 @@ export const createLiveSession = (sourceId: string | null): Session | null => {
           id: createId(),
           role: 'assistant',
           model: assistant.model,
+          billing: [], // Copies into Live are not new API calls.
           createdAt: assistant.createdAt,
           status: 'done',
           prefix: false,
@@ -1554,12 +1561,36 @@ export const createLiveSession = (sourceId: string | null): Session | null => {
   return session
 }
 
+/** TTS is requested after the stream has committed. Only update the exact Live reply. */
+export const appendLiveSpeech = (sessionId: string, replyId: string, charges: BillEntry[]) => {
+  if (!charges.length || get().importingHistory || deletingSessions.has(sessionId)) {
+    return
+  }
+  const session = getSession(sessionId)
+  const reply = session?.messages.find((message) => message.id === replyId)
+  if (session?.origin !== 'live' || reply?.role !== 'assistant' || !reply.billing) {
+    return
+  }
+  const ids = new Set(reply.billing.map((entry) => entry.id))
+  const added = charges.filter((entry) => !ids.has(entry.id))
+  if (!added.length) {
+    return
+  }
+  const billing = reply.billing.concat(added)
+  updateSession(sessionId, (current) => ({
+    ...current,
+    messages: current.messages.map((item) => item === reply ? { ...reply, billing } : item),
+  }))
+  persist(sessionId)
+}
+
 /** 通话首轮建立自己的会话，挂断前由通话页接管展示与朗读。 */
 export const sendLiveMessage = async (
   initialSession: Session,
   content: string,
   controller: AbortController,
-  onLiveTool?: (activity: LiveToolActivity | null) => void
+  onLiveTool?: (activity: LiveToolActivity | null) => void,
+  speech: BillEntry[] = []
 ): Promise<AssistantMessage | null> => {
   const sessionId = initialSession.id
   if (getStreamController(sessionId)) {
@@ -1583,6 +1614,7 @@ export const sendLiveMessage = async (
     createdAt: now,
   }
   const reply = createReply('fast', 'deepseek-flash')
+  reply.billing = speech.slice()
   const current = getSession(sessionId)
   const session = current ?? initialSession
   const history = getVisibleMessages(session)
@@ -1706,6 +1738,7 @@ export const sendMessage = (
     createdAt: now,
   }
   const reply = createReply(mode, model, current.modeSettings?.[mode])
+  reply.billing = takeMediaCharges(blobs)
   if (blobs.length > 0) {
     pendingFiles.set(sessionId, [...(pendingFiles.get(sessionId) ?? []), ...blobs])
   }
@@ -1801,6 +1834,7 @@ export const editMessage = (
   }
   const reply = createReply(mode, model, session.modeSettings?.[mode])
   if (blobs.length > 0) {
+    reply.billing = takeMediaCharges(blobs)
     pendingFiles.set(sessionId, [...(pendingFiles.get(sessionId) ?? []), ...blobs])
   }
   updateSession(sessionId, (s) => ({
@@ -2056,6 +2090,7 @@ const prepareMediaDescriptions = async (
     }
     try {
       const text = await withAbortDeadline(signal, 30_000, async (deadline) => {
+        inheritBilling(signal, deadline)
         const request = async (reupload = false) => {
           const images: FileBlockParam[] = []
           for (const file of job.images) {
@@ -2187,6 +2222,13 @@ const prepareFiles = async (
   const texts = await loadInlineTexts([...fileHistory, request.question], pendingBlobs)
   const apiKey = useSettings.getState().apiKey ?? ''
   const useOcr = model === 'deepseek-v4-pro'
+  const prepareUpload = async (file: FileAttachment) => {
+    const id = await ensureServerId(apiKey, file, pendingBlobs)
+    if (id && !file.serverId) {
+      claimUploadCharge(signal, file.id, id)
+    }
+    return id
+  }
   const uploadableFiles = ({ files, video }: UserMessage) => {
     const ignore = includeAudio ? undefined : getAudioSpectrogramIds(files)
     const describedFrames = useMediaDescriptions && video?.description ? new Set(video.frameIds) : undefined
@@ -2234,7 +2276,7 @@ const prepareFiles = async (
         ocrTexts.set(file.id, text)
       }),
       ...uploadTargets.map(async (file) => {
-        const serverId = await ensureServerId(apiKey, file, pendingBlobs)
+        const serverId = await prepareUpload(file)
         if (serverId) {
           serverIds.set(file.id, serverId)
         }
@@ -2293,7 +2335,7 @@ const prepareFiles = async (
     for (const file of pendingHistoryUpload.values()) {
       signal.throwIfAborted()
       try {
-        const serverId = await Promise.race([ensureServerId(apiKey, file, pendingBlobs), aborted])
+        const serverId = await Promise.race([prepareUpload(file), aborted])
         if (serverId) {
           serverIds.set(file.id, serverId)
           saveServerIds(sessionId, new Map([[file.id, serverId]]))
@@ -2368,7 +2410,7 @@ const prepareFiles = async (
           (file) => !inlineImages?.has(file.id) && !texts.has(file.id) && !isTextAttachment(file)
         )
         .map(async (file) => {
-          const serverId = await ensureServerId(apiKey, file, pendingBlobs)
+          const serverId = await prepareUpload(file)
           if (serverId && serverId !== file.serverId) {
             serverIds.set(file.id, serverId)
           }
@@ -2411,7 +2453,7 @@ const prepareFiles = async (
           continue
         }
         try {
-          const serverId = await Promise.race([ensureServerId(apiKey, file, pendingBlobs), aborted])
+          const serverId = await Promise.race([prepareUpload(file), aborted])
           if (serverId) {
             restored.set(file.id, serverId)
           }
@@ -3321,6 +3363,12 @@ const streamReply = async (
       ...rpCompactionOptions,
     })
   }
+  const finishBilling = beginBilling(controller.signal, initial, request.prefix)
+  for (const file of request.question.files) {
+    if (file.serverId) {
+      claimUploadCharge(controller.signal, file.id, file.serverId)
+    }
+  }
   streamFlushes.set(sessionId, flush)
   if (writingLength) {
     flush()
@@ -3981,7 +4029,12 @@ const streamReply = async (
             params: { count: omittedHistoryFiles.size },
           })
         }
-        const events = streamMessage(apiKey ?? '', messageBody, controller.signal)
+        const events = streamMessage(
+          apiKey ?? '',
+          messageBody,
+          controller.signal,
+          toolRound > 0 ? 'toolReply' : request.prefix ? 'continue' : request.live ? 'live' : 'chat'
+        )
         const blockIndexes = new Map<number, number>()
         try {
           for await (const event of events) {
@@ -4369,6 +4422,7 @@ const streamReply = async (
       ? settleReply(reply, 'stopped', Date.now())
       : settleGenerationError(reply, error)
   } finally {
+    reply = { ...reply, billing: finishBilling() }
     titleRequests.delete(controller)
     streamFlushes.delete(sessionId)
     cancelScheduledFlush()
