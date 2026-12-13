@@ -309,7 +309,7 @@ const block = (value: unknown) => {
 const messageFields = { id, createdAt: finite }
 const chatMode = oneOf('fast', 'expert', 'rp')
 const chatModel = oneOf('deepseek-flash', 'deepseek-v4-pro')
-const branch = { parentId: nullable(id), selectedChildId: id, mode: chatMode }
+const branch = { parentId: nullable(id), selectedChildId: id, mode: chatMode, inherited: boolean }
 const userMessage = shape(
   { ...messageFields, role: oneOf('user'), content: string, files: array(file) },
   { ...branch, video, writingLength: nullable(shape(writingLength)), memoryConsent: consent }
@@ -406,6 +406,7 @@ const assistantMessage = shape(
     }),
     usage,
     billing: array(billingEntry),
+    inheritedBilling: array(billingEntry),
     archivedContext: count,
     writingLength: shape({ ...writingLength, attempt: count }, { actual: count }),
     imageGeneration,
@@ -429,6 +430,7 @@ const session = shape(
   },
   {
     rootMessageId: nullable(id),
+    forkNumber: count,
     mode: chatMode,
     initialMode: chatMode,
     rpModel: chatModel,
@@ -465,12 +467,14 @@ export const portableSession = (session: Session): Session => {
 export const snapshot32Session = (session: Session): Session => {
   const saved = portableSession(session)
   delete saved.pinned
+  delete saved.forkNumber
   delete saved.initialMode
   delete saved.rpModel
   delete saved.modeSettings
   saved.messages = saved.messages.map((message) => {
     const legacy = { ...message }
     delete legacy.mode
+    delete legacy.inherited
     if (legacy.role === 'user') {
       legacy.files = legacy.files.map((file) => {
         const copy = { ...file }
@@ -485,6 +489,7 @@ export const snapshot32Session = (session: Session): Session => {
     }
     // 3.2 的助手消息白名单里没有 RP 压缩记录，留着会被整包拒绝。
     delete legacy.billing
+    delete legacy.inheritedBilling
     delete legacy.archivedContext
     delete legacy.rpCompaction
     delete legacy.rpNextCompaction

@@ -102,6 +102,8 @@ export const getMemoryMessages = (session: Session): MemoryMessage[] =>
   getVisibleMessages(session).flatMap((message, index, path) => {
     const question = path[index - 1]
     if (
+      message.inherited ||
+      (message.role === 'assistant' && question?.inherited) ||
       !isFastMemoryMessage(session, message) ||
       (message.role === 'assistant' && question?.role === 'user' &&
         !isFastMemoryMessage(session, question))
@@ -125,6 +127,7 @@ export const getMemoryRounds = (session: Session) => {
     const reply = path[i]
     if (
       question.role === 'user' &&
+      !question.inherited &&
       isFastMemoryMessage(session, question) &&
       question.content.trim() &&
       reply.role === 'assistant' &&

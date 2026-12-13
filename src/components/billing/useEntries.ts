@@ -32,14 +32,14 @@ const loadDevice = async (cancelled: () => boolean): Promise<Device | undefined>
     for (const item of batch) {
       ids.add(item.id)
       const current = Object.hasOwn(sessionCache, item.id) ? sessionCache[item.id] : item
-      for (const entry of entriesFor(current.messages)) {
+      for (const entry of entriesFor(current.messages, 'device')) {
         entries.push(entry)
       }
     }
   }
   for (const item of Object.values(sessionCache)) {
     if (!ids.has(item.id)) {
-      for (const entry of entriesFor(item.messages)) {
+      for (const entry of entriesFor(item.messages, 'device')) {
         entries.push(entry)
       }
     }

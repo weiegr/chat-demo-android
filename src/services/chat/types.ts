@@ -87,6 +87,8 @@ export const hasValidMediaReferences = (
 
 /** 本地消息的分支关系；字段缺省时按线性消息列表处理。 */
 type MessageBranch = {
+  /** 从其他会话复制的上下文，不重复加入记忆。 */
+  inherited?: boolean
   mode?: ChatMode
   parentId?: string | null
   /** 当前选中的下一条消息；切换版本时保留每条分支原有的选择。 */
@@ -244,6 +246,8 @@ export type AssistantMessage = MessageBranch & {
   usage?: MessageUsage
   /** One measurement per actual request. An absent ledger means a pre-meter reply. */
   billing?: BillEntry[]
+  /** 已在原会话发生的请求，仅供本机总览按请求 ID 去重。 */
+  inheritedBilling?: BillEntry[]
   /** Imported cumulative context is informational, never an invoice or per-call counter. */
   archivedContext?: number
   writingLength?: WritingLengthProgress
@@ -280,6 +284,8 @@ export type SessionModeSettings = { thinking: boolean; search: boolean }
 export type Session = {
   id: string
   title: string
+  /** 仅移除系统为分支添加的同名编号，保留用户原有的数字标题。 */
+  forkNumber?: number
   createdAt: number
   updatedAt: number
   /** 对话模式：快速 / 专家 / RP；旧会话与导入会话缺省按快速模式处理。 */

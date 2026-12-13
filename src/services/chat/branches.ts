@@ -1,4 +1,5 @@
-import type { Message, Session } from './types.js'
+import { createId } from '../../utils/id.js'
+import type { Message, Session, SessionSummary } from './types.js'
 
 /** 将线性消息列表规范化为单分支，保留消息 ID、内容及时间。 */
 export const normalizeSession = (session: Session): Session =>
@@ -35,6 +36,65 @@ export const getVisibleMessages = (session: Session): Message[] => {
 }
 
 export type MessageVersions = { ids: string[]; index: number }
+
+export const nextForkName = (source: Session, sessions: SessionSummary[], untitled: string) => {
+  const suffix = `（${source.forkNumber}）`
+  const base =
+    (source.forkNumber && source.title.endsWith(suffix)
+      ? source.title.slice(0, -suffix.length)
+      : source.title) || untitled
+  const occupied = new Set(sessions.map(({ title }) => title))
+  let forkNumber = 2
+  while (occupied.has(`${base}（${forkNumber}）`)) {
+    forkNumber++
+  }
+  return { title: `${base}（${forkNumber}）`, forkNumber }
+}
+
+/** Only the visible path through the selected reply becomes the new conversation. */
+export const forkAtReply = (
+  source: Session,
+  replyId: string,
+  name: ReturnType<typeof nextForkName>
+): Session | undefined => {
+  const path = getVisibleMessages(source)
+  const end = path.findIndex((item) => item.id === replyId && item.role === 'assistant')
+  if (end < 0) {
+    return
+  }
+  const messages = path.slice(0, end + 1).map((message): Message => {
+    const id = createId()
+    if (message.role === 'user') {
+      const copy = { ...message, id, inherited: true }
+      delete copy.memoryConsent
+      return copy
+    }
+    return {
+      ...message,
+      id,
+      inherited: true,
+      inheritedBilling: [
+        ...(message.inheritedBilling ?? []),
+        ...(message.billing ?? []).filter((entry) => entry.kind !== 'legacy'),
+      ],
+      billing: [],
+    }
+  })
+  const now = Date.now()
+  return normalizeSession({
+    id: createId(),
+    ...name,
+    createdAt: now,
+    updatedAt: now,
+    mode: source.mode,
+    initialMode: source.initialMode,
+    modeSettings: source.modeSettings,
+    rpModel: source.rpModel,
+    origin: source.origin,
+    liveMemory: source.liveMemory,
+    messages,
+  })
+}
 
 /** 一次遍历收集兄弟版本；版本列表未变化时复用旧对象与索引，避免流式正文更新重绘历史消息。 */
 export const buildMessageVersions = (

@@ -391,6 +391,12 @@ const buildTree = (file: SessionFile): Pick<Session, 'messages' | 'rootMessageId
       fail('backupInvalidBranches')
     }
     const local = message.role === 'USER' ? toUser(message) : toAssistant(message)
+    if (message.api_demo_inherited) {
+      local.inherited = true
+      if (local.role === 'assistant') {
+        local.billing = []
+      }
+    }
     local.parentId = parent ? parent.id : null
     if (parent) {
       parent.selectedChildId = local.id
@@ -422,6 +428,7 @@ export const toLocalSession = (file: SessionFile): LocalSession => {
     id: file.id,
     // 空标题按「新对话」显示，导出时还原为 null。
     title: file.title ?? '',
+    ...(file.api_demo_fork_number && { forkNumber: file.api_demo_fork_number }),
     createdAt: time(file.inserted_at),
     updatedAt: time(file.updated_at),
     ...(file.pinned ? { pinned: true } : {}),

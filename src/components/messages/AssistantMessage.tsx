@@ -31,6 +31,7 @@ import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
 import { ReadAloudButton } from './ReadAloudButton.js'
 import { CopyButton } from './CopyButton.js'
+import { ForkButton } from './ForkButton.js'
 import { CloudImageCard, GeneratedImageCard } from './GeneratedImageCard.js'
 import { ImageGenerationFallback, ImageGenerationProgress } from './ImageGenerationProgress.js'
 import { ReplyArea } from './ReplyArea.js'
@@ -83,6 +84,7 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
           aria-haspopup="dialog"
           onClick={() => openBilling(sessionId, message.id)}
         />
+        <ForkButton sessionId={sessionId} replyId={message.id} disabled={busy} />
         <IconButton
           className={styles.regenerateButton}
           icon={<IconRefreshOutline16 />}

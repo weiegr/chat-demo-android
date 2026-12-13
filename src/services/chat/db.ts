@@ -525,13 +525,15 @@ export const saveSession = async (
   session: Session,
   files: StoredFile[] = [],
   memoryTurn?: MemoryTurn,
-  initiallyExcluded = false
+  initiallyExcluded = false,
+  forkedFrom?: string
 ): Promise<void> => {
   const revision = getPortableRevision()
   const summary = storedSummary(session)
   let saved = session
   const managesMemory =
-    __BETA__ && (memoryTurn !== undefined || initiallyExcluded) && isMemorySourceSession(session)
+    __BETA__ && (memoryTurn !== undefined || initiallyExcluded || forkedFrom !== undefined) &&
+    isMemorySourceSession(session)
   const stores = ['sessions', 'sessionSummaries', 'files', 'snapshotMeta'] as const
   const database = await getDB()
   const tx = database.transaction(
@@ -546,6 +548,9 @@ export const saveSession = async (
           await tx.objectStore('files').put(file)
         }
         const summaries = tx.objectStore('sessionSummaries')
+        if (forkedFrom && !(await summaries.get(forkedFrom))) {
+          throw new Error('Source session no longer exists')
+        }
         // 发送和流式收尾可能持有置顶操作前的会话，使用事务内最新的置顶状态。
         const pinned = (await summaries.get(session.id))?.pinned
         saved = pinned === session.pinned ? session : { ...session, pinned }
@@ -556,6 +561,13 @@ export const saveSession = async (
           return
         }
         const sources = tx.objectStore('memorySources')
+        if (forkedFrom) {
+          // Inherit only consent, never the source's pending work, processed IDs or public ID.
+          if ((await sources.get(forkedFrom))?.enabled === false) {
+            await sources.put({ ...defaultMemorySource(session.id), enabled: false })
+          }
+          return
+        }
         const existing = await sources.get(session.id)
         const source = existing ?? defaultMemorySource(session.id)
         if (initiallyExcluded && !existing) {

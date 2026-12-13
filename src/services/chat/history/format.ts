@@ -41,6 +41,7 @@ export type SessionFile = {
   api_demo_initial_mode?: ChatMode
   api_demo_rp_model?: ChatModel
   api_demo_mode_settings?: Session['modeSettings']
+  api_demo_fork_number?: number
   origin?: 'chat' | 'live'
   /** API demo 可选的会话记忆状态，已整理的提问引用本归档重新编号后的消息。 */
   api_demo_memory?: { enabled: boolean; active: boolean; processed_user_message_ids?: number[] }
@@ -72,6 +73,7 @@ export type ArchiveCloudImage = {
 }
 
 export type ChatMessage = {
+  api_demo_inherited?: boolean
   /** 会话内自增 */
   id: number
   /** null 表示该会话的第一条 */

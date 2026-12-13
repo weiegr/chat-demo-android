@@ -3,6 +3,7 @@ import { useTranslate, type TranslationKey } from '../../i18n/index.js'
 import { DEFAULT_MODEL_LIMITS } from '../../services/api/modelLimits.js'
 import { previousRateCard, type CallKind, type ToolCall } from '../../services/billing/model.js'
 import {
+  summarize,
   toolRate,
   replyBand,
   type ReplyBand,
@@ -613,6 +614,23 @@ export const Breakdown = ({
     : []
   const band = reply ? replyBand(data) : undefined
   const issue = data.rows.length === 1 && reason(data.rows[0])
+  if (reply && message?.inherited && !data.rows.length) {
+    return (
+      <>
+        <div className={styles.head}>
+          <div className={styles.heading}>
+            <strong>
+              <BillingIcon />
+              {t('billTurn')}
+            </strong>
+          </div>
+          <span className={styles.total}>{price(0, currency)}</span>
+        </div>
+        <p className={styles.note}>{t('billInherited')}</p>
+        <Context rows={summarize(message.inheritedBilling ?? [], prefs).rows} message={message} />
+      </>
+    )
+  }
   return (
     <>
       {overview ? (

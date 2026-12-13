@@ -118,17 +118,30 @@ export const legacyEntry = (message: AssistantMessage): BillEntry => ({
   ...messageTokens(message.usage),
 })
 
-export const entriesFor = (messages: readonly Message[]): BillEntry[] => {
+export const entriesFor = (
+  messages: readonly Message[],
+  scope: 'local' | 'device' = 'local'
+): BillEntry[] => {
   const entries: BillEntry[] = []
   for (const message of messages) {
     if (message.role !== 'assistant') {
       continue
     }
+    // A surviving fork can still account for the original requests after its parent is deleted.
+    if (scope === 'device' && message.inheritedBilling) {
+      for (const entry of message.inheritedBilling) {
+        entries.push(entry)
+      }
+    }
     if (message.billing !== undefined) {
       for (const entry of message.billing) {
         entries.push(entry)
       }
-    } else if (message.status !== 'pending' && message.status !== 'streaming') {
+    } else if (
+      !message.inherited &&
+      message.status !== 'pending' &&
+      message.status !== 'streaming'
+    ) {
       entries.push(legacyEntry(message))
     }
   }

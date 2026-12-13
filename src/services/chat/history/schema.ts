@@ -376,6 +376,7 @@ const message: Read<ChatMessage> = (value) => {
   return {
     id: count(item.id),
     parent_id: nullable(count)(item.parent_id),
+    ...(item.api_demo_inherited === true && { api_demo_inherited: true }),
     role,
     status: oneOf(
       'WIP',
@@ -477,6 +478,9 @@ export const readSessionFile: Read<SessionFile> = (value) => {
     ...(initialMode && { api_demo_initial_mode: initialMode }),
     ...(rpModel && { api_demo_rp_model: rpModel }),
     ...(modeSettings && { api_demo_mode_settings: modeSettings }),
+    ...(item.api_demo_fork_number !== undefined && {
+      api_demo_fork_number: count(item.api_demo_fork_number),
+    }),
     ...(item.origin === 'chat' || item.origin === 'live' ? { origin: item.origin } : {}),
     ...(liveMemory && {
       api_demo_live_memory: {

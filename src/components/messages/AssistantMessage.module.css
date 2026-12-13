@@ -112,6 +112,23 @@
   }
 }
 
+.forkTitle {
+  margin-bottom: 10px;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+.forkMemory {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--dsw-alias-label-tertiary);
+}
+
 .bottom {
   position: relative;
   left: -6px;

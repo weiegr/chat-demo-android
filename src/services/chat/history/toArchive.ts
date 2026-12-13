@@ -362,6 +362,7 @@ export const toSessionFile = (
         : undefined
     return {
       ...tree,
+      ...(message.inherited && { api_demo_inherited: true }),
       role: message.role === 'user' ? 'USER' : 'ASSISTANT',
       status: message.role === 'user' ? 'FINISHED' : replyStatus(message),
       thinking_enabled: reply?.thinking ?? false,
@@ -404,6 +405,7 @@ export const toSessionFile = (
     ...(session.initialMode && { api_demo_initial_mode: session.initialMode }),
     ...(session.rpModel && { api_demo_rp_model: session.rpModel }),
     ...(session.modeSettings && { api_demo_mode_settings: session.modeSettings }),
+    ...(session.forkNumber && { api_demo_fork_number: session.forkNumber }),
     ...(session.origin ? { origin: session.origin } : {}),
     ...(session.origin === 'live' &&
       session.liveMemory && {

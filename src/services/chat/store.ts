@@ -91,7 +91,14 @@ import {
   type ChatMode,
   type Locale,
 } from '../settings.js'
-import { appendBranch, getVisibleMessages, normalizeSession, selectVersion } from './branches.js'
+import {
+  appendBranch,
+  forkAtReply,
+  getVisibleMessages,
+  nextForkName,
+  normalizeSession,
+  selectVersion,
+} from './branches.js'
 import * as db from './db.js'
 import { recordDiagnostic } from '../diagnostics.js'
 import { listLocalBackups } from './localBackups.js'
@@ -1497,6 +1504,41 @@ const insertSession = (session: Session, activate: boolean) => {
     sessionCache: { ...state.sessionCache, [session.id]: session },
     activeId: activate ? session.id : state.activeId,
   }))
+}
+
+export const forkSession = (id: string, replyId: string) =>
+  trackHistoryMutation(createSessionFork(id, replyId))
+
+const createSessionFork = async (id: string, replyId: string): Promise<boolean> => {
+  if (unsavedSessions.has(id) && !(await persist(id))) {
+    return false
+  }
+  const { ready, importingHistory, activeId, sessions } = get()
+  const source = getSession(id)
+  if (
+    !ready ||
+    importingHistory ||
+    activeId !== id ||
+    !source ||
+    deletingSessions.has(id) ||
+    isSessionBusy(id)
+  ) {
+    return false
+  }
+  const name = nextForkName(source, sessions, translate('untitledChat'))
+  const fork = forkAtReply(source, replyId, name)
+  if (!fork) {
+    return false
+  }
+  try {
+    await db.saveSession(fork, [], undefined, false, id)
+    insertSession(fork, get().activeId === id && !get().importingHistory)
+    trimSessionCache()
+    return true
+  } catch (error) {
+    db.reportStorageError('fork session')(error)
+    return false
+  }
 }
 
 /** 为通话复制可用的纯文本轮次，首轮发送后再保存独立会话。 */
@@ -3188,7 +3230,8 @@ const streamReply = async (
   const canReadMemory =
     __BETA__ && !directTool && !pixelCommand && isFastModel && currentMode === 'fast'
   const memoryEligible =
-    canReadMemory && !request.live && session !== undefined && isMemorySession(session) &&
+    canReadMemory && !request.live && !request.question.inherited &&
+    session !== undefined && isMemorySession(session) &&
     isFastMemoryMessage(session, request.question)
   const readOptionalMemory = async <T>(read: () => Promise<T>) => {
     try {
@@ -4468,7 +4511,8 @@ const streamReply = async (
           sourceRevision: memorySource.revision,
         }
         pendingMemoryTurns.set(sessionId, turn)
-        if (memoryRequest && session?.initialMode === undefined &&
+        // A fork's full request includes copied history. Summarize only its own new rounds.
+        if (memoryRequest && session?.initialMode === undefined && !session?.forkNumber &&
           (memorySource.active || request.history.length === 0)) {
           captureMemoryRequest(sessionId, turn, memoryProfile, memoryRequest, reply)
         }
