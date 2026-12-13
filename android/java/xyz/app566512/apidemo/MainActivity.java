@@ -178,10 +178,13 @@ public class MainActivity extends Activity {
     private int cachedWebViewMajorVersion = -1;
     private volatile String cachedWebViewPackageName = null;
     private final float[] tiltRotationMatrix = new float[9];
+    private final float[] tiltRotationVector4 = new float[4];
     private final SensorEventListener tiltSensorListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
-            if (event == null || event.values == null || event.values.length < 3 || webView == null || tiltDispatchInFlight) {
+            if (event == null || event.sensor == null || event.values == null
+                    || event.values.length < 3 || webView == null || tiltDispatchInFlight
+                    || isDestroyed()) {
                 return;
             }
             long nowNs = System.nanoTime();
@@ -193,23 +196,33 @@ public class MainActivity extends Activity {
             float ux;
             float uy;
             float uz;
-            int type = event.sensor.getType();
-            if (type == Sensor.TYPE_GAME_ROTATION_VECTOR || type == Sensor.TYPE_ROTATION_VECTOR) {
-                SensorManager.getRotationMatrixFromVector(tiltRotationMatrix, event.values);
-                ux = tiltRotationMatrix[6];
-                uy = tiltRotationMatrix[7];
-                uz = tiltRotationMatrix[8];
-            } else {
-                float vx = event.values[0];
-                float vy = event.values[1];
-                float vz = event.values[2];
-                float len = (float) Math.sqrt(vx * vx + vy * vy + vz * vz);
-                if (len < 0.01f) {
-                    return;
+            try {
+                int type = event.sensor.getType();
+                if (type == Sensor.TYPE_GAME_ROTATION_VECTOR || type == Sensor.TYPE_ROTATION_VECTOR) {
+                    float[] vector = event.values;
+                    // 部分高通/定制 ROM 会返回 5 个元素（末尾附带航向精度），按前 4 元素截断以防异常。
+                    if (vector.length > 4) {
+                        System.arraycopy(vector, 0, tiltRotationVector4, 0, 4);
+                        vector = tiltRotationVector4;
+                    }
+                    SensorManager.getRotationMatrixFromVector(tiltRotationMatrix, vector);
+                    ux = tiltRotationMatrix[6];
+                    uy = tiltRotationMatrix[7];
+                    uz = tiltRotationMatrix[8];
+                } else {
+                    float vx = event.values[0];
+                    float vy = event.values[1];
+                    float vz = event.values[2];
+                    float len = (float) Math.sqrt(vx * vx + vy * vy + vz * vz);
+                    if (len < 0.01f) {
+                        return;
+                    }
+                    ux = vx / len;
+                    uy = vy / len;
+                    uz = vz / len;
                 }
-                ux = vx / len;
-                uy = vy / len;
-                uz = vz / len;
+            } catch (Throwable ignored) {
+                return;
             }
 
             float sx;
@@ -242,7 +255,9 @@ public class MainActivity extends Activity {
                     pitch
             );
             tiltDispatchInFlight = true;
-            webView.evaluateJavascript(js, value -> tiltDispatchInFlight = false);
+            if (!safeEvaluateJs(js, value -> tiltDispatchInFlight = false)) {
+                tiltDispatchInFlight = false;
+            }
         }
 
         @Override
@@ -327,14 +342,25 @@ public class MainActivity extends Activity {
 
         rootContainer = new FrameLayout(this);
         rootContainer.setBackgroundColor(bgColor);
-        webView = new WebView(this);
+        setContentView(rootContainer);
+        try {
+            webView = new WebView(this);
+        } catch (Throwable error) {
+            Log.e("ApiDemoWebView", "Failed to initialize WebView", error);
+            setupEdgeToEdge();
+            applySystemBarsTheme(isDark);
+            showWebViewInitFallback(error);
+            return;
+        }
         webView.setBackgroundColor(bgColor);
         rootContainer.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
-        setContentView(rootContainer);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            try {
+                webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false);
+            } catch (Throwable ignored) {
+            }
         }
         setupEdgeToEdge();
         applySystemBarsTheme(isDark);
@@ -353,7 +379,7 @@ public class MainActivity extends Activity {
         disableWebViewForceDark(settings);
         cachedUserAgent = settings.getUserAgentString();
 
-        apiKeyStorage = new ApiKeyStorage(getNoBackupFilesDir());
+        apiKeyStorage = new ApiKeyStorage(getSafeNoBackupDir());
         agnesImageGeneration = new AgnesImageGeneration(apiKeyStorage);
         webView.addJavascriptInterface(new AndroidBridge(), "AndroidHost");
 
@@ -428,12 +454,13 @@ public class MainActivity extends Activity {
                         detail != null && detail.didCrash() ? "webview_crash" : "webview_terminated", 0);
                 Log.e("ApiDemoWebView", "WebView render process gone, didCrash="
                         + (detail != null && detail.didCrash()));
+                stopTiltSensor();
+                mainHandler.removeCallbacksAndMessages(null);
                 if (view == webView) {
-                    if (rootContainer != null) {
-                        rootContainer.removeView(view);
-                    }
-                    view.destroy();
+                    destroyWebViewSafely(view);
                     webView = null;
+                } else {
+                    destroyWebViewSafely(view);
                 }
                 if (isFinishing() || isDestroyed()) {
                     return true;
@@ -510,22 +537,35 @@ public class MainActivity extends Activity {
                     openExternalUri(Uri.parse(data));
                     return false;
                 }
-                WebView tempView = new WebView(MainActivity.this);
-                tempView.setWebViewClient(new WebViewClient() {
-                    @Override
-                    public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
-                        Uri u = req.getUrl();
-                        if (u != null && !"blob".equals(u.getScheme())) {
-                            openExternalUri(u);
+                if (resultMsg == null || !(resultMsg.obj instanceof WebView.WebViewTransport)) {
+                    return false;
+                }
+                try {
+                    WebView tempView = new WebView(MainActivity.this);
+                    tempView.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                            Uri u = req.getUrl();
+                            if (u != null && !"blob".equals(u.getScheme())) {
+                                openExternalUri(u);
+                            }
+                            destroyWebViewSafely(v);
+                            return true;
                         }
-                        v.destroy();
-                        return true;
-                    }
-                });
-                WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
-                transport.setWebView(tempView);
-                resultMsg.sendToTarget();
-                return true;
+
+                        @Override
+                        public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                            destroyWebViewSafely(v);
+                            return true;
+                        }
+                    });
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(tempView);
+                    resultMsg.sendToTarget();
+                    return true;
+                } catch (Throwable ignored) {
+                    return false;
+                }
             }
 
             @Override
@@ -553,6 +593,126 @@ public class MainActivity extends Activity {
         });
 
         webView.loadUrl(APP_PAGE);
+    }
+
+    private File getSafeNoBackupDir() {
+        File dir = getNoBackupFilesDir();
+        return dir != null ? dir : getFilesDir();
+    }
+
+    private void destroyWebViewSafely(WebView view) {
+        if (view == null) {
+            return;
+        }
+        try {
+            if (rootContainer != null) {
+                rootContainer.removeView(view);
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            view.setWebChromeClient(null);
+            view.setWebViewClient(new WebViewClient() {
+                @Override
+                public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
+                    return true;
+                }
+            });
+            view.stopLoading();
+            view.destroy();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean safeEvaluateJs(String script, ValueCallback<String> callback) {
+        WebView current = webView;
+        if (current == null || isDestroyed()) {
+            return false;
+        }
+        try {
+            current.evaluateJavascript(script, callback);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void showWebViewInitFallback(Throwable error) {
+        if (rootContainer == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+        boolean isDark = (getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        int bgColor = isDark ? getSavedDarkBgColor() : Color.WHITE;
+        int titleColor = isDark ? Color.WHITE : 0xFF1F2329;
+        int descColor = isDark ? 0xFFA3A7B0 : 0xFF646A73;
+        int cardBgColor = isDark ? 0xFF1C1D22 : 0xFFF5F6F7;
+        int cardTextColor = isDark ? 0xFFC8CCD4 : 0xFF4E5969;
+
+        rootContainer.removeAllViews();
+        rootContainer.setBackgroundColor(bgColor);
+
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setGravity(Gravity.CENTER);
+        panel.setPadding(dpToPx(24), dpToPx(32), dpToPx(24), dpToPx(32));
+
+        TextView titleView = new TextView(this);
+        titleView.setText("系统 WebView 暂不可用");
+        titleView.setTextColor(titleColor);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        titleView.setGravity(Gravity.CENTER);
+        panel.addView(titleView);
+
+        TextView descView = new TextView(this);
+        descView.setText("系统 WebView 组件初始化失败（可能正在更新或被禁用），请稍后重试或更新系统 WebView：");
+        descView.setTextColor(descColor);
+        descView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        descView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams descLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        descLp.topMargin = dpToPx(10);
+        panel.addView(descView, descLp);
+
+        TextView infoView = new TextView(this);
+        String reason = error != null && error.getClass() != null ? error.getClass().getSimpleName() : "unknown";
+        infoView.setText(buildRenderCrashDiagnostics(null) + "\nInitError: " + reason);
+        infoView.setTextColor(cardTextColor);
+        infoView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        infoView.setTextIsSelectable(true);
+        int cardPad = dpToPx(12);
+        infoView.setPadding(cardPad, cardPad, cardPad, cardPad);
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setColor(cardBgColor);
+        cardBg.setCornerRadius(dpToPx(12));
+        infoView.setBackground(cardBg);
+        LinearLayout.LayoutParams infoLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        infoLp.topMargin = dpToPx(14);
+        panel.addView(infoView, infoLp);
+
+        Button retryBtn = new Button(this);
+        retryBtn.setText("重试");
+        retryBtn.setAllCaps(false);
+        retryBtn.setTextColor(Color.WHITE);
+        retryBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        retryBtn.setPadding(dpToPx(28), dpToPx(10), dpToPx(28), dpToPx(10));
+        GradientDrawable btnBg = new GradientDrawable();
+        btnBg.setColor(0xFF4D6BFE);
+        btnBg.setCornerRadius(dpToPx(999));
+        retryBtn.setBackground(btnBg);
+        retryBtn.setOnClickListener(v -> recreate());
+        LinearLayout.LayoutParams btnLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnLp.topMargin = dpToPx(18);
+        panel.addView(retryBtn, btnLp);
+
+        rootContainer.addView(panel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
     @SuppressWarnings("deprecation")
@@ -779,6 +939,8 @@ public class MainActivity extends Activity {
             agnesImageGeneration.shutdown();
         }
         mediaExecutor.shutdownNow();
+        destroyWebViewSafely(webView);
+        webView = null;
         super.onDestroy();
     }
 
@@ -824,12 +986,16 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private int getCurrentDisplayRotation() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Display display = getDisplay();
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Display display = getDisplay();
+                return display != null ? display.getRotation() : Surface.ROTATION_0;
+            }
+            Display display = getWindowManager() != null ? getWindowManager().getDefaultDisplay() : null;
             return display != null ? display.getRotation() : Surface.ROTATION_0;
+        } catch (Throwable ignored) {
+            return Surface.ROTATION_0;
         }
-        Display display = getWindowManager() != null ? getWindowManager().getDefaultDisplay() : null;
-        return display != null ? display.getRotation() : Surface.ROTATION_0;
     }
 
     private Sensor resolveTiltSensor() {
@@ -867,16 +1033,23 @@ public class MainActivity extends Activity {
             return;
         }
         lastTiltDispatchNs = 0L;
-        tiltSensorRegistered = sensorManager.registerListener(
-                tiltSensorListener,
-                sensor,
-                SensorManager.SENSOR_DELAY_GAME
-        );
+        try {
+            tiltSensorRegistered = sensorManager.registerListener(
+                    tiltSensorListener,
+                    sensor,
+                    SensorManager.SENSOR_DELAY_GAME
+            );
+        } catch (Throwable ignored) {
+            tiltSensorRegistered = false;
+        }
     }
 
     private void stopTiltSensor() {
         if (tiltSensorRegistered && sensorManager != null) {
-            sensorManager.unregisterListener(tiltSensorListener);
+            try {
+                sensorManager.unregisterListener(tiltSensorListener);
+            } catch (Throwable ignored) {
+            }
         }
         tiltSensorRegistered = false;
         tiltDispatchInFlight = false;
@@ -1171,31 +1344,37 @@ public class MainActivity extends Activity {
     }
 
     private void loadRecentPhotosAsync(final int limit) {
-        mediaExecutor.execute(() -> {
-            boolean granted = checkGalleryPermission();
-            Map<String, Uri> uris = new HashMap<>();
-            JSONArray photos = new JSONArray();
-            if (granted) {
-                try {
-                    queryRecentPhotos(limit, uris, photos);
-                } catch (SecurityException e) {
-                    granted = false;
-                    uris.clear();
-                    photos = new JSONArray();
-                } catch (Exception e) {
-                    Log.w("ApiDemoMedia", "Could not query recent photos", e);
+        if (mediaExecutor.isShutdown()) {
+            return;
+        }
+        try {
+            mediaExecutor.execute(() -> {
+                boolean granted = checkGalleryPermission();
+                Map<String, Uri> uris = new HashMap<>();
+                JSONArray photos = new JSONArray();
+                if (granted) {
+                    try {
+                        queryRecentPhotos(limit, uris, photos);
+                    } catch (SecurityException e) {
+                        granted = false;
+                        uris.clear();
+                        photos = new JSONArray();
+                    } catch (Exception e) {
+                        Log.w("ApiDemoMedia", "Could not query recent photos", e);
+                    }
                 }
-            }
-            recentMediaUris = uris;
-            JSONObject result = new JSONObject();
-            try {
-                result.put("granted", granted);
-                result.put("photos", photos);
-            } catch (JSONException e) {
-                return;
-            }
-            dispatchCustomEventJson("android-recent-photos", result);
-        });
+                recentMediaUris = uris;
+                JSONObject result = new JSONObject();
+                try {
+                    result.put("granted", granted);
+                    result.put("photos", photos);
+                } catch (JSONException e) {
+                    return;
+                }
+                dispatchCustomEventJson("android-recent-photos", result);
+            });
+        } catch (Throwable ignored) {
+        }
     }
 
     private void queryRecentPhotos(int limit, Map<String, Uri> uris, JSONArray photos) throws JSONException {
@@ -1279,34 +1458,41 @@ public class MainActivity extends Activity {
             decor.setSystemUiVisibility(flags);
         }
         rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
-            if (waitingForAnimTarget) {
-                // Android 规范保证：onPrepare() 与 onStart() 之间派发的 onApplyWindowInsets 即为本次动画的终态目标 Insets。
-                syncSafeAreasFromInsets(insets);
-                float density = getDisplayDensity();
-                int navBottomPx = extractNavBottomPx(insets);
-                int imeBottomPx = extractImeBottomPx(insets);
-                lastNavBottomPx = navBottomPx;
-                animTargetRaiseCss = imeBottomPx > navBottomPx
-                        ? Math.max(0f, (imeBottomPx - navBottomPx) / density)
-                        : 0f;
-                hasAnimTarget = true;
-                waitingForAnimTarget = false;
-            } else if (imeAnimating) {
-                syncSafeAreasFromInsets(insets);
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    && hasPendingImeInsetsChange(insets)) {
-                // 延迟确认是否进入 WindowInsetsAnimation，彻底避免 120Hz 下 onApplyWindowInsets 比 onPrepare 早到 1~3 帧时
-                // 提前发 dispatchImeEnd 闪现回原位，以及提前改写 isImeVisible / currentImeRaiseCss 引发后续动画方向反判。
-                syncSafeAreasFromInsets(insets);
-                pendingNonAnimInsets = insets;
-                mainHandler.removeCallbacks(applyPendingNonAnimInsets);
-                mainHandler.postDelayed(applyPendingNonAnimInsets, NON_ANIM_INSETS_DELAY_MS);
-            } else {
-                pendingNonAnimInsets = null;
-                mainHandler.removeCallbacks(applyPendingNonAnimInsets);
-                applyWindowInsetsNow(insets, false);
+            if (insets == null) {
+                return null;
             }
-            return consumeBottomInsets(insets, Math.max(extractImeBottomPx(insets), lastNavBottomPx));
+            try {
+                if (waitingForAnimTarget) {
+                    // Android 规范保证：onPrepare() 与 onStart() 之间派发的 onApplyWindowInsets 即为本次动画的终态目标 Insets。
+                    syncSafeAreasFromInsets(insets);
+                    float density = getDisplayDensity();
+                    int navBottomPx = extractNavBottomPx(insets);
+                    int imeBottomPx = extractImeBottomPx(insets);
+                    lastNavBottomPx = navBottomPx;
+                    animTargetRaiseCss = imeBottomPx > navBottomPx
+                            ? Math.max(0f, (imeBottomPx - navBottomPx) / density)
+                            : 0f;
+                    hasAnimTarget = true;
+                    waitingForAnimTarget = false;
+                } else if (imeAnimating) {
+                    syncSafeAreasFromInsets(insets);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        && hasPendingImeInsetsChange(insets)) {
+                    // 延迟确认是否进入 WindowInsetsAnimation，彻底避免 120Hz 下 onApplyWindowInsets 比 onPrepare 早到 1~3 帧时
+                    // 提前发 dispatchImeEnd 闪现回原位，以及提前改写 isImeVisible / currentImeRaiseCss 引发后续动画方向反判。
+                    syncSafeAreasFromInsets(insets);
+                    pendingNonAnimInsets = insets;
+                    mainHandler.removeCallbacks(applyPendingNonAnimInsets);
+                    mainHandler.postDelayed(applyPendingNonAnimInsets, NON_ANIM_INSETS_DELAY_MS);
+                } else {
+                    pendingNonAnimInsets = null;
+                    mainHandler.removeCallbacks(applyPendingNonAnimInsets);
+                    applyWindowInsetsNow(insets, false);
+                }
+                return consumeBottomInsets(insets, Math.max(extractImeBottomPx(insets), lastNavBottomPx));
+            } catch (Throwable ignored) {
+                return insets;
+            }
         });
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -1314,103 +1500,125 @@ public class MainActivity extends Activity {
                     WindowInsetsAnimation.Callback.DISPATCH_MODE_CONTINUE_ON_SUBTREE) {
                 @Override
                 public void onPrepare(WindowInsetsAnimation animation) {
-                    if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
+                    if (animation == null || (animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
                         return;
                     }
-                    pendingNonAnimInsets = null;
-                    mainHandler.removeCallbacks(applyPendingNonAnimInsets);
-                    boolean wasEmpty = activeImeAnims.isEmpty();
-                    // 每次新动画（含中途打断反转）都以当前实时高度为起点，并等待紧随其后的终态 onApplyWindowInsets
-                    animStartRaiseCss = currentImeRaiseCss;
-                    waitingForAnimTarget = true;
-                    hasAnimTarget = false;
-                    prevAnimRawRaiseCss = currentImeRaiseCss;
-                    smoothedOpenVel = 0f;
-                    prevAnimFrameNs = 0L;
-                    if (wasEmpty) {
-                        dispatchImePrepare();
+                    try {
+                        pendingNonAnimInsets = null;
+                        mainHandler.removeCallbacks(applyPendingNonAnimInsets);
+                        boolean wasEmpty = activeImeAnims.isEmpty();
+                        // 每次新动画（含中途打断反转）都以当前实时高度为起点，并等待紧随其后的终态 onApplyWindowInsets
+                        animStartRaiseCss = currentImeRaiseCss;
+                        waitingForAnimTarget = true;
+                        hasAnimTarget = false;
+                        prevAnimRawRaiseCss = currentImeRaiseCss;
+                        smoothedOpenVel = 0f;
+                        prevAnimFrameNs = 0L;
+                        if (wasEmpty) {
+                            dispatchImePrepare();
+                        }
+                        activeImeAnims.add(animation);
+                        imeAnimating = true;
+                        mainHandler.removeCallbacks(imeAnimWatchdog);
+                        mainHandler.postDelayed(imeAnimWatchdog, IME_ANIM_WATCHDOG_MS);
+                    } catch (Throwable ignored) {
                     }
-                    activeImeAnims.add(animation);
-                    imeAnimating = true;
-                    mainHandler.removeCallbacks(imeAnimWatchdog);
-                    mainHandler.postDelayed(imeAnimWatchdog, IME_ANIM_WATCHDOG_MS);
                 }
 
                 @Override
                 public WindowInsetsAnimation.Bounds onStart(
                         WindowInsetsAnimation animation, WindowInsetsAnimation.Bounds bounds) {
-                    if ((animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                        waitingForAnimTarget = false;
-                        float density = getDisplayDensity();
-                        float upperRaiseCss = Math.max(0f, (bounds.getUpperBound().bottom - lastNavBottomPx) / density);
-                        float targetRaiseCss;
-                        boolean opening;
-                        if (hasAnimTarget) {
-                            targetRaiseCss = animTargetRaiseCss;
-                            opening = targetRaiseCss > animStartRaiseCss + 1f;
-                        } else {
-                            // 兜底：若个别系统未在 onPrepare 与 onStart 间派发 onApplyWindowInsets，根据起点高度判定方向
-                            opening = animStartRaiseCss <= 1f && upperRaiseCss > 1f;
-                            targetRaiseCss = opening ? upperRaiseCss : 0f;
-                            animTargetRaiseCss = targetRaiseCss;
+                    try {
+                        if (animation != null && (animation.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                            waitingForAnimTarget = false;
+                            float density = getDisplayDensity();
+                            Insets upper = bounds != null ? bounds.getUpperBound() : null;
+                            int upperBottom = upper != null ? upper.bottom : 0;
+                            float upperRaiseCss = Math.max(0f, (upperBottom - lastNavBottomPx) / density);
+                            float targetRaiseCss;
+                            boolean opening;
+                            if (hasAnimTarget) {
+                                targetRaiseCss = animTargetRaiseCss;
+                                opening = targetRaiseCss > animStartRaiseCss + 1f;
+                            } else {
+                                // 兜底：若个别系统未在 onPrepare 与 onStart 间派发 onApplyWindowInsets，根据起点高度判定方向
+                                opening = animStartRaiseCss <= 1f && upperRaiseCss > 1f;
+                                targetRaiseCss = opening ? upperRaiseCss : 0f;
+                                animTargetRaiseCss = targetRaiseCss;
+                            }
+                            imeAnimOpening = opening;
+                            prevAnimRawRaiseCss = currentImeRaiseCss;
+                            smoothedOpenVel = 0f;
+                            prevAnimFrameNs = 0L;
+                            if (opening && targetRaiseCss > 80f) {
+                                rememberKeyboardRaiseCss(Math.round(targetRaiseCss));
+                            }
+                            long rawDuration = animation.getDurationMillis();
+                            long duration = rawDuration > 0 ? Math.max(180L, Math.min(360L, rawDuration)) : 220L;
+                            dispatchImeStart(targetRaiseCss, duration, opening);
                         }
-                        imeAnimOpening = opening;
-                        prevAnimRawRaiseCss = currentImeRaiseCss;
-                        smoothedOpenVel = 0f;
-                        prevAnimFrameNs = 0L;
-                        if (opening && targetRaiseCss > 80f) {
-                            rememberKeyboardRaiseCss(Math.round(targetRaiseCss));
-                        }
-                        long rawDuration = animation.getDurationMillis();
-                        long duration = rawDuration > 0 ? Math.max(180L, Math.min(360L, rawDuration)) : 220L;
-                        dispatchImeStart(targetRaiseCss, duration, opening);
+                    } catch (Throwable ignored) {
                     }
                     return bounds;
                 }
 
                 @Override
                 public WindowInsets onProgress(WindowInsets insets, List<WindowInsetsAnimation> runningAnimations) {
-                    boolean hasImeAnim = false;
-                    for (WindowInsetsAnimation anim : runningAnimations) {
-                        if ((anim.getTypeMask() & WindowInsets.Type.ime()) != 0) {
-                            hasImeAnim = true;
-                            break;
+                    if (insets == null) {
+                        return null;
+                    }
+                    try {
+                        boolean hasImeAnim = false;
+                        if (runningAnimations != null) {
+                            for (WindowInsetsAnimation anim : runningAnimations) {
+                                if (anim != null && (anim.getTypeMask() & WindowInsets.Type.ime()) != 0) {
+                                    hasImeAnim = true;
+                                    break;
+                                }
+                            }
                         }
+                        if (hasImeAnim) {
+                            applyWindowInsetsNow(insets, true);
+                        }
+                        return consumeBottomInsets(insets, Math.max(extractImeBottomPx(insets), lastNavBottomPx));
+                    } catch (Throwable ignored) {
+                        return insets;
                     }
-                    if (hasImeAnim) {
-                        applyWindowInsetsNow(insets, true);
-                    }
-                    return consumeBottomInsets(insets, Math.max(extractImeBottomPx(insets), lastNavBottomPx));
                 }
 
                 @Override
                 public void onEnd(WindowInsetsAnimation animation) {
-                    if ((animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
+                    if (animation == null || (animation.getTypeMask() & WindowInsets.Type.ime()) == 0) {
                         return;
                     }
-                    activeImeAnims.remove(animation);
-                    if (!activeImeAnims.isEmpty()) {
-                        return;
+                    try {
+                        activeImeAnims.remove(animation);
+                        if (!activeImeAnims.isEmpty()) {
+                            return;
+                        }
+                        mainHandler.removeCallbacks(imeAnimWatchdog);
+                        imeAnimating = false;
+                        imeAnimOpening = false;
+                        waitingForAnimTarget = false;
+                        hasAnimTarget = false;
+                        animTargetRaiseCss = 0f;
+                        smoothedOpenVel = 0f;
+                        prevAnimFrameNs = 0L;
+                        imeProgressInFlight = false;
+                        pendingImeProgressRaiseCss = -1f;
+                        if (rootContainer != null) {
+                            WindowInsets rootInsets = rootContainer.getRootWindowInsets();
+                            if (rootInsets != null) {
+                                syncFinalWindowInsetsState(rootInsets);
+                            }
+                        }
+                        if (isImeVisible && currentImeRaiseCss > 80f) {
+                            rememberKeyboardRaiseCss(Math.round(currentImeRaiseCss));
+                        }
+                        lastDispatchedImeRaiseCss = currentImeRaiseCss;
+                        dispatchImeEnd(currentImeRaiseCss, isImeVisible);
+                    } catch (Throwable ignored) {
                     }
-                    mainHandler.removeCallbacks(imeAnimWatchdog);
-                    imeAnimating = false;
-                    imeAnimOpening = false;
-                    waitingForAnimTarget = false;
-                    hasAnimTarget = false;
-                    animTargetRaiseCss = 0f;
-                    smoothedOpenVel = 0f;
-                    prevAnimFrameNs = 0L;
-                    imeProgressInFlight = false;
-                    pendingImeProgressRaiseCss = -1f;
-                    WindowInsets rootInsets = rootContainer.getRootWindowInsets();
-                    if (rootInsets != null) {
-                        syncFinalWindowInsetsState(rootInsets);
-                    }
-                    if (isImeVisible && currentImeRaiseCss > 80f) {
-                        rememberKeyboardRaiseCss(Math.round(currentImeRaiseCss));
-                    }
-                    lastDispatchedImeRaiseCss = currentImeRaiseCss;
-                    dispatchImeEnd(currentImeRaiseCss, isImeVisible);
                 }
             });
         }
@@ -1585,23 +1793,31 @@ public class MainActivity extends Activity {
 
     @SuppressWarnings("deprecation")
     private WindowInsets consumeBottomInsets(WindowInsets insets, int consumedBottomPx) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsets base = consumedBottomPx > 0 ? insets.inset(0, 0, 0, consumedBottomPx) : insets;
-            return new WindowInsets.Builder(base)
-                    .setInsets(WindowInsets.Type.ime(), Insets.NONE)
-                    .build();
+        if (insets == null) {
+            return null;
         }
-        if (consumedBottomPx <= 0) {
+        int safeBottom = Math.max(0, consumedBottomPx);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WindowInsets base = safeBottom > 0 ? insets.inset(0, 0, 0, safeBottom) : insets;
+                return new WindowInsets.Builder(base)
+                        .setInsets(WindowInsets.Type.ime(), Insets.NONE)
+                        .build();
+            }
+            if (safeBottom <= 0) {
+                return insets;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                return insets.inset(0, 0, 0, safeBottom);
+            }
+            return insets.replaceSystemWindowInsets(
+                    insets.getSystemWindowInsetLeft(),
+                    insets.getSystemWindowInsetTop(),
+                    insets.getSystemWindowInsetRight(),
+                    Math.max(0, insets.getSystemWindowInsetBottom() - safeBottom));
+        } catch (Throwable ignored) {
             return insets;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return insets.inset(0, 0, 0, consumedBottomPx);
-        }
-        return insets.replaceSystemWindowInsets(
-                insets.getSystemWindowInsetLeft(),
-                insets.getSystemWindowInsetTop(),
-                insets.getSystemWindowInsetRight(),
-                Math.max(0, insets.getSystemWindowInsetBottom() - consumedBottomPx));
     }
 
     private String formatCssPx(float px) {
@@ -1610,19 +1826,15 @@ public class MainActivity extends Activity {
 
     private void dispatchImePrepare() {
         pendingImeProgressRaiseCss = -1f;
-        if (webView != null) {
-            webView.evaluateJavascript("window.__imeBridge&&window.__imeBridge.prepare();", null);
-        }
+        safeEvaluateJs("window.__imeBridge&&window.__imeBridge.prepare();", null);
     }
 
     private void dispatchImeStart(float targetRaiseCss, long durationMs, boolean opening) {
         pendingImeProgressRaiseCss = -1f;
-        if (webView != null) {
-            webView.evaluateJavascript(
-                    "window.__imeBridge&&window.__imeBridge.start("
-                            + formatCssPx(targetRaiseCss) + "," + durationMs + "," + opening + ");",
-                    null);
-        }
+        safeEvaluateJs(
+                "window.__imeBridge&&window.__imeBridge.start("
+                        + formatCssPx(targetRaiseCss) + "," + durationMs + "," + opening + ");",
+                null);
     }
 
     private void dispatchImeProgress(float raiseCss) {
@@ -1644,7 +1856,7 @@ public class MainActivity extends Activity {
         }
         imeProgressInFlight = true;
         pendingImeProgressRaiseCss = -1f;
-        webView.evaluateJavascript(
+        boolean dispatched = safeEvaluateJs(
                 "window.__imeBridge&&window.__imeBridge.progress(" + formatCssPx(raiseCss) + ");",
                 value -> {
                     imeProgressInFlight = false;
@@ -1656,38 +1868,35 @@ public class MainActivity extends Activity {
                         pendingImeProgressRaiseCss = -1f;
                     }
                 });
+        if (!dispatched) {
+            imeProgressInFlight = false;
+            pendingImeProgressRaiseCss = -1f;
+        }
     }
 
     private void dispatchImeEnd(float finalRaiseCss, boolean visible) {
         imeProgressInFlight = false;
         pendingImeProgressRaiseCss = -1f;
-        if (webView != null) {
-            webView.evaluateJavascript(
-                    "window.__imeBridge&&window.__imeBridge.end("
-                            + formatCssPx(finalRaiseCss) + "," + visible + ");",
-                    null);
-        }
+        safeEvaluateJs(
+                "window.__imeBridge&&window.__imeBridge.end("
+                        + formatCssPx(finalRaiseCss) + "," + visible + ");",
+                null);
     }
 
     private void dispatchImeInstant(float raiseCss, boolean visible) {
         imeProgressInFlight = false;
         pendingImeProgressRaiseCss = -1f;
-        if (webView != null) {
-            String px = formatCssPx(raiseCss);
-            webView.evaluateJavascript(
-                    "window.__imeBridge&&(window.__imeBridge.start(" + px + ",180," + visible
-                            + "),window.__imeBridge.end(" + px + "," + visible + "));",
-                    null);
-        }
+        String px = formatCssPx(raiseCss);
+        safeEvaluateJs(
+                "window.__imeBridge&&(window.__imeBridge.start(" + px + ",180," + visible
+                        + "),window.__imeBridge.end(" + px + "," + visible + "));",
+                null);
     }
 
     private void syncSafeAreaToWeb() {
-        if (webView == null) {
-            return;
-        }
         String js = "document.documentElement.style.setProperty('--safe-top','" + safeTopCss + "px');"
                 + "document.documentElement.style.setProperty('--safe-bottom','" + safeBottomCss + "px');";
-        webView.evaluateJavascript(js, null);
+        safeEvaluateJs(js, null);
     }
 
     private void injectThemeAndDownloadHooks() {
@@ -1723,7 +1932,7 @@ public class MainActivity extends Activity {
                 + "}"
                 + "},true);"
                 + "})();";
-        webView.evaluateJavascript(js, null);
+        safeEvaluateJs(js, null);
     }
 
     private void applySystemBarsTheme(boolean isDark) {
@@ -1820,23 +2029,19 @@ public class MainActivity extends Activity {
             return;
         }
         lastDispatchedSystemFontScale = current;
-        if (webView != null) {
-            webView.evaluateJavascript("window.dispatchEvent(new Event('os-font-scale-change'));", null);
-        }
+        safeEvaluateJs("window.dispatchEvent(new Event('os-font-scale-change'));", null);
     }
 
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
-        if (webView != null) {
-            webView.evaluateJavascript("window.dispatchEvent(new Event('os-theme-change'));", null);
-        }
+        safeEvaluateJs("window.dispatchEvent(new Event('os-theme-change'));", null);
         dispatchSystemFontScaleIfChanged();
     }
 
     @Override
     public void onBackPressed() {
-        if (webView == null) {
+        if (webView == null || isDestroyed()) {
             super.onBackPressed();
             return;
         }
@@ -1851,11 +2056,22 @@ public class MainActivity extends Activity {
                 + "}"
                 + "return false;"
                 + "})()";
-        webView.evaluateJavascript(checkJs, value -> {
+        boolean dispatched = safeEvaluateJs(checkJs, value -> {
             if (!"true".equals(value)) {
-                runOnUiThread(MainActivity.super::onBackPressed);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    try {
+                        MainActivity.super.onBackPressed();
+                    } catch (Throwable ignored) {
+                    }
+                });
             }
         });
+        if (!dispatched && !isFinishing() && !isDestroyed()) {
+            super.onBackPressed();
+        }
     }
 
     @Override
@@ -1971,22 +2187,18 @@ public class MainActivity extends Activity {
         final boolean granted = checkLocationPermission();
         final boolean fineGranted = checkFineLocationPermission();
         final String level = getLocationPermissionLevelInternal();
-        runOnUiThread(() -> {
-            if (webView != null) {
-                webView.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('android-location-permission',{detail:{granted:"
-                                + granted
-                                + ",fineGranted:"
-                                + fineGranted
-                                + ",level:'"
-                                + level
-                                + "',blockedUpgrade:"
-                                + blockedUpgrade
-                                + "}}));",
-                        null
-                );
-            }
-        });
+        runOnUiThread(() -> safeEvaluateJs(
+                "window.dispatchEvent(new CustomEvent('android-location-permission',{detail:{granted:"
+                        + granted
+                        + ",fineGranted:"
+                        + fineGranted
+                        + ",level:'"
+                        + level
+                        + "',blockedUpgrade:"
+                        + blockedUpgrade
+                        + "}}));",
+                null
+        ));
     }
 
     private boolean isSystemLocationEnabled(LocationManager manager) {
@@ -2162,37 +2374,45 @@ public class MainActivity extends Activity {
     }
 
     private void resolveAndDispatchLocation(final int requestId, final Location location, final boolean approximate) {
-        mediaExecutor.execute(() -> {
-            JSONObject payload = new JSONObject();
-            try {
-                payload.put("requestId", requestId);
-                payload.put("ok", true);
-                payload.put("latitude", location.getLatitude());
-                payload.put("longitude", location.getLongitude());
-                if (approximate) {
-                    payload.put("approximate", true);
-                }
-                if (location.hasAccuracy() && location.getAccuracy() > 0) {
-                    payload.put("accuracy", location.getAccuracy());
-                }
-                long rawTs = location.getTime();
-                payload.put("timestamp", rawTs >= 1500000000000L ? rawTs : System.currentTimeMillis());
-
-                Address addr = reverseGeocode(location.getLatitude(), location.getLongitude());
-                if (addr != null) {
-                    if (addr.getCountryName() != null) payload.put("country", addr.getCountryName());
-                    if (addr.getAdminArea() != null) payload.put("province", addr.getAdminArea());
-                    String city = addr.getLocality() != null ? addr.getLocality() : addr.getSubAdminArea();
-                    if (city != null) payload.put("city", city);
-                    if (addr.getSubLocality() != null) payload.put("district", addr.getSubLocality());
-                    if (addr.getMaxAddressLineIndex() >= 0) {
-                        payload.put("address", addr.getAddressLine(0));
+        if (mediaExecutor.isShutdown()) {
+            dispatchLocationError(requestId, "unavailable", "Activity is closing");
+            return;
+        }
+        try {
+            mediaExecutor.execute(() -> {
+                JSONObject payload = new JSONObject();
+                try {
+                    payload.put("requestId", requestId);
+                    payload.put("ok", true);
+                    payload.put("latitude", location.getLatitude());
+                    payload.put("longitude", location.getLongitude());
+                    if (approximate) {
+                        payload.put("approximate", true);
                     }
+                    if (location.hasAccuracy() && location.getAccuracy() > 0) {
+                        payload.put("accuracy", location.getAccuracy());
+                    }
+                    long rawTs = location.getTime();
+                    payload.put("timestamp", rawTs >= 1500000000000L ? rawTs : System.currentTimeMillis());
+
+                    Address addr = reverseGeocode(location.getLatitude(), location.getLongitude());
+                    if (addr != null) {
+                        if (addr.getCountryName() != null) payload.put("country", addr.getCountryName());
+                        if (addr.getAdminArea() != null) payload.put("province", addr.getAdminArea());
+                        String city = addr.getLocality() != null ? addr.getLocality() : addr.getSubAdminArea();
+                        if (city != null) payload.put("city", city);
+                        if (addr.getSubLocality() != null) payload.put("district", addr.getSubLocality());
+                        if (addr.getMaxAddressLineIndex() >= 0) {
+                            payload.put("address", addr.getAddressLine(0));
+                        }
+                    }
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
-            }
-            dispatchLocationJson(payload);
-        });
+                dispatchLocationJson(payload);
+            });
+        } catch (Throwable ignored) {
+            dispatchLocationError(requestId, "unavailable", "Location worker unavailable");
+        }
     }
 
     @SuppressWarnings("deprecation")
@@ -2239,31 +2459,20 @@ public class MainActivity extends Activity {
 
     private void dispatchLocationJson(final JSONObject payload) {
         final String json = payload.toString();
-        runOnUiThread(() -> {
-            if (webView != null) {
-                webView.evaluateJavascript(
-                        "window.dispatchEvent(new CustomEvent('android-location-result',{detail:" + json + "}));",
-                        null
-                );
-            }
-        });
+        runOnUiThread(() -> safeEvaluateJs(
+                "window.dispatchEvent(new CustomEvent('android-location-result',{detail:" + json + "}));",
+                null
+        ));
     }
 
     private void dispatchCustomEventJson(final String eventName, final JSONObject payload) {
         final String json = payload.toString()
                 .replace("\u2028", "\\u2028")
                 .replace("\u2029", "\\u2029");
-        runOnUiThread(() -> {
-            if (webView != null) {
-                try {
-                    webView.evaluateJavascript(
-                            "window.dispatchEvent(new CustomEvent('" + eventName + "',{detail:" + json + "}));",
-                            null
-                    );
-                } catch (Throwable ignored) {
-                }
-            }
-        });
+        runOnUiThread(() -> safeEvaluateJs(
+                "window.dispatchEvent(new CustomEvent('" + eventName + "',{detail:" + json + "}));",
+                null
+        ));
     }
 
     private class AndroidBridge {
@@ -2602,8 +2811,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
                 intent.setData(Uri.fromParts("package", getPackageName(), null));
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                startActivity(intent);
+                tryStartActivity(intent);
             });
         }
 
@@ -3131,7 +3339,7 @@ public class MainActivity extends Activity {
         @SuppressWarnings("deprecation")
         public boolean openSavedExportFolder(String kind, String exportedPath) {
             boolean backup = "backup".equals(kind);
-            if (!backup && !"log".equals(kind)) {
+            if (!backup && !"log".equals(kind) && !"billing".equals(kind)) {
                 return false;
             }
             String relativeDirectory = backup

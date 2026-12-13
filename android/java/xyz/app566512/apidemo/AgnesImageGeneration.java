@@ -39,14 +39,40 @@ final class AgnesImageGeneration {
         this.storage = storage;
     }
 
+    private static void closeQuietly(WebMessagePort port) {
+        if (port == null) {
+            return;
+        }
+        try {
+            port.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
     void connect(WebView view, Uri origin, String requestId) {
-        WebMessagePort[] ports = view.createWebMessageChannel();
-        Request request = new Request(ports[0]);
-        requests.add(request);
-        ports[0].setWebMessageCallback(request, ui);
-        ui.postDelayed(request.expire, 10_000);
-        view.postWebMessage(new WebMessage("chat-demo:image-generation:" + requestId,
-                new WebMessagePort[]{ports[1]}), origin);
+        WebMessagePort[] ports = null;
+        Request request = null;
+        try {
+            ports = view.createWebMessageChannel();
+            if (ports == null || ports.length < 2 || ports[0] == null || ports[1] == null) {
+                return;
+            }
+            request = new Request(ports[0]);
+            requests.add(request);
+            ports[0].setWebMessageCallback(request, ui);
+            ui.postDelayed(request.expire, 10_000);
+            view.postWebMessage(new WebMessage("chat-demo:image-generation:" + requestId,
+                    new WebMessagePort[]{ports[1]}), origin);
+        } catch (Throwable ignored) {
+            if (request != null) {
+                request.cancel();
+            } else if (ports != null && ports.length > 0) {
+                closeQuietly(ports[0]);
+            }
+            if (ports != null && ports.length > 1) {
+                closeQuietly(ports[1]);
+            }
+        }
     }
 
     void shutdown() {
@@ -110,7 +136,7 @@ final class AgnesImageGeneration {
             if (!cancelled) {
                 try {
                     port.postMessage(new WebMessage(response));
-                } catch (IllegalStateException ignored) {
+                } catch (Throwable ignored) {
                     // The page can close while the request is in flight.
                 }
             }
@@ -119,7 +145,7 @@ final class AgnesImageGeneration {
         private void close() {
             ui.removeCallbacks(expire);
             if (requests.remove(this)) {
-                port.close();
+                closeQuietly(port);
             }
         }
 

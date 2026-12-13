@@ -89,7 +89,17 @@ export const Switch = ({
     const unit = TRACK.h / 120
     const pos = posRef.current
     const press = pressRef.current
-    const observer = new ResizeObserver(() => viewRef.current?.invalidate())
+    let prevW = host.offsetWidth
+    let prevH = host.offsetHeight
+    const observer = new ResizeObserver(() => {
+      const nextW = host.offsetWidth
+      const nextH = host.offsetHeight
+      if (nextW > 0 && nextH > 0 && (nextW !== prevW || nextH !== prevH)) {
+        prevW = nextW
+        prevH = nextH
+        viewRef.current?.invalidate()
+      }
+    })
     observer.observe(host)
 
     const spec = (): GlassViewSpec => ({

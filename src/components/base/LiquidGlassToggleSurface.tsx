@@ -50,9 +50,13 @@ export const LiquidGlassToggleSurface = ({
     let width = host.offsetWidth
     let height = host.offsetHeight
     const observer = new ResizeObserver(() => {
-      width = host.offsetWidth
-      height = host.offsetHeight
-      viewRef.current?.invalidate()
+      const nextW = host.offsetWidth
+      const nextH = host.offsetHeight
+      if (nextW > 0 && nextH > 0 && (nextW !== width || nextH !== height)) {
+        width = nextW
+        height = nextH
+        viewRef.current?.invalidate()
+      }
     })
     observer.observe(host)
 

@@ -34,13 +34,17 @@ final class AttachmentMirror {
 
     static synchronized AttachmentMirror get(Context context) {
         if (instance == null) {
-            instance = new AttachmentMirror(context);
+            instance = new AttachmentMirror(context.getApplicationContext());
         }
         return instance;
     }
 
     private AttachmentMirror(Context context) {
-        directory = new File(context.getNoBackupFilesDir(), "attachment-mirror");
+        File baseDir = context.getNoBackupFilesDir();
+        if (baseDir == null) {
+            baseDir = context.getFilesDir();
+        }
+        directory = new File(baseDir, "attachment-mirror");
         partial = new File(directory, "pending");
         partial.delete();
     }

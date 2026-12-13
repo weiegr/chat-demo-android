@@ -208,6 +208,10 @@ export const useModeGlassLens = (trackRef: RefObject<HTMLElement>, count: number
     return () => {
       disposed = true
       stopObserving()
+      if (strip) {
+        strip.width = 0
+        strip.height = 0
+      }
       viewRef.current?.dispose()
       viewRef.current = null
       delete thumb.dataset.glassReady

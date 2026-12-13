@@ -44,31 +44,55 @@ final class ApiKeyStorage {
         this.noBackupDir = noBackupDir;
     }
 
+    private static void closeQuietly(WebMessagePort port) {
+        if (port == null) {
+            return;
+        }
+        try {
+            port.close();
+        } catch (Throwable ignored) {
+            // WebView 或端口可能已在销毁/重建过程中关闭。
+        }
+    }
+
     void connect(WebView view, Uri origin, String requestId) {
-        WebMessagePort[] ports = view.createWebMessageChannel();
-        Runnable close = ports[0]::close;
-        ui.postDelayed(close, 10_000);
-        ports[0].setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
-            @Override
-            public void onMessage(WebMessagePort port, WebMessage message) {
-                ui.removeCallbacks(close);
-                STORAGE.execute(() -> {
-                    String response = handleRequest(message.getData());
-                    ui.post(() -> {
-                        try {
-                            port.postMessage(new WebMessage(response));
-                        } catch (IllegalStateException ignored) {
-                            // The page may have closed while storage was busy.
-                        } finally {
-                            port.close();
-                        }
-                    });
-                });
+        WebMessagePort[] ports = null;
+        try {
+            ports = view.createWebMessageChannel();
+            if (ports == null || ports.length < 2 || ports[0] == null || ports[1] == null) {
+                return;
             }
-        });
-        // The native interface delivers only a port to the app's top-level origin.
-        view.postWebMessage(new WebMessage("chat-demo:api-key-storage:" + requestId,
-                new WebMessagePort[]{ports[1]}), origin);
+            final WebMessagePort localPort = ports[0];
+            Runnable close = () -> closeQuietly(localPort);
+            ui.postDelayed(close, 10_000);
+            localPort.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+                @Override
+                public void onMessage(WebMessagePort port, WebMessage message) {
+                    ui.removeCallbacks(close);
+                    final String payload = message != null ? message.getData() : null;
+                    STORAGE.execute(() -> {
+                        String response = handleRequest(payload);
+                        ui.post(() -> {
+                            try {
+                                port.postMessage(new WebMessage(response));
+                            } catch (Throwable ignored) {
+                                // The page may have closed while storage was busy.
+                            } finally {
+                                closeQuietly(port);
+                            }
+                        });
+                    });
+                }
+            });
+            // The native interface delivers only a port to the app's top-level origin.
+            view.postWebMessage(new WebMessage("chat-demo:api-key-storage:" + requestId,
+                    new WebMessagePort[]{ports[1]}), origin);
+        } catch (Throwable ignored) {
+            if (ports != null) {
+                if (ports.length > 0) closeQuietly(ports[0]);
+                if (ports.length > 1) closeQuietly(ports[1]);
+            }
+        }
     }
 
     private synchronized String handleRequest(String payload) {

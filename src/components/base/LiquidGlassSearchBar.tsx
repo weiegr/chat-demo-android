@@ -134,10 +134,16 @@ const useLiquidGlassCapsule = ({
       canvas.style.height = `${safeH + padTop + padBottom}px`
     }
 
+    let measured = false
     const measureHost = () => {
       const w = host.offsetWidth
       const h = host.offsetHeight || latestRef.current.height
       if (w > 0 && h > 0) {
+        const changed = !measured || sizeRef.current.width !== w || sizeRef.current.height !== h
+        measured = true
+        if (!changed) {
+          return
+        }
         sizeRef.current = { width: w, height: h }
         syncCanvasPlacement(w, h)
         handleRef.current?.invalidate()

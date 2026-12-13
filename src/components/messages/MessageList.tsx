@@ -25,10 +25,7 @@ import type {
   Session,
 } from '../../services/chat/types.js'
 import { closeSearchPanel } from '../search/searchPanelState.js'
-import {
-  readElementTranslateY,
-  subscribeAttachMotion,
-} from '../chatInput/attachMotion.js'
+import { readElementTranslateY, subscribeAttachMotion } from '../chatInput/attachMotion.js'
 import { useMobileSider } from '../sider/mobileSiderState.js'
 import type { SelectMessageVersion } from './BranchSwitcher.js'
 import { AssistantMessage } from './AssistantMessage.js'
@@ -518,9 +515,27 @@ export const MessageList = memo(function MessageList({
     }
   }, [session.id, lastMessageId, readOnly])
 
-  // 移动端进入编辑态时（早于 ChatInput useEffect 拉起软键盘），提前预热 footerSlot 合成层消除首帧冷上传尖峰
+  // 移动端进入编辑态时：
+  // 1) 立即清理滚动容器与内容列残留的 transform/will-change，防止成为 position: fixed .editMask 的包含块导致全屏遮罩缩进两侧闪烁；
+  // 2) 早于 ChatInput useEffect 拉起软键盘前提前预热 footerSlot 合成层消除首帧冷上传尖峰。
   useLayoutEffect(() => {
-    if (!isMobile || !hasNativeImeMotion()) {
+    if (!isMobile) {
+      return
+    }
+    if (editingUserMessage) {
+      const content = contentRef.current
+      if (content) {
+        content.style.removeProperty('transition')
+        content.style.removeProperty('transform')
+        content.style.removeProperty('will-change')
+      }
+      const scroll = scrollRef.current
+      if (scroll) {
+        scroll.style.removeProperty('transform')
+        scroll.style.removeProperty('will-change')
+      }
+    }
+    if (!hasNativeImeMotion()) {
       return
     }
     const footerSlot = footerSlotRef.current
@@ -654,6 +669,7 @@ export const MessageList = memo(function MessageList({
     let closeDeltaScroll = 0
     let currentContentLift = 0
     let cachedGapBelow: number | null = null
+    let scrollLayerBudgetOk = false
     let settleFrame: number | null = null
 
     const getPaddingBottom = () => Number.parseFloat(container.style.paddingBottom) || 0
@@ -687,17 +703,25 @@ export const MessageList = memo(function MessageList({
       }
     }
 
+    const refreshScrollLayerBudget = () => {
+      scrollLayerBudgetOk =
+        !isLowPerfTier() && scroll.scrollHeight <= Math.max(scroll.clientHeight * 2.5, 1800)
+    }
+
     const setContentLift = (lift: number) => {
-      const safeLift = lift > 0.05 ? lift : 0
+      // 编辑态下禁止给 scroll 施加 transform/will-change，避免把内部 position: fixed 的 .editMask 截断进滚动区
+      const safeLift = !editingUserMessageRef.current && lift > 0.05 ? lift : 0
       currentContentLift = safeLift
       if (safeLift > 0) {
-        if (!isLowPerfTier()) {
+        if (scrollLayerBudgetOk) {
           scroll.style.willChange = 'transform'
+        } else {
+          scroll.style.removeProperty('will-change')
         }
         scroll.style.transform = `translate3d(0, ${(-safeLift).toFixed(2)}px, 0)`
       } else {
         scroll.style.removeProperty('transform')
-        if (mode === 'idle') {
+        if (mode === 'idle' || editingUserMessageRef.current) {
           scroll.style.removeProperty('will-change')
         }
       }
@@ -761,6 +785,7 @@ export const MessageList = memo(function MessageList({
       resetContainerScroll()
       imeTransitioningRef.current = true
       mode = 'opening'
+      refreshScrollLayerBudget()
       // 编辑态下保留正在编辑的气泡在原位，不对滚动层施加跟随抬升。
       openSticky = !editingUserMessageRef.current && stickyRef.current
       if (openSticky) {
@@ -781,6 +806,7 @@ export const MessageList = memo(function MessageList({
       imeTransitioningRef.current = true
       cachedGapBelow = null
       imeCachedGapBelowRef.current = null
+      refreshScrollLayerBudget()
       closeSticky = !editingUserMessageRef.current && stickyRef.current
       const settledPx = getPaddingBottom()
       if (settledPx > 0.5) {
@@ -984,11 +1010,7 @@ export const MessageList = memo(function MessageList({
       syncScrollButtonTransform()
     }
 
-    const settleScrollButtonTo = (
-      targetOffset: number,
-      durationMs: number,
-      easing: string
-    ) => {
+    const settleScrollButtonTo = (targetOffset: number, durationMs: number, easing: string) => {
       const btn = scrollButtonRef.current
       const startBtnOffset = attachButtonOffsetRef.current
       if (!btn || Math.abs(targetOffset - startBtnOffset) <= 0.5) {
@@ -1026,15 +1048,25 @@ export const MessageList = memo(function MessageList({
       durationMs: number,
       easing: string
     ) => {
+      if (editingUserMessageRef.current) {
+        content.style.removeProperty('transition')
+        content.style.removeProperty('transform')
+        content.style.removeProperty('will-change')
+        return
+      }
       if (Math.abs(targetLift - startLift) > 0.5) {
         content.style.transition = 'none'
         content.style.willChange = 'transform'
         content.style.transform =
-          startLift > 0.05 ? `translate3d(0, ${(-startLift).toFixed(2)}px, 0)` : 'translate3d(0, 0, 0)'
+          startLift > 0.05
+            ? `translate3d(0, ${(-startLift).toFixed(2)}px, 0)`
+            : 'translate3d(0, 0, 0)'
         void content.offsetHeight
         content.style.transition = `transform ${durationMs}ms ${easing}`
         content.style.transform =
-          targetLift > 0.05 ? `translate3d(0, ${(-targetLift).toFixed(2)}px, 0)` : 'translate3d(0, 0, 0)'
+          targetLift > 0.05
+            ? `translate3d(0, ${(-targetLift).toFixed(2)}px, 0)`
+            : 'translate3d(0, 0, 0)'
       } else if (targetLift > 0.5) {
         content.style.removeProperty('transition')
         content.style.willChange = 'transform'
@@ -1048,6 +1080,11 @@ export const MessageList = memo(function MessageList({
 
     const unsubscribe = subscribeAttachMotion((event) => {
       if (event.phase === 'prewarm') {
+        // 编辑态下消息列表不动；若给 .column 设 will-change: transform，会立刻把后代 position: fixed 的 .editMask
+        // 截断进 .column（左右各缩进 20px），导致按下「+」瞬间屏幕两侧闪出亮灰竖条。
+        if (editingUserMessageRef.current) {
+          return
+        }
         content.style.willChange = 'transform'
         clearPrewarm()
         prewarmTimer = window.setTimeout(() => {
@@ -1155,17 +1192,19 @@ export const MessageList = memo(function MessageList({
         return
       }
       if (event.phase === 'from-ime-progress') {
-        const gap = imeCachedGapBelowRef.current ?? computeScrollGapBelow(scroll, content)
-        const finalAttachLift = fromImeSticky ? Math.max(0, fromImeHeight - gap) : 0
-        const initialOuterLift =
-          fromImeSticky && imeTransitioningRef.current ? Math.max(0, event.startShift - gap) : 0
-        const outerLift =
-          fromImeSticky && imeTransitioningRef.current ? Math.max(0, event.shift - gap) : 0
-        const desiredTotalLift =
-          initialOuterLift + (finalAttachLift - initialOuterLift) * event.progress
-        const contentLift = desiredTotalLift - outerLift
-        content.style.transform =
-          Math.abs(contentLift) > 0.05 ? `translate3d(0, ${(-contentLift).toFixed(2)}px, 0)` : ''
+        if (!editingUserMessageRef.current) {
+          const gap = imeCachedGapBelowRef.current ?? computeScrollGapBelow(scroll, content)
+          const finalAttachLift = fromImeSticky ? Math.max(0, fromImeHeight - gap) : 0
+          const initialOuterLift =
+            fromImeSticky && imeTransitioningRef.current ? Math.max(0, event.startShift - gap) : 0
+          const outerLift =
+            fromImeSticky && imeTransitioningRef.current ? Math.max(0, event.shift - gap) : 0
+          const desiredTotalLift =
+            initialOuterLift + (finalAttachLift - initialOuterLift) * event.progress
+          const contentLift = desiredTotalLift - outerLift
+          content.style.transform =
+            Math.abs(contentLift) > 0.05 ? `translate3d(0, ${(-contentLift).toFixed(2)}px, 0)` : ''
+        }
         if (fromImeHoldBtn > 0.5) {
           attachButtonOffsetRef.current = -fromImeHoldBtn * event.progress
           syncScrollButtonTransform()
@@ -1195,13 +1234,15 @@ export const MessageList = memo(function MessageList({
       if (event.phase === 'to-ime-hold') {
         clearPrewarm()
         clearBtnSettleRaf()
-        if (!toImeFromFloating) {
+        if (editingUserMessageRef.current) {
+          toImeHoldContent = 0
+        } else if (!toImeFromFloating) {
           toImeHoldContent = Math.max(0, toImePrevScrollTop - scroll.scrollTop)
         }
         toImeHoldBtn = event.height
         scrollTopRef.current = scroll.scrollTop
         syncTopFrostScrolled(scroll)
-        if (toImeHoldContent > 0.5) {
+        if (!editingUserMessageRef.current && toImeHoldContent > 0.5) {
           content.style.transition = 'none'
           content.style.willChange = 'transform'
           content.style.transform = `translate3d(0, ${(-toImeHoldContent).toFixed(2)}px, 0)`
@@ -1220,16 +1261,20 @@ export const MessageList = memo(function MessageList({
         return
       }
       if (event.phase === 'to-ime-progress') {
-        const gap = imeCachedGapBelowRef.current ?? 0
-        const outerLift =
-          toImeSticky && imeTransitioningRef.current ? Math.max(0, event.shift - gap) : 0
-        const finalOuterLift =
-          toImeSticky && imeTransitioningRef.current ? Math.max(0, event.targetShift - gap) : 0
-        const desiredTotalLift =
-          toImeHoldContent + (finalOuterLift - toImeHoldContent) * event.progress
-        const contentOffset = desiredTotalLift - outerLift
-        content.style.transform =
-          Math.abs(contentOffset) > 0.05 ? `translate3d(0, ${(-contentOffset).toFixed(2)}px, 0)` : ''
+        if (!editingUserMessageRef.current) {
+          const gap = imeCachedGapBelowRef.current ?? 0
+          const outerLift =
+            toImeSticky && imeTransitioningRef.current ? Math.max(0, event.shift - gap) : 0
+          const finalOuterLift =
+            toImeSticky && imeTransitioningRef.current ? Math.max(0, event.targetShift - gap) : 0
+          const desiredTotalLift =
+            toImeHoldContent + (finalOuterLift - toImeHoldContent) * event.progress
+          const contentOffset = desiredTotalLift - outerLift
+          content.style.transform =
+            Math.abs(contentOffset) > 0.05
+              ? `translate3d(0, ${(-contentOffset).toFixed(2)}px, 0)`
+              : ''
+        }
         if (toImeHoldBtn > 0.5) {
           attachButtonOffsetRef.current = -toImeHoldBtn * (1 - event.progress)
           syncScrollButtonTransform()
@@ -1237,7 +1282,7 @@ export const MessageList = memo(function MessageList({
         return
       }
       if (event.phase === 'to-ime-settle') {
-        if (toImeHoldContent > 0.5) {
+        if (!editingUserMessageRef.current && toImeHoldContent > 0.5) {
           void content.offsetHeight
           content.style.willChange = 'transform'
           content.style.transition = `transform ${event.durationMs}ms ${event.easing}`
@@ -1279,87 +1324,87 @@ export const MessageList = memo(function MessageList({
       <ThinkStuckContext.Provider value={reportThinkStuck}>
         <ThinkTransitionContext.Provider value={beginThinkTransition}>
           <div ref={isMobile ? containerRef : scrollRef} className={styles.container}>
-          <div
-            className={styles.scrollArea}
-            data-editing={editingUserMessage ? 'true' : undefined}
-          >
             <div
-              ref={topFrostRef}
-              className={clsx(styles.topFrost, editingUserMessage && styles.topFrostHidden)}
-              data-read-only={readOnly ? 'true' : undefined}
-              aria-hidden="true"
-            />
-            <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
+              className={styles.scrollArea}
+              data-editing={editingUserMessage ? 'true' : undefined}
+            >
               <div
-                ref={contentRef}
-                className={styles.column}
-                data-inset-header={readOnly ? undefined : 'true'}
-                data-busy={streaming ? 'true' : undefined}
-              >
-                {editingUserMessage ? (
-                  <div data-open="true" className={styles.editMask} onClick={cancelUserEdit} />
-                ) : null}
-                {startIndex > 0 ? (
-                  <div className={styles.windowTopSpacer} aria-hidden="true" />
-                ) : null}
-                {visibleSlice.map((message, index) => {
-                  const absoluteIndex = startIndex + index
-                  return message.role === 'user' ? (
-                    <UserMessage
-                      key={message.id}
-                      sessionId={session.id}
-                      message={message}
-                      retryUploadId={uploadRetryId}
-                      showParseErrorDetail={session.mode === 'rp'}
-                      isFirst={absoluteIndex === 0}
-                      readOnly={readOnly}
-                      versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                      onSelectVersion={selectVersion}
-                    />
-                  ) : absoluteIndex === lastIndex ? (
-                    <LiveAssistantMessage
-                      key={message.id}
-                      sessionId={session.id}
-                      message={message}
-                      isLast
-                      streaming={streaming}
-                      readOnly={readOnly}
-                      versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                      onSelectVersion={selectVersion}
-                    />
-                  ) : (
-                    <AssistantMessage
-                      key={message.id}
-                      sessionId={session.id}
-                      message={message}
-                      isLast={false}
-                      streaming={false}
-                      readOnly={readOnly}
-                      versions={versions.get(message.id) ?? EMPTY_VERSIONS}
-                      onSelectVersion={selectVersion}
-                    />
-                  )
-                })}
+                ref={topFrostRef}
+                className={clsx(styles.topFrost, editingUserMessage && styles.topFrostHidden)}
+                data-read-only={readOnly ? 'true' : undefined}
+                aria-hidden="true"
+              />
+              <div ref={isMobile ? scrollRef : undefined} className={styles.scroll}>
+                <div
+                  ref={contentRef}
+                  className={styles.column}
+                  data-inset-header={readOnly ? undefined : 'true'}
+                  data-busy={streaming ? 'true' : undefined}
+                >
+                  {editingUserMessage ? (
+                    <div data-open="true" className={styles.editMask} onClick={cancelUserEdit} />
+                  ) : null}
+                  {startIndex > 0 ? (
+                    <div className={styles.windowTopSpacer} aria-hidden="true" />
+                  ) : null}
+                  {visibleSlice.map((message, index) => {
+                    const absoluteIndex = startIndex + index
+                    return message.role === 'user' ? (
+                      <UserMessage
+                        key={message.id}
+                        sessionId={session.id}
+                        message={message}
+                        retryUploadId={uploadRetryId}
+                        showParseErrorDetail={session.mode === 'rp'}
+                        isFirst={absoluteIndex === 0}
+                        readOnly={readOnly}
+                        versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                        onSelectVersion={selectVersion}
+                      />
+                    ) : absoluteIndex === lastIndex ? (
+                      <LiveAssistantMessage
+                        key={message.id}
+                        sessionId={session.id}
+                        message={message}
+                        isLast
+                        streaming={streaming}
+                        readOnly={readOnly}
+                        versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                        onSelectVersion={selectVersion}
+                      />
+                    ) : (
+                      <AssistantMessage
+                        key={message.id}
+                        sessionId={session.id}
+                        message={message}
+                        isLast={false}
+                        streaming={false}
+                        readOnly={readOnly}
+                        versions={versions.get(message.id) ?? EMPTY_VERSIONS}
+                        onSelectVersion={selectVersion}
+                      />
+                    )
+                  })}
+                </div>
               </div>
+              {isMobile && showScrollButton && !editingUserMessage ? (
+                <button
+                  ref={scrollButtonRef}
+                  type="button"
+                  className={styles.scrollBottomButton}
+                  aria-label="Scroll to bottom"
+                  onClick={jumpToBottom}
+                >
+                  <IconChevronDownOutline14 />
+                </button>
+              ) : null}
             </div>
-            {isMobile && showScrollButton && !editingUserMessage ? (
-              <button
-                ref={scrollButtonRef}
-                type="button"
-                className={styles.scrollBottomButton}
-                aria-label="Scroll to bottom"
-                onClick={jumpToBottom}
-              >
-                <IconChevronDownOutline14 />
-              </button>
+            {footer ? (
+              <div ref={footerSlotRef} className={styles.footerSlot}>
+                {footer}
+              </div>
             ) : null}
           </div>
-          {footer ? (
-            <div ref={footerSlotRef} className={styles.footerSlot}>
-              {footer}
-            </div>
-          ) : null}
-        </div>
         </ThinkTransitionContext.Provider>
       </ThinkStuckContext.Provider>
     </ScrollToBottomContext.Provider>

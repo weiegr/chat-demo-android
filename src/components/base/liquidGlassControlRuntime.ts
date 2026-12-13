@@ -442,6 +442,10 @@ type View = {
   u: UniformState
   devW: number
   devH: number
+  texW: number
+  texH: number
+  texAllocatedW: number
+  texAllocatedH: number
   dpr: number
   dirty: boolean
   visible: boolean
@@ -623,9 +627,17 @@ float shape(vec2 lp) {
   return body;
 }
 
+float safePow(float x, float y) {
+  return x > 1e-6 ? pow(x, y) : 0.0;
+}
+
+vec3 safePow3(vec3 v, float y) {
+  return vec3(safePow(v.x, y), safePow(v.y, y), safePow(v.z, y));
+}
+
 float heightAt(vec2 lp) {
-  float t = pow(clamp(-shape(lp) / uBevel, 0.0, 1.0), 0.7142857142857143);
-  return sqrt(1.0 - (1.0 - t) * (1.0 - t));
+  float t = safePow(clamp(-shape(lp) / uBevel, 0.0, 1.0), 0.7142857142857143);
+  return sqrt(max(1.0 - (1.0 - t) * (1.0 - t), 0.0));
 }
 
 vec3 sampleBack(vec2 uv, float lodLevel) {
@@ -653,9 +665,10 @@ void main() {
   normal = normalize( vec3( - vec2( heightAt( local + vec2( 1.25, 0.0 ) ) - h, heightAt( local + vec2( 0.0, 1.25 ) ) - h ) / 1.25 * 42.0, 1.0 ) );
   depth = clamp( ( 1.0 - h ), 0.0, 1.0 );
   edge = smoothstep( ( uBevel * 0.35 ), 0.0, ( - dist ) );
-  sdfDir = normalize( vec2( shape( local + vec2( 1.25, 0.0 ) ) - dist, shape( local + vec2( 0.0, 1.25 ) ) - dist ) + 1e-6 );
+  vec2 sdfSlope = vec2( shape( local + vec2( 1.25, 0.0 ) ) - dist, shape( local + vec2( 0.0, 1.25 ) ) - dist );
+  sdfDir = dot( sdfSlope, sdfSlope ) > 1e-12 ? normalize( sdfSlope ) : vec2( 0.0 );
 
-  refr = ( - ( ( sdfDir * vec2( uRefract ) ) * vec2( pow( edge, 1.6 ) ) ) );
+  refr = ( - ( ( sdfDir * vec2( uRefract ) ) * vec2( safePow( edge, 1.6 ) ) ) );
   origin = ( uCenter + uShift );
   magnified = ( local * vec2( ( 1.0 / ( ( uMag * h ) + 1.0 ) ) ) );
   disp = ( uDisp * 0.35 );
@@ -679,7 +692,7 @@ void main() {
     atR = ( ( ( origin + magnified ) + ( refr * vec2( ( disp + 1.0 ) ) ) ) * vec2( uUnit ) );
     uvR = clamp( vec2( ( atR.x / uSize.x ), ( 1.0 - ( atR.y / uSize.y ) ) ), vec2( 0.0005, 0.0005 ), vec2( 0.9995, 0.9995 ) );
     stR = uvR;
-    lod = max( ( mix( uBlurC, uBlurE, pow( edge, 1.3 ) ) + uBlurShift ), 0.0 );
+    lod = max( ( mix( uBlurC, uBlurE, safePow( edge, 1.3 ) ) + uBlurShift ), 0.0 );
     texelR = textureLod( uBack, stR, lod );
     uvGreen = uvG;
     stG = uvGreen;
@@ -696,17 +709,18 @@ void main() {
   }
 
   nx = ( ( local.x - uBodyX ) / uHalf.x );
-  glass = ( glass * pow( clamp( ( vec3( 1.0 ) - ( vec3( 1.0, 1.0, 0.72 ) * vec3( ( ( ( ( smoothstep( 0.75, -0.05, ( local.y / uHalf.y ) ) * ( ( nx * -0.12 ) + 1.0 ) ) * uTopRefl ) * 0.6 ) + 0.02 ) ) ) ), vec3( 0.0 ), vec3( 1.0 ) ), vec3( 0.45454545454545453 ) ) );
+  glass = ( glass * safePow3( clamp( ( vec3( 1.0 ) - ( vec3( 1.0, 1.0, 0.72 ) * vec3( ( ( ( ( smoothstep( 0.75, -0.05, ( local.y / uHalf.y ) ) * ( ( nx * -0.12 ) + 1.0 ) ) * uTopRefl ) * 0.6 ) + 0.02 ) ) ) ), vec3( 0.0 ), vec3( 1.0 ) ), 0.45454545454545453 ) );
 
-  glass = mix( glass, mix( uFrostCenter, uFrostEdge, pow( depth, 1.6 ) ), uFrost );
+  glass = mix( glass, mix( uFrostCenter, uFrostEdge, safePow( depth, 1.6 ) ), uFrost );
 
   up = clamp( ( - sdfDir.y ), 0.0, 1.0 );
   left = clamp( ( - sdfDir.x ), 0.0, 1.0 );
   right = clamp( sdfDir.x, 0.0, 1.0 );
   down = clamp( sdfDir.y, 0.0, 1.0 );
-  glass = ( glass * vec3( pow( clamp( ( 1.0 - ( ( ( smoothstep( ( uBevel * -0.19 ), ( uBevel * -0.024 ), dist ) * ( ( ( up + ( left * 0.6 ) ) + ( right * 0.3 ) ) + ( down * 0.15 ) ) ) * uInner ) * 2.2 ) ), 0.0, 1.0 ), 0.45454545454545453 ) ) );
-  glass = ( glass * vec3( pow( clamp( ( 1.0 - ( ( ( smoothstep( ( uBevel * -0.73 ), ( uBevel * -0.13 ), dist ) * left ) * uInner ) * 2.0 ) ), 0.0, 1.0 ), 0.45454545454545453 ) ) );
-  glass = ( glass * vec3( pow( clamp( ( 1.0 - ( ( ( exp( ( - pow( ( ( dist + ( uBevel * 0.45 ) ) / ( uBevel * 0.26 ) ), 2.0 ) ) ) * ( ( ( ( right * 0.9 ) + ( up * 0.5 ) ) + ( left * 0.4 ) ) + ( down * 0.3 ) ) ) * uInner ) * 1.5 ) ), 0.0, 1.0 ), 0.45454545454545453 ) ) );
+  glass = ( glass * vec3( safePow( clamp( ( 1.0 - ( ( ( smoothstep( ( uBevel * -0.19 ), ( uBevel * -0.024 ), dist ) * ( ( ( up + ( left * 0.6 ) ) + ( right * 0.3 ) ) + ( down * 0.15 ) ) ) * uInner ) * 2.2 ) ), 0.0, 1.0 ), 0.45454545454545453 ) ) );
+  glass = ( glass * vec3( safePow( clamp( ( 1.0 - ( ( ( smoothstep( ( uBevel * -0.73 ), ( uBevel * -0.13 ), dist ) * left ) * uInner ) * 2.0 ) ), 0.0, 1.0 ), 0.45454545454545453 ) ) );
+  float innerBand = ( dist + ( uBevel * 0.45 ) ) / ( uBevel * 0.26 );
+  glass = ( glass * vec3( safePow( clamp( ( 1.0 - ( ( ( exp( -( innerBand * innerBand ) ) * ( ( ( ( right * 0.9 ) + ( up * 0.5 ) ) + ( left * 0.4 ) ) + ( down * 0.3 ) ) ) * uInner ) * 1.5 ) ), 0.0, 1.0 ), 0.45454545454545453 ) ) );
 
   lightCos = dot( sdfDir, uLightDir );
   facing = clamp( lightCos, 0.0, 1.0 );
@@ -715,7 +729,10 @@ void main() {
   lean = ( uLightMix * 0.4 );
   rimCol = mix( rimCol, vec3( 0.12, 0.6, 1.2 ), ( mix( left, away, lean ) * 0.85 ) );
   rimW = max( ( uDevicePx * 1.1 ), 1.0 );
-  glass = ( glass + ( rimCol * vec3( ( ( ( smoothstep( ( rimW * 1.6 ), 0.0, abs( ( dist + ( rimW * 1.8 ) ) ) ) * mix( ( ( ( ( pow( right, 2.0 ) * exp( ( - pow( ( local.y / 30.0 ), 2.0 ) ) ) ) * 0.9 ) + ( pow( down, 2.0 ) * 0.2 ) ) + ( pow( left, 2.0 ) * 0.55 ) ), ( ( pow( facing, 2.0 ) * 0.9 ) + ( pow( away, 2.0 ) * 0.55 ) ), lean ) ) * uRim ) + ( ( pow( clamp( ( 1.0 - normal.z ), 0.0, 1.0 ), 6.0 ) * mix( right, facing, lean ) ) * 0.02 ) ) ) ) );
+  float rimY = local.y / 30.0;
+  float nz = clamp( ( 1.0 - normal.z ), 0.0, 1.0 );
+  float nz2 = nz * nz;
+  glass = ( glass + ( rimCol * vec3( ( ( ( smoothstep( ( rimW * 1.6 ), 0.0, abs( ( dist + ( rimW * 1.8 ) ) ) ) * mix( ( ( ( ( ( right * right ) * exp( -( rimY * rimY ) ) ) * 0.9 ) + ( ( down * down ) * 0.2 ) ) + ( ( left * left ) * 0.55 ) ), ( ( ( facing * facing ) * 0.9 ) + ( ( away * away ) * 0.55 ) ), lean ) ) * uRim ) + ( ( ( nz2 * nz2 * nz2 ) * mix( right, facing, lean ) ) * 0.02 ) ) ) ) );
 
   glass = ( glass + ( vec3( 1.0, 0.92, 0.86 ) * vec3( ( ( smoothstep( 0.72, 0.98, depth ) * down ) * uCaustic ) ) ) );
 
@@ -732,7 +749,7 @@ void main() {
 
   shNear = shape( local - vec2( 0.0, uShOff ) );
   shFar = shape( local - vec2( 0.0, uShOff * 1.6 ) );
-  keep = pow( clamp( ( 1.0 - ( ( clamp( ( ( ( ( ( 1.0 - smoothstep( -6.0, uShSoft, shNear ) ) * uShOp ) + ( ( 1.0 - smoothstep( -10.0, ( uShSoft * 1.5 ), shFar ) ) * uShOp ) ) * ( ( smoothstep( -0.1, 0.9, ( local.y / uHalf.y ) ) * 0.92 ) + 0.08 ) ) * mix( smoothstep( -4.0, 14.0, dist ), 1.0, uShadowFlush ) ), 0.0, 0.85 ) * smoothstep( 0.0, 14.0, min( min( px.x, px.y ), min( ( uSize.x - px.x ), ( uSize.y - px.y ) ) ) ) ) * uLensOn ) ), 0.0, 1.0 ), 0.45454545454545453 );
+  keep = safePow( clamp( ( 1.0 - ( ( clamp( ( ( ( ( ( 1.0 - smoothstep( -6.0, uShSoft, shNear ) ) * uShOp ) + ( ( 1.0 - smoothstep( -10.0, ( uShSoft * 1.5 ), shFar ) ) * uShOp ) ) * ( ( smoothstep( -0.1, 0.9, ( local.y / uHalf.y ) ) * 0.92 ) + 0.08 ) ) * mix( smoothstep( -4.0, 14.0, dist ), 1.0, uShadowFlush ) ), 0.0, 0.85 ) * smoothstep( 0.0, 14.0, min( min( px.x, px.y ), min( ( uSize.x - px.x ), ( uSize.y - px.y ) ) ) ) ) * uLensOn ) ), 0.0, 1.0 ), 0.45454545454545453 );
 
   vec4 outsideCol = uHideOutsideBase > 0.5
     ? vec4( 0.0, 0.0, 0.0, 1.0 - keep )
@@ -778,6 +795,15 @@ export type GlassControlRuntime = {
   createView: (canvas: HTMLCanvasElement, spec: () => GlassViewSpec) => Promise<GlassViewHandle>
 }
 
+function toPow2Size(size: number, maxDim: number): number {
+  const clamped = Math.max(32, Math.min(Math.ceil(size), maxDim))
+  let p = 32
+  while (p < clamped && p < maxDim) {
+    p <<= 1
+  }
+  return Math.min(p, maxDim)
+}
+
 async function createRuntime(): Promise<GlassControlRuntime> {
   const glCanvas = document.createElement('canvas')
   const glContext = glCanvas.getContext('webgl2', {
@@ -791,6 +817,10 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     throw new Error('WebGL2 is not available')
   }
   const gl: WebGL2RenderingContext = glContext
+  const hwMaxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 1024
+  const hwMaxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || 2048
+  const maxTexDim = Math.max(64, Math.min(hwMaxTex, 1024))
+  const maxRenderDim = Math.max(64, Math.min(hwMaxTex, hwMaxRb, 2048))
 
   let glW = 0
   let glH = 0
@@ -799,6 +829,8 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   ) as Record<UniformName, number>
   let block = new Float32Array(0)
   let alive = false
+  let contextLostCount = 0
+  let permanentLoss = false
 
   function setUp(): boolean {
     const compile = (type: number, src: string): WebGLShader | null => {
@@ -814,6 +846,15 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     const fs = compile(gl.FRAGMENT_SHADER, FRAGMENT)
     const program = gl.createProgram()
     if (!vs || !fs || !program) {
+      if (vs) {
+        gl.deleteShader(vs)
+      }
+      if (fs) {
+        gl.deleteShader(fs)
+      }
+      if (program) {
+        gl.deleteProgram(program)
+      }
       return false
     }
     gl.attachShader(program, vs)
@@ -821,7 +862,10 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     gl.bindAttribLocation(program, 0, 'aPos')
     gl.bindAttribLocation(program, 1, 'aUv')
     gl.linkProgram(program)
+    gl.deleteShader(vs)
+    gl.deleteShader(fs)
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.deleteProgram(program)
       if (gl.isContextLost()) {
         return false
       }
@@ -884,9 +928,13 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     throw new Error('Failed to initialize liquid glass WebGL2 runtime')
   }
 
-  function upload(tex: WebGLTexture | null, layer: HTMLCanvasElement): WebGLTexture | null {
+  function upload(v: View): WebGLTexture | null {
+    if (!alive || gl.isContextLost() || v.texW <= 0 || v.texH <= 0) {
+      return v.bgTex
+    }
     gl.activeTexture(gl.TEXTURE0)
-    let target = tex
+    let target = v.bgTex
+    let needAllocate = !target || v.texAllocatedW !== v.texW || v.texAllocatedH !== v.texH
     if (!target) {
       target = gl.createTexture()
       if (!target) {
@@ -897,10 +945,18 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR)
+      needAllocate = true
     } else {
       gl.bindTexture(gl.TEXTURE_2D, target)
     }
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, layer)
+    // 统一使用 2 的幂纹理尺寸，尺寸未变时用 texSubImage2D 原地覆盖，规避部分移动 GPU 驱动的 NPOT mipmap 与显存碎片问题。
+    if (needAllocate) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, v.bgCanvas)
+      v.texAllocatedW = v.texW
+      v.texAllocatedH = v.texH
+    } else {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, v.bgCanvas)
+    }
     gl.generateMipmap(gl.TEXTURE_2D)
     return target
   }
@@ -910,23 +966,39 @@ async function createRuntime(): Promise<GlassControlRuntime> {
 
   let raf = 0
   const wake = () => {
-    if (views.size && !raf) {
+    if (views.size && !raf && !permanentLoss) {
       raf = requestAnimationFrame(tick)
     }
   }
 
   glCanvas.addEventListener('webglcontextlost', (e) => {
-    e.preventDefault()
     alive = false
+    contextLostCount += 1
+    if (contextLostCount <= 3) {
+      e.preventDefault()
+    } else {
+      permanentLoss = true
+    }
   })
   glCanvas.addEventListener('webglcontextrestored', () => {
+    if (permanentLoss) {
+      return
+    }
     for (const v of views) {
       v.bgTex = null
+      v.texAllocatedW = 0
+      v.texAllocatedH = 0
       v.dirty = true
     }
     glW = glCanvas.width
     glH = glCanvas.height
-    alive = setUp()
+    try {
+      alive = setUp()
+    } catch {
+      alive = false
+      permanentLoss = true
+      return
+    }
     wake()
   })
 
@@ -959,18 +1031,24 @@ async function createRuntime(): Promise<GlassControlRuntime> {
 
   function resizeLayers(v: View, spec: GlassViewSpec): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
-    const devW = Math.max(2, Math.round(spec.width * dpr))
-    const devH = Math.max(2, Math.round(spec.height * dpr))
-    if (devW === v.devW && devH === v.devH && dpr === v.dpr) {
+    const safeW = Number.isFinite(spec.width) && spec.width > 0 ? spec.width : 1
+    const safeH = Number.isFinite(spec.height) && spec.height > 0 ? spec.height : 1
+    const devW = Math.max(2, Math.min(Math.round(safeW * dpr), maxRenderDim))
+    const devH = Math.max(2, Math.min(Math.round(safeH * dpr), maxRenderDim))
+    const texW = toPow2Size(devW, maxTexDim)
+    const texH = toPow2Size(devH, maxTexDim)
+    if (devW === v.devW && devH === v.devH && texW === v.texW && texH === v.texH && dpr === v.dpr) {
       return
     }
     v.devW = devW
     v.devH = devH
+    v.texW = texW
+    v.texH = texH
     v.dpr = dpr
     v.canvas.width = devW
     v.canvas.height = devH
-    v.bgCanvas.width = devW
-    v.bgCanvas.height = devH
+    v.bgCanvas.width = texW
+    v.bgCanvas.height = texH
   }
 
   const pointer = { x: 0, y: 0, active: false, moved: false, mix: 0 }
@@ -1195,12 +1273,14 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   }
 
   function present(v: View): void {
-    if (!alive || !v.bgTex) {
+    if (!alive || !v.bgTex || gl.isContextLost() || v.devW <= 0 || v.devH <= 0) {
       return
     }
-    if (glW < v.devW || glH < v.devH) {
-      glW = glCanvas.width = Math.max(glW, v.devW)
-      glH = glCanvas.height = Math.max(glH, v.devH)
+    const targetW = Math.min(Math.max(glW, v.devW), maxRenderDim)
+    const targetH = Math.min(Math.max(glH, v.devH), maxRenderDim)
+    if (glW < targetW || glH < targetH) {
+      glW = glCanvas.width = targetW
+      glH = glCanvas.height = targetH
     }
     gl.viewport(0, glH - v.devH, v.devW, v.devH)
     gl.activeTexture(gl.TEXTURE0)
@@ -1246,8 +1326,12 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     block.set(u.light, at.uLight)
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, block)
     gl.drawArrays(gl.TRIANGLES, 0, 6)
-    v.ctx.clearRect(0, 0, v.devW, v.devH)
-    v.ctx.drawImage(glCanvas, 0, 0, v.devW, v.devH, 0, 0, v.devW, v.devH)
+    try {
+      v.ctx.clearRect(0, 0, v.devW, v.devH)
+      v.ctx.drawImage(glCanvas, 0, 0, v.devW, v.devH, 0, 0, v.devW, v.devH)
+    } catch {
+      // 上下文切换或画布失效时跳过本帧拷贝，避免未捕获异常中断动画循环
+    }
   }
 
   function render(v: View, refresh: boolean, refreshSurface: boolean): void {
@@ -1255,26 +1339,29 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     resizeLayers(v, spec)
     const theme = themeOf(v.canvas)
     const tokens = glassTokens[theme]
+    const safeSpecW = Number.isFinite(spec.width) && spec.width > 0 ? spec.width : 1
+    const safeSpecH = Number.isFinite(spec.height) && spec.height > 0 ? spec.height : 1
 
-    if (alive && (refresh || !v.bgTex)) {
+    if (alive && !gl.isContextLost() && (refresh || !v.bgTex)) {
       const bg = v.bgCanvas.getContext('2d')
       if (!bg) {
         return
       }
       bg.setTransform(1, 0, 0, 1, 0, 0)
-      bg.clearRect(0, 0, v.devW, v.devH)
-      bg.setTransform(v.dpr, 0, 0, v.dpr, 0, 0)
+      bg.clearRect(0, 0, v.texW, v.texH)
+      bg.setTransform(v.texW / safeSpecW, 0, 0, v.texH / safeSpecH, 0, 0)
       spec.paintBackdrop(bg, tokens, theme)
-      v.bgTex = upload(v.bgTex, v.bgCanvas)
+      v.bgTex = upload(v)
     }
 
     const lens = spec.lens(theme)
     const u = v.u
+    const texScale = Math.sqrt((v.texW * v.texH) / Math.max(v.devW * v.devH, 1))
     u.size[0] = v.devW
     u.size[1] = v.devH
     u.unit = spec.unit * v.dpr
-    u.devicePx = 1 / (spec.unit * v.dpr)
-    u.blurShift = Math.log2(Math.max((spec.unit * v.dpr) / SHADER_DPR_REF, 1e-3))
+    u.devicePx = 1 / Math.max(spec.unit * v.dpr, 1e-4)
+    u.blurShift = Math.log2(Math.max((spec.unit * v.dpr * texScale) / SHADER_DPR_REF, 1e-3))
     u.center[0] = lens.x
     u.center[1] = lens.y
     u.half[0] = Math.max(lens.hx, 0.5)
@@ -1395,6 +1482,10 @@ async function createRuntime(): Promise<GlassControlRuntime> {
         u: createUniforms(),
         devW: 0,
         devH: 0,
+        texW: 0,
+        texH: 0,
+        texAllocatedW: 0,
+        texAllocatedH: 0,
         dpr: 0,
         dirty: true,
         visible: true,
@@ -1419,7 +1510,19 @@ async function createRuntime(): Promise<GlassControlRuntime> {
           views.delete(view)
           io.unobserve(canvas)
           if (view.bgTex) {
-            gl.deleteTexture(view.bgTex)
+            if (!gl.isContextLost()) {
+              gl.deleteTexture(view.bgTex)
+            }
+            view.bgTex = null
+          }
+          view.texAllocatedW = 0
+          view.texAllocatedH = 0
+          view.bgCanvas.width = 0
+          view.bgCanvas.height = 0
+          if (views.size === 0 && raf) {
+            cancelAnimationFrame(raf)
+            raf = 0
+            last = 0
           }
         },
       }

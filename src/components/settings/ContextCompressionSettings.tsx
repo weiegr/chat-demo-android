@@ -53,8 +53,11 @@ const GlassTrack = ({ fraction }: { fraction: number }) => {
     let stretch = 0
     let width = host.clientWidth
     const observer = new ResizeObserver(() => {
-      width = host.clientWidth
-      view.current?.invalidate()
+      const nextWidth = host.clientWidth
+      if (nextWidth > 0 && nextWidth !== width) {
+        width = nextWidth
+        view.current?.invalidate()
+      }
     })
     observer.observe(host)
     const spec = (): GlassViewSpec => ({
