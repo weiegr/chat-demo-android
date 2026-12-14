@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Abyss</string>
+    <string name="generation_channel">Reply generation</string>
+    <string name="generation_progress">Generating a reply…</string>
 </resources>

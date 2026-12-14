@@ -17,6 +17,7 @@ import {
   toAppGuideOverview,
 } from '../appGuide.js'
 import { parseUtilityCommand, utilityCommandError } from './utilityCommands.js'
+import { withGenerationService } from './generationService.js'
 import { fetchAccountBalance, formatBalanceSummary, isBalanceQuery } from '../api/balance.js'
 import { ApiError, streamMessage } from '../api/client.js'
 import { parseImageCommand, requestsCloudImage } from '../image/planGeneration.js'
@@ -938,6 +939,10 @@ export const bindChatPersistence = () => {
   const onVisibilityChange = () => {
     if (document.visibilityState === 'hidden') {
       save()
+    } else {
+      for (const flush of streamFlushes.values()) {
+        flush()
+      }
     }
   }
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -3157,17 +3162,28 @@ const settleGenerationError = (reply: AssistantMessage, error: unknown) =>
       : { kind: 'protocol', message: error instanceof Error ? error.message : String(error) }
   )
 
+// 在页面仍可见时申请前台服务。Live 切到后台会静音并中断当前回复，沿用原有生命周期。
+const streamReply = (
+  sessionId: string,
+  initial: AssistantMessage,
+  request: Request,
+  controller = new AbortController()
+) => {
+  const generate = () => runReply(sessionId, initial, request, controller)
+  return request.live ? generate() : withGenerationService(generate)
+}
+
 /**
  * 请求并消费流：先补齐附件的 serverId，再发请求；流式增量按动画帧刷新内存，完成、失败或停止后落盘。
  * 补传失败时回复记为 upload 错误，可重试。
  * 文件 ID 失效时优先补传。有明确定位且无法恢复的历史附件可在本次请求中省略一次。
  * 服务端返回客户端 tool_use（如请求真实位置）时执行本地工具，并将 tool_result 回传继续流式生成。
  */
-const streamReply = async (
+const runReply = async (
   sessionId: string,
   initial: AssistantMessage,
   request: Request,
-  controller = new AbortController()
+  controller: AbortController
 ) => {
   if (!getSession(sessionId)?.title) {
     titleRequests.add(controller)
@@ -3271,6 +3287,8 @@ const streamReply = async (
   const bypassSearch = bypassOnly && !request.prefix && !pixelCommand && reply.search
   let prepared: PreparedRequest = request
   const STREAM_FLUSH_INTERVAL_MS = 50
+  const BACKGROUND_SAVE_INTERVAL_MS = 15_000
+  let lastBackgroundSave = performance.now()
   let frame = 0
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   let lastFlushAt = 0
@@ -3412,7 +3430,10 @@ const streamReply = async (
       claimUploadCharge(controller.signal, file.id, file.serverId)
     }
   }
-  streamFlushes.set(sessionId, flush)
+  streamFlushes.set(sessionId, () => {
+    flush()
+    lastBackgroundSave = lastFlushAt
+  })
   if (writingLength) {
     flush()
   }
@@ -4152,7 +4173,13 @@ const streamReply = async (
               }
             }
             if (document.visibilityState === 'hidden') {
-              flush()
+              // 后台无须逐个增量重绘。仅在收到新数据时定期存盘，避免进程被回收丢掉整段回复。
+              if (performance.now() - lastBackgroundSave >= BACKGROUND_SAVE_INTERVAL_MS) {
+                flush()
+                lastBackgroundSave = lastFlushAt
+                commitDraftReplies(sessionId)
+                persist(sessionId)
+              }
             } else {
               scheduleFlush()
             }
@@ -4519,7 +4546,10 @@ const streamReply = async (
       }
       noteMemoryActivity(sessionId, false)
     }
-    persist(sessionId)
+    const saved = persist(sessionId)
+    if (!request.live) {
+      await saved
+    }
   }
   return reply
 }

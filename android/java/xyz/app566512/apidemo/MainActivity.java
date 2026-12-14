@@ -167,6 +167,7 @@ public class MainActivity extends Activity {
 
     private FrameLayout rootContainer;
     private WebView webView;
+    private final Object generationOwner = new Object();
     private ApiKeyStorage apiKeyStorage;
     private AgnesImageGeneration agnesImageGeneration;
     private SensorManager sensorManager;
@@ -443,6 +444,12 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                super.onPageStarted(view, url, favicon);
+                GenerationService.setActive(MainActivity.this, generationOwner, false);
+            }
+
+            @Override
             public void onPageFinished(WebView view, String url) {
                 super.onPageFinished(view, url);
                 injectThemeAndDownloadHooks();
@@ -457,6 +464,7 @@ public class MainActivity extends Activity {
                 stopTiltSensor();
                 mainHandler.removeCallbacksAndMessages(null);
                 if (view == webView) {
+                    GenerationService.setActive(MainActivity.this, generationOwner, false);
                     destroyWebViewSafely(view);
                     webView = null;
                 } else {
@@ -926,6 +934,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        GenerationService.setActive(this, generationOwner, false);
         tiltSensorRequested = false;
         stopTiltSensor();
         if (cancelActiveLocation != null) {
@@ -2476,6 +2485,15 @@ public class MainActivity extends Activity {
     }
 
     private class AndroidBridge {
+        @JavascriptInterface
+        public void setGenerating(boolean active) {
+            mainHandler.post(() -> {
+                if (webView != null && !isDestroyed() && !isFinishing()) {
+                    GenerationService.setActive(MainActivity.this, generationOwner, active);
+                }
+            });
+        }
+
         /** 会话镜像：IndexedDB 被系统清理后，启动时用它回灌。 */
         @JavascriptInterface
         public String mirrorBeginFile(String id, String type, long size) {

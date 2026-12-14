@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="generation_channel">回复生成</string>
+    <string name="generation_progress">正在生成回复…</string>
+</resources>
