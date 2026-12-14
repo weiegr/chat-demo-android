@@ -226,6 +226,8 @@ export type RpCompactionResult = {
 export type AssistantMessage = MessageBranch & {
   id: string
   role: 'assistant'
+  /** 用户手动保存的正文版本，原回复和实际账单留在原分支。 */
+  edited?: boolean
   createdAt: number
   /** 未记录模型时为 null，续写使用当前默认模型。 */
   model: ChatModel | null

@@ -376,6 +376,7 @@ const message: Read<ChatMessage> = (value) => {
   return {
     id: count(item.id),
     parent_id: nullable(count)(item.parent_id),
+    ...(role === 'ASSISTANT' && item.api_demo_edited === true && { api_demo_edited: true }),
     ...(item.api_demo_inherited === true && { api_demo_inherited: true }),
     role,
     status: oneOf(

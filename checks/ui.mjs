@@ -9,6 +9,11 @@ const { unzipSync, zipSync, strToU8, strFromU8 } = createRequire(path.resolve('p
 )
 const en = process.argv.includes('--en')
 const timing = process.argv.includes('--time')
+const documents = process.argv.includes('--documents')
+const editReplies = process.argv.includes('--edit-reply')
+let uploads = 0
+let ocrCalls = 0
+const bodies = []
 const [input, output] = process.argv.slice(2).filter((arg) => !arg.startsWith('--'))
 const dist = path.resolve(input || 'dist')
 const out = path.resolve(output || 'tmp/billing-ui/' + (en ? 'en' : timing ? 'time' : 'zh'))
@@ -106,8 +111,15 @@ await context.route('**/*', async (route) => {
     if (req.method() === 'OPTIONS') {
       return route.fulfill({ status: 204, headers: cors })
     }
+    if (documents && url.pathname === '/anthropic/v1/files') {
+      return route.fulfill({ headers: cors, json: { id: 'file-' + ++uploads, page_count: 1 } })
+    }
+    if (documents && url.pathname === '/v1/tools/ocr') {
+      return route.fulfill({ headers: cors, json: { pages: [{ text: 'private-ocr-' + ++ocrCalls }] } })
+    }
     if (url.pathname === '/anthropic/v1/messages') {
       const params = req.postDataJSON()
+      if (documents || editReplies) bodies.push(params)
       calls.push(params.model)
       return route.fulfill({
         status: 200,
@@ -262,7 +274,132 @@ const checkReply = async (band, amount) => {
 }
 try {
   await page.goto(host + '/', { waitUntil: 'networkidle' })
-  if (timing) {
+  if (editReplies) {
+    const { checkReplyEdit, replyFixture } = await import('./replyEdit.mjs')
+    reply = (req, n) => replyFixture(frames, req.model, n)
+    await checkReplyEdit({ page, btn, exact, send, dbSessions, shot, bodies })
+  } else if (process.argv.includes('--recovery')) {
+    await page.evaluate(async () => {
+      const now = Date.now()
+      // Earlier recovery APK wrote both stores without updating the current sidebar.
+      const db = await new Promise((resolve, reject) => {
+        const req = indexedDB.open('chat-demo')
+        req.onsuccess = () => resolve(req.result)
+        req.onerror = () => reject(req.error)
+      })
+      const tx = db.transaction(['sessions', 'sessionSummaries'], 'readwrite')
+      const old = { id: 'old', title: '先前已找回', createdAt: now, updatedAt: now }
+      tx.objectStore('sessions').add({ ...old, messages: [] })
+      tx.objectStore('sessionSummaries').add({ ...old, fileIds: [] })
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve
+        tx.onabort = reject
+      })
+      db.close()
+      const rows = ['找回甲', '找回乙', '忽略丙'].map((title, i) => ({
+        id: 'mirror' + i, title, createdAt: now, updatedAt: now - i,
+        messages: [{ id: 'u' + i, role: 'user', content: '正文' + i, files: [], createdAt: now }],
+      }))
+      window.AndroidHost = {
+        mirrorPutSession: () => true,
+        mirrorListIds: () => JSON.stringify(rows),
+        mirrorGetSession: id => JSON.stringify(rows.find(s => s.id === id)),
+      }
+    })
+    await btn('打开边栏').first().click()
+    await btn('设置').first().click()
+    await btn('调试').first().click()
+    await btn('扫描可找回的会话').click()
+    for (const title of ['找回甲', '找回乙']) {
+      await page.locator('label').filter({ hasText: title }).locator('input').check()
+    }
+    await btn('找回所选（2）· 不覆盖').click()
+    await page.getByText(/已找回 2 个/).first().waitFor()
+    assert.equal((await dbSessions()).length, 3)
+    await btn('返回').last().click()
+    await page.waitForTimeout(400)
+    await page.keyboard.press('Escape')
+    await page.waitForTimeout(500)
+    await exact('先前已找回').first().waitFor()
+    await exact('找回甲').first().waitFor()
+    await exact('找回乙').first().waitFor()
+    assert.equal(await exact('忽略丙').count(), 0)
+    await shot('sidebar')
+    await exact('找回甲').first().click()
+    await exact('正文0').first().waitFor()
+    await page.reload({ waitUntil: 'networkidle' })
+    await btn('打开边栏').first().click()
+    await exact('找回乙').first().click()
+    await exact('正文1').first().waitFor()
+    log('PASS: recovered sessions visible immediately and after reload')
+  } else if (process.argv.includes('--append')) {
+    const { checkHistoryImport } = await import('./historyImport.mjs')
+    await checkHistoryImport({ page, btn, exact, dbSessions, shot, zipSync, strToU8, host })
+  } else if (documents) {
+    reply = (req, n) => frames(req.model, 'received-' + n)
+    const attach = (n, offset) => page.locator('input[type=file][accept*=".pdf"]').first().setInputFiles(
+      Array.from({ length: n }, (_, i) => ({
+        name: 'private-file-' + (offset + i) + '.pdf',
+        mimeType: 'application/pdf', buffer: Buffer.from('%PDF-test-' + (offset + i)),
+      }))
+    )
+    const count = (body) => body.messages.flatMap(m => m.content).filter(b => b.type === 'document').length
+    const single = process.argv.includes('--single-turn')
+    if (single) {
+      await attach(25, 0)
+    } else {
+      await attach(20, 0)
+      await send('private-question-1')
+      await exact('received-1').first().waitFor()
+      assert.equal(count(bodies[0]), 20)
+      assert.equal(ocrCalls, 0)
+      await attach(5, 20)
+    }
+    await send('private-question-2')
+    await page.getByRole('dialog').getByText(/5 份文档/).waitFor()
+    assert.equal(ocrCalls, 0)
+    await btn('确定').click()
+    await exact(single ? 'received-1' : 'received-2').first().waitFor()
+    await send('private-question-3')
+    await exact(single ? 'received-2' : 'received-3').first().waitFor()
+    assert.equal(uploads, 25)
+    assert.equal(ocrCalls, 5)
+    for (const body of bodies.slice(single ? 0 : 1)) {
+      assert.equal(count(body), 20)
+      assert.equal(JSON.stringify(body).match(/private-ocr-/g)?.length, 5)
+    }
+    const [session] = await dbSessions()
+    assert.equal(session.messages.flatMap(m => m.files ?? []).filter(f => f.ocrText).length, 5)
+    await attach(1, 25)
+    await send('private-question-cancel')
+    await page.getByRole('dialog').getByText(/1 份文档/).waitFor()
+    await btn('取消').click()
+    await page.getByText(/已取消发送/).first().waitFor()
+    assert.equal(ocrCalls, 5)
+    assert.equal(bodies.length, single ? 2 : 3)
+    // Delete only a synthetic list index in this isolated, offline browser context.
+    await page.evaluate(async (id) => {
+      const db = await new Promise(resolve => {
+        const request = indexedDB.open('chat-demo')
+        request.onsuccess = () => resolve(request.result)
+      })
+      const tx = db.transaction('sessionSummaries', 'readwrite')
+      tx.objectStore('sessionSummaries').delete(id)
+      await new Promise(resolve => { tx.oncomplete = resolve })
+      db.close()
+    }, session.id)
+    await page.reload({ waitUntil: 'networkidle' })
+    const raw = await page.evaluate(() => localStorage.getItem('chat-demo:diagnostics'))
+    assert.ok(!raw.includes(session.id) && !raw.includes('private-') && !raw.includes('fake-local-only'))
+    const lines = raw.trim().split('\n').map(JSON.parse)
+    assert.equal(lines.findLast(e => e.event === 'session_inventory').missingIndex, 1)
+    const tag = lines.find(e => e.event === 'session_saved').sessionTag
+    assert.equal(typeof tag, 'number')
+    assert.equal(lines.find(e => e.event === 'session_mismatch').sessionTag, tag)
+    assert.equal(lines.find(e => e.event === 'document_limit').documents, 25)
+    assert.equal(lines.find(e => e.event === 'document_ready').converted, 5)
+    log('PASS:', single ? '25' : '20+5', 'documents, approval, cancellation, OCR cache, follow-up, missing index and redacted logs')
+  } else if (timing) {
     assert.equal(
       await page.evaluate(() => Intl.DateTimeFormat().resolvedOptions().timeZone),
       'America/Los_Angeles'
@@ -544,8 +681,8 @@ try {
         buffer: Buffer.from(zipSync(archive, { level: 0 })),
       })
       await page
-        .getByRole('dialog', { name: '导入并覆盖本地数据？' })
-        .getByRole('button', { name: '确认导入' })
+        .getByRole('dialog', { name: '导入全量快照？' })
+        .getByRole('button', { name: '覆盖导入' })
         .click()
       await exact(
         ok ? '已恢复全量快照（1 个会话）' : '全量快照不完整或已损坏，请重新导出。'

@@ -136,6 +136,7 @@ export const createConfig = ({
       meta: { 'application-version': version },
     }),
     new rspack.DefinePlugin({
+      __RECOVERY__: JSON.stringify(process.env.RECOVERY === '1'),
       __API_ORIGIN__: JSON.stringify(apiOrigin),
       __SINGLE_FILE__: singleFile,
       // 3.0.0 起正式版默认包含全部功能；仅在需要临时关闭 Beta 功能时显式传 BETA=0

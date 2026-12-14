@@ -84,6 +84,8 @@ const readErrorResponse = async (
 
 export const request = async (url: string, init: RequestInit): Promise<Response> => {
   const started = performance.now()
+  const action = url.endsWith('/files') ? 'upload' : url.endsWith('/messages') ? 'chat'
+    : url.endsWith('/ocr') ? 'ocr' : 'other'
   let response: Response
   try {
     response = await fetch(url, init)
@@ -91,11 +93,11 @@ export const request = async (url: string, init: RequestInit): Promise<Response>
     if (init.signal?.aborted) {
       throw error
     }
-    recordDiagnostic('api_network_error', 0, performance.now() - started)
+    recordDiagnostic('api_network_error', 0, performance.now() - started, { action })
     throw new ApiError('network', error instanceof Error ? error.message : String(error))
   }
   if (!response.ok) {
-    recordDiagnostic('api_http_error', response.status, performance.now() - started)
+    recordDiagnostic('api_http_error', response.status, performance.now() - started, { action })
     throw await readErrorResponse(response)
   }
   return response

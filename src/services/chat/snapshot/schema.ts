@@ -395,6 +395,7 @@ const assistantMessage = shape(
   },
   {
     ...branch,
+    edited: boolean,
     thinking: boolean,
     search: boolean,
     latestReminder: string,
@@ -488,6 +489,7 @@ export const snapshot32Session = (session: Session): Session => {
       return legacy
     }
     // 3.2 的助手消息白名单里没有 RP 压缩记录，留着会被整包拒绝。
+    delete legacy.edited
     delete legacy.billing
     delete legacy.inheritedBilling
     delete legacy.archivedContext

@@ -60,7 +60,7 @@ const APP_GUIDE_OVERVIEW: AppGuideOverviewCategory[] = [
       { title: '阅读链接', summary: '读取消息里的网页内容', entryId: 'read-link' },
       { title: '精准长度', summary: '按指定长度生成并核验写作正文', entryId: 'writing-length' },
       {
-        title: '重新生成与分支',
+        title: '编辑回复、重新生成与分支',
         summary: '同一问题保留多个回答并切换',
         entryId: 'branch',
       },
@@ -609,11 +609,11 @@ const ENTRIES: AppGuideEntry[] = [
   },
   {
     id: 'branch',
-    title: '分支与重新生成',
+    title: '编辑回复、重新生成与分支',
     summary:
-      '同一个提问可以重新生成多个回答，用左右箭头切换；也可以编辑提问后重新发送，保留旧版本。',
-    steps: '回答下方的重新生成按钮和版本箭头',
-    keywords: ['重新生成', '分支', '版本', '切换回答', '编辑消息', 'regenerate', 'branch'],
+      '同一问题可以重新生成多个回答，也可以编辑提问后重发。点回答下方的铅笔可直接编辑 AI 回复，保存为新版本，不调用模型。之后对话只使用改后的正文，不带原回复的思考和工具记录。切回原版本可查看原回复及后续对话。',
+    steps: '回答下方的编辑回复、重新生成按钮和版本箭头',
+    keywords: ['重新生成', '分支', '版本', '切换回答', '编辑消息', '编辑回复', '修改回答', 'regenerate', 'branch'],
   },
   {
     id: 'chat-search',

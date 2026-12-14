@@ -1,3 +1,5 @@
+import { RecoveryPanel } from './RecoveryPanel.js'
+declare const __RECOVERY__: boolean
 import clsx from 'clsx'
 import { useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
@@ -7,6 +9,7 @@ import {
   saveNativeDiagnosticLog,
   type ExportRecord,
 } from '../../services/chat/backup.js'
+import { recordInventory } from '../../services/chat/db.js'
 import { readWebDiagnosticLog, recordDiagnostic } from '../../services/diagnostics.js'
 import { Button } from '../base/Button.js'
 import { IconDownloadOutline16 } from '../base/icons.js'
@@ -26,8 +29,9 @@ export const DebugSettingsPage = () => {
   const exportLog = async () => {
     setBusy(true)
     setFailed(false)
-    recordDiagnostic('log_export')
     try {
+      await Promise.race([recordInventory('export'), new Promise((resolve) => setTimeout(resolve, 1500))])
+      recordDiagnostic('log_export')
       const time = new Date().toISOString().slice(0, 19).replace(/:/g, '-')
       const name = `abyss-log-${time}.jsonl`
       const result = await (saveNativeDiagnosticLog(name) ??
@@ -56,7 +60,11 @@ export const DebugSettingsPage = () => {
   if (isMobile) {
     return (
       <div className={clsx(styles.content, styles.mobileDataContent)}>
-        <div className={styles.mobileActionGroup}>
+        {__RECOVERY__ ? <RecoveryPanel /> : null}
+        <div className={clsx(styles.mobileActionGroup, __RECOVERY__ && styles.mobileGroup)}>
+          {__RECOVERY__ ? (
+            <div className={styles.mobileGroupTitle}>{t('settingsDebugLogLabel')}</div>
+          ) : null}
           <MobileActionCard
             dataSettingId="debugLog"
             label={t('settingsDebugExport')}
@@ -78,23 +86,26 @@ export const DebugSettingsPage = () => {
 
   return (
     <div className={styles.desktopSubScroll}>
-      <div data-setting-id="debugLog" className={clsx(styles.cell, styles.row)}>
-        <div className={styles.text}>
-          <span className={styles.label}>{t('settingsDebugLogLabel')}</span>
-          <div className={styles.description}>{t('settingsDebugLogDescription')}</div>
+      {__RECOVERY__ ? <RecoveryPanel /> : null}
+      <div className={styles.desktopGroup}>
+        <div data-setting-id="debugLog" className={clsx(styles.cell, styles.row)}>
+          <div className={styles.text}>
+            <span className={styles.label}>{t('settingsDebugLogLabel')}</span>
+            <div className={styles.description}>{t('settingsDebugLogDescription')}</div>
+          </div>
+          <Button
+            variant="outlined"
+            size="m"
+            className={styles.cellButton}
+            disabled={busy}
+            onClick={() => void exportLog()}
+          >
+            <IconDownloadOutline16 />
+            {t('settingsDebugExport')}
+          </Button>
         </div>
-        <Button
-          variant="outlined"
-          size="m"
-          className={styles.cellButton}
-          disabled={busy}
-          onClick={() => void exportLog()}
-        >
-          <IconDownloadOutline16 />
-          {t('settingsDebugExport')}
-        </Button>
+        <ExportDetails kind="log" path={exportPath} status={statusText} error={errorText} />
       </div>
-      <ExportDetails kind="log" path={exportPath} status={statusText} error={errorText} />
     </div>
   )
 }

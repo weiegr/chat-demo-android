@@ -39,6 +39,7 @@ import {
   openExportFolder,
   parseArchiveDownloadUrl,
   type ExportRecord,
+  type HistoryImportMode,
   type HistoryImportProgress,
   type HistoryUrlImportProgress,
 } from '../../services/chat/backup.js'
@@ -3373,7 +3374,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       </Modal>
       <AccountImagePickerControls picker={avatarPicker} />
       <AccountImagePickerControls picker={coverPicker} />
-      <ImportConfirm historyImport={historyImport} />
+      <ImportConfirm historyImport={historyImport} disabled={historyBusy} />
       <ImportConfirm historyImport={snapshot} snapshot disabled={historyBusy} />
       <UrlImportDialog urlImport={historyUrlImport} />
       <DeleteAllConfirm historyDelete={historyDelete} />
@@ -4119,7 +4120,47 @@ const VideoSettings = () => {
   )
 }
 
-/** 覆盖导入的二次确认，叠在设置弹窗上 */
+/** 文件和链接共用同一组明确标注写入方式的按钮。 */
+const ImportActions = ({
+  disabled,
+  onImport,
+}: {
+  disabled: boolean
+  onImport: (mode: HistoryImportMode) => Promise<void>
+}) => {
+  const t = useTranslate()
+  return (
+    <>
+      <Button
+        variant="dangerOutlined"
+        size="m"
+        disabled={disabled}
+        onClick={() => void onImport('replace')}
+      >
+        {t('historyImportConfirm')}
+      </Button>
+      <Button size="m" disabled={disabled} onClick={() => void onImport('append')}>
+        {t('historyImportAppend')}
+      </Button>
+    </>
+  )
+}
+
+const importStorageError = (error: unknown) =>
+  error instanceof DOMException && error.name === 'QuotaExceededError'
+    ? ('historyStorageFull' as const)
+    : undefined
+
+const importSuccess = (mode: HistoryImportMode, count: number): TranslationMessage => {
+  if (mode === 'append') {
+    if (!count) {
+      return { key: 'historyNothingAdded' }
+    }
+    return { key: count === 1 ? 'historyAddedOne' : 'historyAdded', params: { count } }
+  }
+  return { key: count === 1 ? 'historyImportedOne' : 'historyImported', params: { count } }
+}
+
 const ImportConfirm = ({
   historyImport,
   snapshot = false,
@@ -4146,14 +4187,7 @@ const ImportConfirm = ({
           <Button variant="outlined" size="m" autoFocus={!isMobile} onClick={historyImport.cancel}>
             {t('cancel')}
           </Button>
-          <Button
-            variant="dangerOutlined"
-            size="m"
-            disabled={!historyImport.file || disabled}
-            onClick={() => void historyImport.confirm()}
-          >
-            {t('historyImportConfirm')}
-          </Button>
+          <ImportActions disabled={!historyImport.file || disabled} onImport={historyImport.confirm} />
         </>
       }
     >
@@ -4161,6 +4195,7 @@ const ImportConfirm = ({
         {snapshot
           ? t('snapshotImportConfirmDescription', { fileName: historyImport.file?.name ?? '' })
           : t('historyImportConfirmDescription')}
+        <div className={styles.appendHint}>{t('historyAppendDescription')}</div>
       </div>
     </Modal>
   )
@@ -4565,13 +4600,13 @@ const useHistoryImportState = create(() => ({
   status: null as Status,
 }))
 
-/** 选文件后先提示覆盖；确认后才检查文件并执行导入，实时汇报读取与保存进度。 */
+/** 选文件后先选择导入方式；确认后才检查文件并执行导入，实时汇报读取与保存进度。 */
 const useHistoryImport = () => {
   const [file, setFile] = useState<File | null>(null)
   const busy = useHistoryImportState((state) => state.busy)
   const status = useHistoryImportState((state) => state.status)
 
-  const confirm = async () => {
+  const confirm = async (mode: HistoryImportMode) => {
     if (!file || useHistoryImportState.getState().busy) {
       return
     }
@@ -4607,17 +4642,15 @@ const useHistoryImport = () => {
           lastEmitAt = performance.now()
         }
         useHistoryImportState.setState({ status: formatFileImportStatus(progress) })
-      })
-      useHistoryImportState.setState({
-        status: { key: count === 1 ? 'historyImportedOne' : 'historyImported', params: { count } },
-      })
+      }, mode)
+      useHistoryImportState.setState({ status: importSuccess(mode, count) })
     } catch (error) {
       useHistoryImportState.setState({
         status: {
-          key:
-            error instanceof BackupError && error.key === 'snapshotOfficialRequired'
+          key: importStorageError(error) ??
+            (error instanceof BackupError && error.key === 'snapshotOfficialRequired'
               ? error.key
-              : 'historyImportFailed',
+              : 'historyImportFailed'),
           error: true,
         },
       })
@@ -4629,7 +4662,7 @@ const useHistoryImport = () => {
   return { file, busy, status, select: setFile, cancel: () => setFile(null), confirm }
 }
 
-/** 导入 = 覆盖：用选中文件替换本地全部会话与附件；导入进度与结果展示在卡片/标题下方。 */
+/** 导入进度与结果展示在卡片/标题下方。 */
 const ImportHistory = ({
   historyImport,
   disabled,
@@ -4743,7 +4776,7 @@ const ImportHistory = ({
   )
 }
 
-/** 通过粘贴 DeepSeek 历史导出下载链接直接下载并覆盖导入 */
+/** 通过粘贴 DeepSeek 历史导出下载链接直接下载并导入 */
 const useHistoryUrlImport = () => {
   const [open, setOpen] = useState(false)
   const [url, setUrl] = useState('')
@@ -4764,7 +4797,7 @@ const useHistoryUrlImport = () => {
     setOpen(false)
   }
 
-  const submit = async () => {
+  const submit = async (mode: HistoryImportMode) => {
     if (importing.current) {
       return
     }
@@ -4786,16 +4819,10 @@ const useHistoryUrlImport = () => {
         if (!controller.signal.aborted) {
           setProgress(nextProgress)
         }
-      })
+      }, mode)
       setOpen(false)
       setUrl('')
-      showToast(
-        {
-          key: count === 1 ? 'historyImportedOne' : 'historyImported',
-          params: { count },
-        },
-        { placement: 'center' }
-      )
+      showToast(importSuccess(mode, count), { placement: 'center' })
     } catch (error) {
       if (controller.signal.aborted) {
         return
@@ -4803,7 +4830,7 @@ const useHistoryUrlImport = () => {
       if (error instanceof BackupError) {
         showToast({ key: error.key, params: error.params }, { placement: 'center' })
       } else {
-        showToast({ key: 'historyUrlDownloadFailed' }, { placement: 'center' })
+        showToast({ key: importStorageError(error) ?? 'historyUrlDownloadFailed' }, { placement: 'center' })
       }
     } finally {
       if (abortRef.current === controller) {
@@ -4872,9 +4899,9 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
   const sheetPresence = usePresence(urlImport.open && isMobile, 280)
   const modalPresence = usePresence(urlImport.open && !isMobile, 220)
   const { progress } = urlImport
-  const confirmLabel =
+  const progressLabel =
     progress === null
-      ? t('confirm')
+      ? null
       : 'percent' in progress
         ? t('historyUrlImporting', { percent: progress.percent })
         : t('historyUrlDownloaded', { size: formatSize(progress.downloadedBytes) })
@@ -4891,13 +4918,17 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
       disabled={urlImport.busy}
       value={urlImport.url}
       onChange={(event) => urlImport.setUrl(event.target.value)}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter' && !event.shiftKey) {
-          event.preventDefault()
-          void urlImport.submit()
-        }
-      }}
     />
+  )
+  const actions = progressLabel ? (
+    <div role="status">{progressLabel}</div>
+  ) : (
+    <ImportActions disabled={!urlImport.open} onImport={urlImport.submit} />
+  )
+  const hint = (
+    <div className={styles.appendHint}>
+      {t('historyImportConfirmDescription')} {t('historyAppendDescription')}
+    </div>
   )
 
   if (isMobile) {
@@ -4914,14 +4945,8 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
         onClose={urlImport.closeModal}
       >
         <div className={styles.urlStage}>{inputNode}</div>
-        <button
-          type="button"
-          className={styles.ttsSheetConfirm}
-          disabled={urlImport.busy}
-          onClick={() => void urlImport.submit()}
-        >
-          {confirmLabel}
-        </button>
+        {hint}
+        <div className={styles.urlActions}>{actions}</div>
       </Modal>
     )
   }
@@ -4941,18 +4966,12 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
           <Button variant="outlined" size="m" onClick={urlImport.closeModal}>
             {t('cancel')}
           </Button>
-          <Button
-            variant="primary"
-            size="m"
-            disabled={urlImport.busy || !urlImport.open}
-            onClick={() => void urlImport.submit()}
-          >
-            {confirmLabel}
-          </Button>
+          {actions}
         </>
       }
     >
       {inputNode}
+      {hint}
     </Modal>
   )
 }
@@ -5087,7 +5106,7 @@ const useSnapshotActions = () => {
     }
   }, [])
 
-  const confirm = async () => {
+  const confirm = async (mode: HistoryImportMode) => {
     if (!file || !available || useSnapshotState.getState().busy) {
       return
     }
@@ -5096,11 +5115,15 @@ const useSnapshotActions = () => {
     useSnapshotState.setState({ busy: true, importStatus: { key: 'snapshotImporting' } })
     try {
       const { importSnapshot } = await import('../../services/chat/snapshot/service.js')
-      const count = await importSnapshot(target, reportSnapshotProgress('importStatus'))
-      useSnapshotState.setState({ importStatus: { key: 'snapshotImported', params: { count } } })
+      const count = await importSnapshot(target, reportSnapshotProgress('importStatus'), mode)
+      useSnapshotState.setState({
+        importStatus: mode === 'append'
+          ? importSuccess(mode, count)
+          : { key: 'snapshotImported', params: { count } },
+      })
     } catch (error) {
       useSnapshotState.setState({
-        importStatus: snapshotErrorStatus(error, 'snapshotImportFailed'),
+        importStatus: snapshotErrorStatus(error, importStorageError(error) ?? 'snapshotImportFailed'),
       })
     } finally {
       useSnapshotState.setState({ busy: false })

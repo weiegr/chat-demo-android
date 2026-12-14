@@ -376,6 +376,7 @@ export const toSessionFile = (
           ? userFragments(message, exportOriginal)
           : [...assistantFragments(message), ...(generatedImages?.fragments ?? [])],
       ...(message.role === 'assistant' && {
+        ...(message.edited && { api_demo_edited: true }),
         api_demo_rp_summary: message.rpSummary,
         api_demo_rp_compaction: message.rpCompaction,
         api_demo_rp_next_compaction: message.rpNextCompaction,

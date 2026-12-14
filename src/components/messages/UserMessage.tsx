@@ -74,7 +74,10 @@ export const UserMessage = memo(function UserMessage({
 }) {
   const isEditing = useUserEdit(
     (state) =>
-      !readOnly && state.active?.sessionId === sessionId && state.active.messageId === message.id
+      !readOnly &&
+      state.active?.kind === 'user' &&
+      state.active.sessionId === sessionId &&
+      state.active.messageId === message.id
   )
   const clickable = !readOnly && !isEditing
   const video = message.video

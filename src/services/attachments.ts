@@ -2,7 +2,8 @@ import { create } from 'zustand'
 import type { LinkedMessage, TranslationMessage } from '../i18n/index.js'
 import { getAbortReason, throwIfAborted } from '../utils/abort.js'
 import { isUploadImageOversized, UnreadableImageError } from '../utils/resizeUploadImage.js'
-import { uploadFile } from './api/client.js'
+import { diagnosticReason, recordDiagnostic } from './diagnostics.js'
+import { ApiError, uploadFile } from './api/client.js'
 import { classifyApiError, getUploadErrorInfo, isRetryableApiError } from './api/errors.js'
 import type { FilePurpose } from './api/types.js'
 import { getAudioMimeType, MAX_AUDIO_MB } from './audio/format.js'
@@ -173,6 +174,13 @@ const enqueueUpload = (
         })
         resolve(uploaded.id)
       } catch (error) {
+        if (!signal.aborted) {
+          recordDiagnostic('upload_error', error instanceof ApiError ? error.status : 0, 0, {
+            action: 'upload', sizeKiB: Math.ceil(file.size / 1024),
+            reason: getUploadErrorInfo(error)?.code ??
+              (error instanceof ApiError && error.kind !== 'interrupted' ? error.kind : diagnosticReason(error)),
+          })
+        }
         reject(error)
       }
     })

@@ -40,7 +40,7 @@ import { bindImeSettledVar, computeImeShift, getImeMotionState, subscribeImeMoti
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { parseUtilityCommand, utilityCommandError } from '../../services/chat/utilityCommands.js'
-import { editMessage, sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
+import { editMessage, editReply, sendMessage, stopReply, useChatStore } from '../../services/chat/store.js'
 import {
   addDraftFiles,
   addDraftFilesWithIds,
@@ -188,6 +188,7 @@ export const ChatInput = memo(function ChatInput({
 const DraftTextarea = memo(function DraftTextarea({
   draftKey,
   inputRef,
+  ariaLabel,
   autoFocus,
   disabled,
   onSend,
@@ -198,6 +199,7 @@ const DraftTextarea = memo(function DraftTextarea({
 }: {
   draftKey: string | null
   inputRef: RefObject<HTMLTextAreaElement>
+  ariaLabel?: string
   autoFocus?: boolean
   disabled?: boolean
   onSend: () => void
@@ -215,6 +217,7 @@ const DraftTextarea = memo(function DraftTextarea({
     <ChatTextarea
       inputRef={inputRef}
       value={value}
+      ariaLabel={ariaLabel}
       autoFocus={autoFocus}
       disabled={disabled}
       onTextChange={handleTextChange}
@@ -237,10 +240,19 @@ const Input = ({
   activeEdit,
 }: ChatInputProps & { activeEdit: ActiveUserEdit | null }) => {
   const t = useTranslate()
+  const userEdit = activeEdit?.kind === 'user' ? activeEdit : null
+  const replyEdit = activeEdit?.kind === 'assistant' ? activeEdit : null
   const draftKey = activeEdit
     ? getEditDraftKey(activeEdit.sessionId, activeEdit.messageId)
     : sessionId
   const hasText = useDrafts((state) => Boolean(state.drafts.get(draftKey)?.text.trim()))
+  const replyCanSave = useDrafts((state) => {
+    if (!replyEdit) {
+      return false
+    }
+    const text = state.drafts.get(draftKey)?.text ?? ''
+    return Boolean(text.trim()) && text !== replyEdit.originalText
+  })
   const attachments = useDrafts(
     (state) => state.drafts.get(draftKey)?.attachments ?? EMPTY_DRAFT.attachments
   )
@@ -263,7 +275,7 @@ const Input = ({
   const audio = useAudioInput(draftKey, sessionId)
   const audioBlocked =
     !audioAllowed &&
-    (attachments.some((file) => file.audio) || activeEdit?.files.some((file) => file.audio))
+    (attachments.some((file) => file.audio) || userEdit?.files.some((file) => file.audio))
   const audioInputFailure =
     audio.failure && attachments.some((item) => item.id === audio.failure?.id)
       ? audio.failure
@@ -271,7 +283,7 @@ const Input = ({
   const videoBlocked = !videoAllowed && Boolean(draftVideo)
   const videoAudioFailed =
     videoAudioEnabled && draftVideo && video.audioFailureId === draftVideo.id
-  const draftOptions = { useOcrModel, videoAllowed, audioAllowed, existingFiles: activeEdit?.files }
+  const draftOptions = { useOcrModel, videoAllowed, audioAllowed, existingFiles: userEdit?.files }
 
   useEffect(() => {
     if (!useOcrModel && attachments.length > 0) {
@@ -1112,6 +1124,7 @@ const Input = ({
       textarea.focus({ preventScroll: true })
       const len = textarea.value.length
       textarea.setSelectionRange(len, len)
+      textarea.scrollTop = textarea.scrollHeight
     }
   }, [editingId, closeAttachMenu])
 
@@ -1179,7 +1192,7 @@ const Input = ({
   }, [isMobile, attachMenuOpen, closeAttachMenu])
 
   const acceptFiles = (files: File[]) => {
-    if (files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
+    if (replyEdit || files.length === 0 || useChatStore.getState().importingHistory || !ensureApiKey()) {
       return
     }
     const error = addDraftFiles(
@@ -1216,7 +1229,7 @@ const Input = ({
   }
   const openCamera = () => openPicker('camera', cameraInputRef.current)
   useImperativeHandle(cameraShortcutRef, () => () => {
-    if (activeMode === 'fast') {
+    if (activeMode === 'fast' && !replyEdit) {
       openCamera()
     }
   })
@@ -1384,9 +1397,7 @@ const Input = ({
     !streaming &&
     !switching &&
     voice.status === 'idle' &&
-    audio.status === null &&
-    video.status === null &&
-    draftReady
+    (replyEdit ? replyCanSave : audio.status === null && video.status === null && draftReady)
 
   const checkDraftAccess = () => {
     const draft = getDraft(draftKey)
@@ -1398,7 +1409,7 @@ const Input = ({
       command,
       activeMode,
       useSettings.getState(),
-      Boolean(draft.attachments.length || draft.video || activeEdit?.files.length)
+      Boolean(draft.attachments.length || draft.video || userEdit?.files.length)
     )
     if (error) {
       showToast({ key: error }, { placement: 'center' })
@@ -1413,18 +1424,33 @@ const Input = ({
   const submitDraft = (transcript?: DraftVideoTranscript) => {
     const edit = useUserEdit.getState().active
     const currentEdit = edit?.sessionId === sessionId ? edit : null
-    if (currentEdit !== activeEdit || !checkDraftAccess()) {
+    if (currentEdit !== activeEdit) {
       return false
     }
-    if (currentEdit) {
-      if (
-        !editMessage(currentEdit.sessionId, currentEdit.messageId, currentEdit.files, transcript)
-      ) {
+    if (currentEdit?.kind === 'assistant') {
+      const nextText = getDraft(draftKey).text
+      if (!nextText.trim() || nextText === currentEdit.originalText) {
+        return false
+      }
+      if (!editReply(currentEdit.sessionId, currentEdit.messageId, nextText)) {
+        showToast({ key: 'editReplyFailed', type: 'error' })
         return false
       }
       cancelUserEdit()
-    } else if (!sendMessage(sessionId, transcript)) {
-      return false
+    } else {
+      if (!checkDraftAccess()) {
+        return false
+      }
+      if (currentEdit) {
+        if (
+          !editMessage(currentEdit.sessionId, currentEdit.messageId, currentEdit.files, transcript)
+        ) {
+          return false
+        }
+        cancelUserEdit()
+      } else if (!sendMessage(sessionId, transcript)) {
+        return false
+      }
     }
     stopReadAloud()
     closeAttachMenu(true)
@@ -1446,6 +1472,10 @@ const Input = ({
       audio.isProcessing() ||
       video.isProcessing()
     ) {
+      return
+    }
+    if (replyEdit) {
+      submitDraft()
       return
     }
     if (!prepareDraftMessage(getDraft(draftKey), useUploads.getState().tasks, draftOptions)) {
@@ -1471,6 +1501,9 @@ const Input = ({
   const handleTextareaBlur = useCallback(() => setInputFocused(false), [])
   const pasteHandlerRef = useRef<(event: ClipboardEvent<HTMLTextAreaElement>) => void>(() => {})
   pasteHandlerRef.current = (event) => {
+    if (replyEdit) {
+      return
+    }
     const files = Array.from(event.clipboardData.files)
     if (files.length > 0) {
       event.preventDefault()
@@ -1560,7 +1593,14 @@ const Input = ({
     >
       <SlashCommands
         onSend={handleTextareaSend}
-        active={inputFocused && !voiceActive && !importingHistory && !attachMenuOpen && !desktopAttachMenuOpen}
+        active={
+          inputFocused &&
+          !voiceActive &&
+          !importingHistory &&
+          !attachMenuOpen &&
+          !desktopAttachMenuOpen &&
+          !replyEdit
+        }
         draftKey={draftKey}
         mode={activeMode}
         inputRef={textareaRef}
@@ -1581,7 +1621,9 @@ const Input = ({
       >
         {activeEdit ? (
           <div className={styles.editBanner}>
-            <span className={styles.editBannerTitle}>{t('editInputTitle')}</span>
+            <span className={styles.editBannerTitle}>
+              {t(replyEdit ? 'editReply' : 'editInputTitle')}
+            </span>
             <button
               type="button"
               className={styles.editBannerClose}
@@ -1592,19 +1634,21 @@ const Input = ({
             </button>
           </div>
         ) : null}
-        <DraftAttachments
-          items={attachments}
-          sessionId={sessionId}
-          existingFiles={activeEdit?.files}
-          existingVideo={activeEdit?.video}
-          video={draftVideo}
-          useOcrModel={useOcrModel}
-          showParseErrorDetail={activeMode === 'rp'}
-          videoAllowed={videoAllowed}
-          onRetry={retryFile}
-          onRemove={removeFile}
-          onRemoveExisting={removeUserEditExistingFile}
-        />
+        {!replyEdit ? (
+          <DraftAttachments
+            items={attachments}
+            sessionId={sessionId}
+            existingFiles={userEdit?.files}
+            existingVideo={userEdit?.video}
+            video={draftVideo}
+            useOcrModel={useOcrModel}
+            showParseErrorDetail={activeMode === 'rp'}
+            videoAllowed={videoAllowed}
+            onRetry={retryFile}
+            onRemove={removeFile}
+            onRemoveExisting={removeUserEditExistingFile}
+          />
+        ) : null}
         {audio.status ? (
           <div className={styles.videoStatus}>
             <span role="status">
@@ -1671,6 +1715,7 @@ const Input = ({
         <DraftTextarea
           draftKey={draftKey}
           inputRef={textareaRef}
+          ariaLabel={replyEdit ? t('editReply') : undefined}
           autoFocus={!isMobile}
           disabled={importingHistory}
           onSend={handleTextareaSend}
@@ -1678,7 +1723,7 @@ const Input = ({
           onBlur={handleTextareaBlur}
           onPaste={handleTextareaPaste}
         >
-          {voice.status !== 'idle' ? (
+          {!replyEdit && voice.status !== 'idle' ? (
             <VoiceInputSurface
               status={voice.status}
               seconds={voice.seconds}
@@ -1691,122 +1736,138 @@ const Input = ({
           ) : null}
         </DraftTextarea>
         <div ref={controlsParallaxRef} className={styles.functionRow}>
-          <ChatModeToggles mode={activeMode} sessionId={sessionId} disabled={switching} />
+          {replyEdit ? null : (
+            <ChatModeToggles mode={activeMode} sessionId={sessionId} disabled={switching} />
+          )}
           <div className={styles.right}>
-            {isMobile ? (
+            {replyEdit ? (
               <button
                 type="button"
-                className={styles.plusButton}
-                aria-label={attachMenuOpen ? t('collapseAttachments') : t('expandAttachments')}
-                aria-expanded={attachMenuOpen}
-                disabled={importingHistory}
-                onPointerDown={prewarmAttachMotion}
-                onClick={toggleAttachMenu}
+                className={clsx(styles.sendButton, !canSend && styles.disabled)}
+                aria-label={t('saveReplyVersion')}
+                disabled={!canSend}
+                onClick={send}
               >
-                <IconPlusCircleOutline24 open={attachMenuOpen} />
+                <IconCheckOutline16 />
               </button>
-            ) : callAction || videoAction ? (
-              <Menu
-                align="end"
-                onOpenChange={setDesktopAttachMenuOpen}
-                options={[fileAction, videoAction, callAction]
-                  .filter((item) => item !== null)
-                  .map(({ onClick, ...item }) => ({ ...item, onSelect: onClick }))}
-              >
-                {({ open, toggle }) => (
+            ) : (
+              <>
+                {isMobile ? (
+                  <button
+                    type="button"
+                    className={styles.plusButton}
+                    aria-label={attachMenuOpen ? t('collapseAttachments') : t('expandAttachments')}
+                    aria-expanded={attachMenuOpen}
+                    disabled={importingHistory}
+                    onPointerDown={prewarmAttachMotion}
+                    onClick={toggleAttachMenu}
+                  >
+                    <IconPlusCircleOutline24 open={attachMenuOpen} />
+                  </button>
+                ) : callAction || videoAction ? (
+                  <Menu
+                    align="end"
+                    onOpenChange={setDesktopAttachMenuOpen}
+                    options={[fileAction, videoAction, callAction]
+                      .filter((item) => item !== null)
+                      .map(({ onClick, ...item }) => ({ ...item, onSelect: onClick }))}
+                  >
+                    {({ open, toggle }) => (
+                      <IconButton
+                        size="m"
+                        tone="primary"
+                        icon={<IconPaperclipOutline16 />}
+                        tooltip={t('expandAttachments')}
+                        aria-haspopup="menu"
+                        aria-expanded={open}
+                        disabled={importingHistory}
+                        onClick={toggle}
+                      />
+                    )}
+                  </Menu>
+                ) : (
                   <IconButton
                     size="m"
                     tone="primary"
                     icon={<IconPaperclipOutline16 />}
-                    tooltip={t('expandAttachments')}
-                    aria-haspopup="menu"
-                    aria-expanded={open}
+                    tooltip={t('uploadFile')}
                     disabled={importingHistory}
-                    onClick={toggle}
+                    onClick={fileAction.onClick}
                   />
                 )}
-              </Menu>
-            ) : (
-              <IconButton
-                size="m"
-                tone="primary"
-                icon={<IconPaperclipOutline16 />}
-                tooltip={t('uploadFile')}
-                disabled={importingHistory}
-                onClick={fileAction.onClick}
-              />
-            )}
-            <input
-              ref={cameraInputRef}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              hidden
-              onChange={handleFilesSelected}
-            />
-            {videoAllowed ? (
-              <input
-                ref={videoInputRef}
-                type="file"
-                accept="video/*"
-                hidden
-                onChange={(event) => {
-                  const files = Array.from(event.target.files ?? [])
-                  event.target.value = ''
-                  void video.add(files)
-                }}
-              />
-            ) : null}
-            <input
-              ref={albumInputRef}
-              type="file"
-              accept="image/*"
-              multiple
-              hidden
-              onChange={handleFilesSelected}
-            />
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              hidden
-              accept={audioAllowed ? `${ACCEPT},${AUDIO_ACCEPT}` : ACCEPT}
-              onChange={handleFilesSelected}
-            />
-            {streaming && sessionId ? (
-              <button
-                type="button"
-                className={styles.sendButton}
-                aria-label={t('chatInputStopButtonTooltip')}
-                onClick={() => {
-                  stopReadAloud()
-                  stopReply(sessionId)
-                }}
-              >
-                <IconStopFill16 />
-              </button>
-            ) : canSend ? (
-              <button
-                type="button"
-                className={styles.sendButton}
-                aria-label={t('send')}
-                onClick={send}
-              >
-                <IconSendOutline16 />
-              </button>
-            ) : processingAudio ? null : (
-              <VoiceButton
-                active={voiceActive}
-                mobile={isMobile}
-                disabled={!voice.available}
-                onClick={toggleVoiceMode}
-              />
+                <input
+                  ref={cameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  hidden
+                  onChange={handleFilesSelected}
+                />
+                {videoAllowed ? (
+                  <input
+                    ref={videoInputRef}
+                    type="file"
+                    accept="video/*"
+                    hidden
+                    onChange={(event) => {
+                      const files = Array.from(event.target.files ?? [])
+                      event.target.value = ''
+                      void video.add(files)
+                    }}
+                  />
+                ) : null}
+                <input
+                  ref={albumInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  hidden
+                  onChange={handleFilesSelected}
+                />
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  hidden
+                  accept={audioAllowed ? `${ACCEPT},${AUDIO_ACCEPT}` : ACCEPT}
+                  onChange={handleFilesSelected}
+                />
+                {streaming && sessionId ? (
+                  <button
+                    type="button"
+                    className={styles.sendButton}
+                    aria-label={t('chatInputStopButtonTooltip')}
+                    onClick={() => {
+                      stopReadAloud()
+                      stopReply(sessionId)
+                    }}
+                  >
+                    <IconStopFill16 />
+                  </button>
+                ) : canSend ? (
+                  <button
+                    type="button"
+                    className={styles.sendButton}
+                    aria-label={t('send')}
+                    onClick={send}
+                  >
+                    <IconSendOutline16 />
+                  </button>
+                ) : processingAudio ? null : (
+                  <VoiceButton
+                    active={voiceActive}
+                    mobile={isMobile}
+                    disabled={!voice.available}
+                    onClick={toggleVoiceMode}
+                  />
+                )}
+              </>
             )}
           </div>
         </div>
-        {dragging ? <DragMask /> : null}
+        {!replyEdit && dragging ? <DragMask /> : null}
       </div>
-      {isMobile ? (
+      {isMobile && !replyEdit ? (
         <div
           ref={attachPanelRef}
           className={clsx(

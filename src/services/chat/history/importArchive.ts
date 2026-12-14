@@ -113,7 +113,7 @@ export const prepareArchiveImport = async (
  * 清单已检查，继续流式处理 user（不导入）→ 全部会话 JSON → index → 全部媒体原件。
  * 也支持会话与媒体原件交错排列、index 位于末尾的条目顺序。
  * 会话和原件按数量、大小分批暂存；返回文件类型供最终写入时回填。
- * 写入导入暂存存储；调用方负责先清空暂存，成功后替换正式数据，失败时清理暂存。
+ * 写入导入暂存存储；调用方负责先清空暂存，成功后追加或替换正式数据，失败时清理暂存。
  */
 const importArchive = async (
   entries: AsyncIterable<ArchiveEntry>,

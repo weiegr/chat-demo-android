@@ -9,6 +9,10 @@ declare const styles: {
   readonly fading: string
   readonly notice: string
   readonly noticeAction: string
+  readonly editingTarget: string
+  readonly edited: string
+  readonly forkTitle: string
+  readonly forkMemory: string
   readonly bottom: string
   readonly alwaysShow: string
   readonly regenerateButton: string

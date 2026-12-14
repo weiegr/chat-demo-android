@@ -9,7 +9,7 @@ import {
   IconWarningOutline16,
 } from '../base/icons.js'
 import { describeReply } from '../../services/chat/describe.js'
-import { canContinueReply } from '../../services/chat/reply.js'
+import { canContinueReply, canEditReply } from '../../services/chat/reply.js'
 import {
   continueReply,
   regenerateReply,
@@ -31,10 +31,12 @@ import { SiteThumbnails } from '../search/SiteLogo.js'
 import { toggleSearchPanel, useSearchPanel } from '../search/searchPanelState.js'
 import { ReadAloudButton } from './ReadAloudButton.js'
 import { CopyButton } from './CopyButton.js'
+import { EditReplyButton } from './EditReplyButton.js'
 import { ForkButton } from './ForkButton.js'
 import { CloudImageCard, GeneratedImageCard } from './GeneratedImageCard.js'
 import { ImageGenerationFallback, ImageGenerationProgress } from './ImageGenerationProgress.js'
 import { ReplyArea } from './ReplyArea.js'
+import { useUserEdit } from './userEditState.js'
 import { useReplyView } from './useReplyView.js'
 import {
   BranchSwitcher,
@@ -51,6 +53,7 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
   isLast,
   copyText,
   responseText,
+  editText,
   refused,
   versions,
   onSelectVersion,
@@ -60,6 +63,7 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
   isLast: boolean
   copyText?: string
   responseText: string
+  editText: string
   refused: boolean
   versions: MessageVersions
   onSelectVersion: SelectMessageVersion
@@ -72,18 +76,29 @@ const AssistantMessageBottom = memo(function AssistantMessageBottom({
   return (
     <div className={styles.bottom}>
       <BranchSwitcher versions={versions} disabled={busy} onSelect={onSelectVersion} />
+      {message.edited && <span className={styles.edited}>{t('editedReply')}</span>}
       <div className={clsx(styles.actions, isLast && styles.alwaysShow)}>
         {copyText ? <CopyButton text={copyText} /> : null}
         {responseText && !refused ? (
           <ReadAloudButton messageId={message.id} text={responseText} />
         ) : null}
-        <IconButton
-          icon={<BillingIcon />}
-          tooltip={t('billTitle')}
-          tooltipPlacement="bottom"
-          aria-haspopup="dialog"
-          onClick={() => openBilling(sessionId, message.id)}
-        />
+        {canEditReply(message, editText) && (
+          <EditReplyButton
+            sessionId={sessionId}
+            replyId={message.id}
+            text={editText}
+            disabled={busy}
+          />
+        )}
+        {!message.edited && (
+          <IconButton
+            icon={<BillingIcon />}
+            tooltip={t('billTitle')}
+            tooltipPlacement="bottom"
+            aria-haspopup="dialog"
+            onClick={() => openBilling(sessionId, message.id)}
+          />
+        )}
         <ForkButton sessionId={sessionId} replyId={message.id} disabled={busy} />
         <IconButton
           className={styles.regenerateButton}
@@ -170,6 +185,14 @@ export const AssistantMessage = memo(function AssistantMessage({
       writingStatus = t('writingLengthStopped')
     }
   }
+  const isEditing = useUserEdit(
+    (state) =>
+      !readOnly &&
+      state.active?.kind === 'assistant' &&
+      state.active.sessionId === sessionId &&
+      state.active.messageId === message.id
+  )
+  const editText = answer?.text ?? ''
   const responseText = [answer?.text, notice?.presentation === 'response' ? notice.text : null]
     .filter(Boolean)
     .join('\n\n')
@@ -204,7 +227,11 @@ export const AssistantMessage = memo(function AssistantMessage({
     !view.answer &&
     !message.thinking
   return (
-    <div className={styles.message} data-message-id={message.id}>
+    <div
+      className={styles.message}
+      data-message-id={message.id}
+      data-editing={isEditing ? 'true' : undefined}
+    >
       {!refused && message.imageGeneration ? (
         <ImageGenerationProgress trace={message.imageGeneration} status={message.status} />
       ) : !refused && imageTurn && (streaming || message.status === 'stopped') ? (
@@ -224,24 +251,28 @@ export const AssistantMessage = memo(function AssistantMessage({
           {writingStatus}
         </div>
       ) : null}
-      {answer && verifiedWriting ? (
-        <div
-          data-select-scope="assistant"
-          className={clsx('ds-assistant-message-main-content ds-markdown', styles.writingBody)}
-        >
-          {answer.text}
+      {answer ? (
+        <div className={clsx(isEditing && styles.editingTarget)}>
+          {verifiedWriting ? (
+            <div
+              data-select-scope="assistant"
+              className={clsx('ds-assistant-message-main-content ds-markdown', styles.writingBody)}
+            >
+              {answer.text}
+            </div>
+          ) : (
+            <Markdown
+              className="ds-assistant-message-main-content"
+              content={answer.markdown}
+              loading={streaming}
+              cacheKey={message.id}
+              disableLink={false}
+              sources={view.sources}
+              renderHtml={toolRenderHtmlEnabled}
+              selectScope="assistant"
+            />
+          )}
         </div>
-      ) : answer ? (
-        <Markdown
-          className="ds-assistant-message-main-content"
-          content={answer.markdown}
-          loading={streaming}
-          cacheKey={message.id}
-          disableLink={false}
-          sources={view.sources}
-          renderHtml={toolRenderHtmlEnabled}
-          selectScope="assistant"
-        />
       ) : null}
       {!refused && view.finalImages.length > 0
         ? view.finalImages.map((image) => (
@@ -358,6 +389,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           isLast={isLast}
           copyText={copyText}
           responseText={responseText}
+          editText={editText}
           refused={refused}
           versions={versions}
           onSelectVersion={onSelectVersion}

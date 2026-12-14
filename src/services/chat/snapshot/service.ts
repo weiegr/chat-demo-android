@@ -9,12 +9,19 @@ import {
 } from '../../portableData.js'
 import { restoreAttachments } from '../attachmentMirror.js'
 import { enqueueBackup, saveArchiveExport, saveAutomaticSnapshot, type ExportRecord } from '../backup.js'
+import { recordDiagnostic } from '../../diagnostics.js'
 import * as db from '../db.js'
 import { suspendMemoryForSnapshot } from '../globalMemory.js'
 import { fail } from '../history/errors.js'
 import { ArchiveLimitError, writeArchive, writeArchiveToSink } from '../history/zipWriter.js'
 import { emptyMemoryProfile, type MemoryProfile } from '../memoryModel.js'
-import { flushSnapshotSessions, installSnapshotHistory, settleInterrupted } from '../store.js'
+import {
+  flushSnapshotSessions,
+  importStagedHistory,
+  installSnapshotHistory,
+  settleInterrupted,
+  type HistoryImportMode,
+} from '../store.js'
 import { toSessionSummary, type Session, type SessionSummary } from '../types.js'
 import {
   readSnapshot,
@@ -275,7 +282,8 @@ const clearStaging = async (id?: string) => {
 const stageSnapshot = async (
   file: File,
   id: string,
-  report?: ReportProgress
+  report?: ReportProgress,
+  append?: db.HistoryStaging
 ): Promise<StageInfo> => {
   const database = await db.getDB()
   const stage: StageInfo = { id, sessionCount: 0 }
@@ -291,6 +299,28 @@ const stageSnapshot = async (
   let batchStart = 0
   const flush = async () => {
     if (!batch.length) {
+      return
+    }
+    // 追加仍完整校验快照，只把会话与原件送入历史导入的同一事务。
+    if (append) {
+      const chats: Session[] = []
+      const files: db.StoredFile[] = []
+      for (const item of batch) {
+        const record = item.data as SnapshotRecord
+        if (record.kind === 'session') {
+          chats.push(settleInterrupted(record.session))
+        } else if (record.kind === 'file') {
+          files.push(record.file)
+        }
+      }
+      if (chats.length) {
+        await db.addStagingSessions(append, chats)
+      }
+      if (files.length) {
+        await db.saveStagingFiles(append, files)
+      }
+      batch = []
+      batchStart = bytesRead
       return
     }
     const tx = database.transaction('snapshotStaging', 'readwrite')
@@ -327,6 +357,10 @@ const stageSnapshot = async (
         break
       case 'source':
         sources.add(record.source.id)
+        if (append && !record.source.enabled) {
+          append.memoryOptOuts ??= new Set()
+          append.memoryOptOuts.add(record.source.id)
+        }
         break
       case 'profile':
         stage.profile = record.profile
@@ -455,13 +489,24 @@ const refreshAfterRestore = async () => {
   }
 }
 
-export const importSnapshot = (file: File, report?: ReportProgress) =>
+export const importSnapshot = (
+  file: File,
+  report?: ReportProgress,
+  mode: HistoryImportMode = 'replace'
+) =>
   enqueueBackup(() =>
     withSnapshotLock(async () => {
       report?.({ stage: 'preparing' })
       await checkStorage()
       const expectedRevision = db.getPortableRevision()
       const id = createId()
+      if (mode === 'append') {
+        return importStagedHistory(mode, async (history) => {
+          const stage = await stageSnapshot(file, id, report, history)
+          report?.({ stage: 'saving', sessionCount: stage.sessionCount })
+          return new Map()
+        })
+      }
       try {
         if (navigator.locks) {
           await clearStaging()
@@ -472,6 +517,7 @@ export const importSnapshot = (file: File, report?: ReportProgress) =>
         try {
           return await installSnapshotHistory(async () => {
             const { summaries, revision } = await commitSnapshot(stage, expectedRevision)
+            recordDiagnostic('history_replaced', 0, 0, { action: 'replace', sessions: summaries.length })
             announceRestore(revision)
             const mirror = db.replaceSessionMirror()
             await refreshAfterRestore().catch(db.reportStorageError('refresh restored settings'))

@@ -50,10 +50,26 @@ final class DiagnosticLog {
     }
 
     void recordWebEvent(String event, int status, int durationMs) {
-        if (event == null || event.length() > 24) {
+        recordWebEvent(event, status, durationMs, null);
+    }
+
+    void recordWebEvent(String event, int status, int durationMs, String fields) {
+        if (event == null || event.length() > 24 || (fields != null && fields.length() > 1024)) {
             return;
         }
         switch (event) {
+            case "db_upgrade":
+            case "session_inventory":
+            case "session_mismatch":
+            case "session_saved":
+            case "session_deleted":
+            case "session_missing":
+            case "history_replaced":
+            case "history_appended":
+            case "mirror_recovery":
+            case "upload_error":
+            case "document_limit":
+            case "document_ready":
             case "app_start":
             case "render_error":
             case "script_error":
@@ -70,7 +86,7 @@ final class DiagnosticLog {
             case "storage_usage":
             case "log_export":
             case "log_export_error":
-                record(event, "webview", status, durationMs, 0);
+                record(event, "webview", status, durationMs, 0, fields, null);
                 break;
             default:
                 break;
@@ -78,14 +94,53 @@ final class DiagnosticLog {
     }
 
     void recordNativeEvent(String event, int androidSdk) {
-        record(event, "android", 0, 0, androidSdk);
+        record(event, "android", 0, 0, androidSdk, null, null);
     }
 
-    private void record(String event, String source, int status, int durationMs, int androidSdk) {
+    void recordMemory(Context context, String event, int level) {
+        JSONObject info = new JSONObject();
+        try {
+            android.app.ActivityManager manager = context.getSystemService(android.app.ActivityManager.class);
+            android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+            manager.getMemoryInfo(memory);
+            info.put("availableMiB", memory.availMem >> 20);
+            info.put("totalMiB", memory.totalMem >> 20);
+            info.put("lowMemory", memory.lowMemory);
+            info.put("freeDiskMiB", directory.getParentFile().getUsableSpace() >> 20);
+            if (level >= 0) info.put("trimLevel", level);
+        } catch (Exception ignored) {
+            // Keep the termination event even if a metric is unavailable.
+        }
+        record(event, "android", 0, 0, 0, null, info);
+    }
+
+    private static final String[] NUMERIC_KEYS = {
+            "sessionTag", "sessions", "summaries", "mirrors", "missingBody", "missingIndex", "missingMirror", "mirrorOnly", "restored", "messages", "files", "pending", "usageMiB", "quotaMiB", "previousVersion", "dbVersion", "documents", "duplicates", "converted", "skipped", "sizeKiB", "backups"
+    };
+
+    // Treat the JS bridge as untrusted. Never copy arbitrary values into exported logs.
+    private static void addDetails(JSONObject entry, String fields) throws JSONException {
+        JSONObject raw = new JSONObject(fields);
+        for (String key : NUMERIC_KEYS) {
+            Object value = raw.opt(key);
+            if (value instanceof Integer || value instanceof Long) {
+                long number = ((Number) value).longValue();
+                if (number >= 0 && number <= 0xffffffffL) entry.put(key, number);
+            }
+        }
+        String action = raw.optString("action");
+        String reason = raw.optString("reason");
+        if (action.matches("save|read|list|rename|pin|delete|fork|replace|append|recover|startup|export|inventory|upload|ocr|chat|other")) entry.put("action", action);
+        if (reason.matches("QuotaExceededError|AbortError|TimeoutError|InvalidStateError|DataCloneError|UnknownError|NotFoundError|SecurityError|VersionError|ConstraintError|TransactionInactiveError|DataError|ReadOnlyError|TypeError|RangeError|missingBody|missingIndex|missingMirror|mirrorOnly|fileCountLimit|storageLimit|parseFailed|network|http|protocol|stream|ocr|other")) entry.put("reason", reason);
+    }
+
+    private void record(String event, String source, int status, int durationMs, int androidSdk,
+                        String fields, JSONObject nativeInfo) {
         String time = Instant.now().toString();
         enqueue(() -> {
             try {
-                JSONObject entry = new JSONObject();
+                JSONObject entry = nativeInfo == null ? new JSONObject() : nativeInfo;
+                if (fields != null) addDetails(entry, fields);
                 entry.put("time", time);
                 entry.put("event", event);
                 entry.put("source", source);

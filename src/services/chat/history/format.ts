@@ -74,6 +74,7 @@ export type ArchiveCloudImage = {
 
 export type ChatMessage = {
   api_demo_inherited?: boolean
+  api_demo_edited?: boolean
   /** 会话内自增 */
   id: number
   /** null 表示该会话的第一条 */

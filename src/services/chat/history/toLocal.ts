@@ -350,6 +350,7 @@ const toAssistant = (message: ChatMessage): AssistantMessage => {
     role: 'assistant',
     createdAt: time(message.inserted_at),
     model: message.api_demo_model ?? null,
+    ...(message.api_demo_edited && { edited: true, billing: [] }),
     ...(message.accumulated_token_usage > 0 && { archivedContext: message.accumulated_token_usage }),
     ...(message.api_demo_mode && { mode: message.api_demo_mode }),
     thinking: message.thinking_enabled,

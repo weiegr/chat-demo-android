@@ -3,9 +3,10 @@ import { formatDate } from '../../utils/format.js'
 import * as db from './db.js'
 import { BackupError } from './history/errors.js'
 import { listSessionMemoryStates } from './memoryStorage.js'
-import { commitDraftReplies, replaceHistory, useChatStore } from './store.js'
+import { commitDraftReplies, importStagedHistory, useChatStore, type HistoryImportMode } from './store.js'
 import type { Session } from './types.js'
 
+export type { HistoryImportMode } from './store.js'
 export { BackupError } from './history/errors.js'
 
 // 导入、导出与全部删除串行处理，避免读取归档时数据被清空或两个替换事务交错。
@@ -472,12 +473,13 @@ export type HistoryImportProgress =
   | { stage: 'saving'; sessionCount: number }
 
 /**
- * 确认覆盖后调用：先检查 ZIP 格式与版本，校验失败时保留正在生成的回答；
- * 通过后从 ZIP 流式写入暂存，成功才替换原有会话与图片原件。返回导入的会话数。
+ * 确认导入后调用：先检查 ZIP 格式与版本，校验失败时保留正在生成的回答；
+ * 通过后从 ZIP 流式写入暂存，成功才追加或替换会话与原件。返回导入的会话数。
  */
 export const importHistory = (
   file: File,
-  onProgress?: (progress: HistoryImportProgress) => void
+  onProgress?: (progress: HistoryImportProgress) => void,
+  mode: HistoryImportMode = 'replace'
 ): Promise<number> =>
   enqueueBackup(async () => {
     onProgress?.({ stage: 'preparing' })
@@ -493,7 +495,7 @@ export const importHistory = (
         sessionCount,
       })
     })
-    return replaceHistory(importToStaging, () =>
+    return importStagedHistory(mode, importToStaging, () =>
       onProgress?.({ stage: 'saving', sessionCount: latestSessionCount })
     )
   })
@@ -530,13 +532,14 @@ export const parseArchiveDownloadUrl = (raw: string): string => {
 export type HistoryUrlImportProgress = { percent: number } | { downloadedBytes: number }
 
 /**
- * 通过 DeepSeek 历史对话导出 URL 直接下载 ZIP 并覆盖导入。
- * Android WebView 下通过同源原生代理绕过跨站 CORS 限制，校验通过后再替换本地数据。
+ * 通过 DeepSeek 历史对话导出 URL 直接下载 ZIP 并导入。
+ * Android WebView 下通过同源原生代理绕过跨站 CORS 限制，校验通过后再写入本地数据。
  */
 export const importHistoryFromUrl = async (
   rawUrl: string,
   signal?: AbortSignal,
-  onProgress?: (progress: HistoryUrlImportProgress) => void
+  onProgress?: (progress: HistoryUrlImportProgress) => void,
+  mode: HistoryImportMode = 'replace'
 ): Promise<number> => {
   const targetUrl = parseArchiveDownloadUrl(rawUrl)
   const useAndroidProxy = Boolean(getAndroidDownloadBridge()?.hasUrlDownloadProxy?.())
@@ -561,7 +564,7 @@ export const importHistoryFromUrl = async (
     throw new BackupError('historyUrlHttpFailed', { status: response.status })
   }
 
-  // 下载与归档读取共用一条进度，成功替换历史后才报 100%。
+  // 下载与归档读取共用一条进度，成功导入后才报 100%。
   const downloadWeight = 70
   let lastPercent = -1
   const reportPercent = (percent: number) => {
@@ -629,7 +632,8 @@ export const importHistoryFromUrl = async (
         } else if (progress.stage === 'saving') {
           reportPercent(99)
         }
-      })
+      }),
+    mode
   )
   reportPercent(100)
   return count
@@ -638,6 +642,6 @@ export const importHistoryFromUrl = async (
 /** 确认删除后调用：以空历史原子替换全部本地会话与附件，保留 API Key 和其他设置。 */
 export const clearHistory = (): Promise<void> =>
   enqueueBackup(async () => {
-    await replaceHistory(async () => new Map())
+    await importStagedHistory('replace', async () => new Map())
     await clearIndependent()
   })

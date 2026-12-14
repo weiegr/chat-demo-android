@@ -213,6 +213,13 @@ export const settleReply = (
   }),
 })
 
+/** 只编辑最终正文，避免把拒绝、错误提示或工具时间线当成回答。 */
+export const canEditReply = (reply: AssistantMessage, answer: string | undefined) =>
+  (reply.status === 'done' || reply.status === 'stopped') &&
+  reply.stopReason !== 'refusal' &&
+  Boolean(answer?.trim()) &&
+  !reply.blocks.some((block) => block.type === 'text' && block.isTemplate)
+
 /** 回复里所有文本块拼起来，用于复制与判断是否有回答 */
 export const getReplyText = (reply: AssistantMessage) =>
   reply.blocks.map((block) => (block.type === 'text' ? block.text : '')).join('')

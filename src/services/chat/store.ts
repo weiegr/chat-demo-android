@@ -2,6 +2,7 @@ import { beginBilling, checkpointBilling, inheritBilling, takeMediaCharges } fro
 import type { BillEntry } from '../billing/model.js'
 import { create } from 'zustand'
 import { isLowRamDevice } from '../../app/perfTier.js'
+import { confirmDocuments } from '../../components/chatInput/DocumentApproval.js'
 import { showToast } from '../../components/base/toastState.js'
 import { translate } from '../../i18n/index.js'
 import { getAbortReason, throwIfAborted, waitForAbortable, withAbortDeadline } from '../../utils/abort.js'
@@ -37,6 +38,7 @@ import {
   DRAW_IMAGE_REPAIR_PROMPT,
   parsePixelArtCommand,
 } from '../image/pixelPrompt.js'
+import { documentPlan, replaceDocuments } from './documentLimit.js'
 import { isOcrSupportedAttachment, recognizeFileText } from '../api/ocr.js'
 import {
   fetchWebPage,
@@ -101,7 +103,7 @@ import {
   selectVersion,
 } from './branches.js'
 import * as db from './db.js'
-import { recordDiagnostic } from '../diagnostics.js'
+import { diagnosticReason, recordDiagnostic, sessionTag } from '../diagnostics.js'
 import { listLocalBackups } from './localBackups.js'
 import {
   clearAllDrafts,
@@ -153,6 +155,7 @@ import { autoStartReadAloud } from '../speech/readAloud.js'
 import {
   applyEvent,
   canContinueReply,
+  canEditReply,
   getContextRounds,
   getReplyText,
   settleReply,
@@ -855,6 +858,7 @@ const persist = (sessionId: string) => {
     const epoch = historyEpoch
     const files = pendingFiles.get(sessionId)
     const memoryTurn = pendingMemoryTurns.get(sessionId)
+    const started = performance.now()
     const memoryExcluded = pendingMemoryExclusions.has(sessionId)
     return db
       .saveSession(session, files, memoryTurn, memoryExcluded)
@@ -873,6 +877,10 @@ const persist = (sessionId: string) => {
         }
         if (getSession(sessionId) === session) {
           unsavedSessions.delete(sessionId)
+          recordDiagnostic('session_saved', 0, performance.now() - started, {
+            action: 'save', sessionTag: sessionTag(sessionId), messages: session.messages.length,
+            files: files?.length ?? 0, pending: unsavedSessions.size,
+          })
           set((state) => ({
             sessionSaveErrors: Object.fromEntries(
               Object.entries(state.sessionSaveErrors).filter(([id]) => id !== sessionId)
@@ -883,7 +891,7 @@ const persist = (sessionId: string) => {
         return true
       })
       .catch((error: unknown) => {
-        db.reportStorageError('save session')(error)
+        db.reportStorageError('save session', performance.now() - started, sessionId, unsavedSessions.size)(error)
         if (epoch === historyEpoch && getSession(sessionId)) {
           set((state) => ({
             sessionSaveErrors: { ...state.sessionSaveErrors, [sessionId]: true },
@@ -1036,7 +1044,7 @@ const reportEmptySessionStore = (epoch: number) => {
     return
   }
   const backups = listLocalBackups()
-  recordDiagnostic('session_store_empty', 0, backups.length)
+  recordDiagnostic('session_store_empty', 0, 0, { backups: backups.length })
   if (backups.length > 0 && epoch === historyEpoch) {
     set({ restoreAvailable: backups.length })
   }
@@ -1055,10 +1063,14 @@ export const initChat = (): Promise<void> => {
     const started = performance.now()
     try {
       let summaries = await db.loadSessionSummaries()
-      const recovery = await db.rehydrateFromMirror(summaries.length === 0).catch(() => {
-        recordDiagnostic('mirror_error')
+      const recovery = await db.rehydrateFromMirror(summaries.length === 0).catch((error) => {
+        recordDiagnostic('mirror_error', 0, 0, { action: 'recover', reason: diagnosticReason(error) })
         return { restored: 0, cleared: false }
       })
+      recordDiagnostic('mirror_recovery', 0, performance.now() - started, {
+        action: 'recover', summaries: summaries.length, restored: recovery.restored,
+      })
+      void db.recordInventory('startup')
       if (recovery.restored > 0) {
         summaries = await db.loadSessionSummaries()
       }
@@ -1108,6 +1120,7 @@ export const ensureSessionLoaded = (id: string): Promise<void> => {
         return
       }
       if (!stored) {
+        recordDiagnostic('session_missing', 0, 0, { action: 'read', sessionTag: sessionTag(id) })
         throw new Error(`Session ${id} is missing from local storage`)
       }
       const settled = settleInterrupted(normalizeSession(stored))
@@ -1136,7 +1149,7 @@ export const ensureSessionLoaded = (id: string): Promise<void> => {
     } catch (error) {
       if (epoch === historyEpoch && sessionLoads.get(id) === load) {
         set((state) => ({ sessionLoadErrors: { ...state.sessionLoadErrors, [id]: true } }))
-        db.reportStorageError('read session', performance.now() - started)(error)
+        db.reportStorageError('read session', performance.now() - started, id)(error)
       }
     } finally {
       if (sessionLoads.get(id) === load) {
@@ -1240,24 +1253,50 @@ const installHistory = async (
   }
 }
 
-export const replaceHistory = (
+export type HistoryImportMode = 'replace' | 'append'
+
+/** 追加只合并新摘要，保留当前会话、未保存内容、输入草稿和正在进行的回复。 */
+export const appendHistory = async (commit: (ids: ReadonlySet<string>) => Promise<SessionSummary[]>) => {
+  await initChat()
+  if (!get().ready || get().importingHistory) {
+    throw new Error('Chat storage is not ready')
+  }
+  set({ importingHistory: true })
+  try {
+    await Promise.all(historyMutations)
+    const added = await commit(new Set(get().sessions.map(({ id }) => id)))
+    if (added.length) {
+      set((state) => ({ sessions: sortSessions([...state.sessions, ...added]), restoreAvailable: 0 }))
+    }
+    return added.length
+  } finally {
+    set({ importingHistory: false })
+    retrySaveSessions()
+  }
+}
+
+export const importStagedHistory = (
+  mode: HistoryImportMode,
   write: (stage: db.HistoryStaging) => Promise<ReadonlyMap<string, string>>,
   onCommitStart?: () => void
-) =>
-  installHistory(async () => {
+) => {
+  const run = async (existingIds?: ReadonlySet<string>) => {
     const stage: db.HistoryStaging = { sessions: [], files: [] }
     await db.clearStaging()
     try {
       const fileTypes = await write(stage)
       onCommitStart?.()
-      return await db.commitStaging(stage, fileTypes)
+      return await db.commitStaging(stage, fileTypes, existingIds)
     } catch (error) {
-      await db
-        .clearStaging(stage)
-        .catch(db.reportStorageError('clear unfinished history replacement'))
+      if (error instanceof DOMException) {
+        recordDiagnostic('storage_error', 0, 0, { action: mode, reason: diagnosticReason(error) })
+      }
+      await db.clearStaging(stage).catch(db.reportStorageError('clear unfinished history import'))
       throw error
     }
-  })
+  }
+  return mode === 'append' ? appendHistory(run) : installHistory(run)
+}
 
 export const installSnapshotHistory = (commit: () => Promise<SessionSummary[]>) =>
   installHistory(commit, true)
@@ -1295,7 +1334,7 @@ export const renameSession = (id: string, title: string) => {
         session.id === id ? { ...session, title } : session
       ),
     }))
-    void db.renameSession(id, title).catch(db.reportStorageError('rename session'))
+    void db.renameSession(id, title).catch(db.reportStorageError('rename session', 0, id))
   }
 }
 
@@ -1324,7 +1363,7 @@ const updatePinnedSessions = async (ids: ReadonlySet<string>, pinned: boolean): 
     }))
     return true
   } catch (error) {
-    db.reportStorageError('pin sessions')(error)
+    db.reportStorageError('pin sessions', 0, ids.size === 1 ? [...ids][0] : undefined)(error)
     return false
   }
 }
@@ -1382,7 +1421,7 @@ const removeSessionsData = async (ids: ReadonlySet<string>): Promise<boolean> =>
     }))
     return true
   } catch (error) {
-    db.reportStorageError('delete session')(error)
+    db.reportStorageError('delete session', 0, ids.size === 1 ? [...ids][0] : undefined)(error)
     return false
   } finally {
     for (const id of ids) {
@@ -1894,6 +1933,52 @@ export const editMessage = (
     question,
     recordMemory: true,
   })
+  return true
+}
+
+/** 与重新生成共用版本树。只新建正文，不继承思考签名、工具记录、用量或旧剧情摘要。 */
+export const editReply = (sessionId: string, messageId: string, text: string): boolean => {
+  if (
+    !text.trim() ||
+    get().importingHistory ||
+    deletingSessions.has(sessionId) ||
+    isSessionBusy(sessionId)
+  ) {
+    return false
+  }
+  const session = getSession(sessionId)
+  if (!session || get().activeId !== sessionId) {
+    return false
+  }
+  const path = getVisibleMessages(session)
+  const index = path.findIndex((message) => message.id === messageId)
+  const previous = path[index]
+  const question = path[index - 1]
+  if (previous?.role !== 'assistant' || question?.role !== 'user') {
+    return false
+  }
+  const original = buildReplyView(previous, false).answer?.text
+  if (!canEditReply(previous, original) || text === original) {
+    return false
+  }
+  const reply: AssistantMessage = {
+    id: createId(),
+    role: 'assistant',
+    edited: true,
+    createdAt: Date.now(),
+    mode: previous.mode ?? session.initialMode ?? session.mode ?? 'fast',
+    model: null,
+    prefix: false,
+    status: 'done',
+    stopReason: 'end_turn',
+    billing: [],
+    blocks: [{ type: 'text', text }],
+  }
+  updateSession(sessionId, (current) => ({
+    ...appendBranch(current, question.id, [reply]),
+    updatedAt: reply.createdAt,
+  }))
+  persist(sessionId)
   return true
 }
 
@@ -3395,7 +3480,105 @@ const runReply = async (
     persist(sessionId)
     return true
   }
+  // Shared by the main request, tool retries and RP summaries for this turn only.
+  const converted = new Map<string, string>()
+  const approvedSkips = new Set<string>()
+  const fitDocuments = async (messages: MessageParam[]) => {
+    const files = new Map<string, FileAttachment>()
+    for (const message of [...prepared.history, prepared.question]) {
+      if (message.role !== 'user') {
+        continue
+      }
+      for (const file of message.files) {
+        if (!file.serverId || file.isImage || file.audio) {
+          continue
+        }
+        files.set(file.serverId, file)
+        if (file.ocrText?.trim()) {
+          converted.set(file.serverId, file.ocrText)
+        }
+      }
+    }
+    const plan = documentPlan(messages, (id) => {
+      const file = files.get(id)
+      if (converted.has(id)) {
+        return 'cached'
+      }
+      return file && !approvedSkips.has(id) && isOcrSupportedAttachment(file) ? 'ocr' : 'other'
+    })
+    if (!plan) {
+      return messages
+    }
+    recordDiagnostic('document_limit', 0, 0, {
+      sessionTag: sessionTag(sessionId), documents: plan.total, duplicates: plan.duplicates,
+      action: 'chat',
+    })
+    const { signal } = controller
+    throwIfAborted(signal)
+    const missing = plan.skipped.filter((id) => !approvedSkips.has(id))
+    const prompts = [
+      plan.recognize && translate('documentOcrConfirm', { count: plan.recognize }),
+      missing.length && translate('documentSkipConfirm', {
+        names: missing.map((id) => files.get(id)?.name ?? '?').join('、'),
+      }),
+    ].filter(Boolean)
+    if (prompts.length && !(await confirmDocuments(prompts.join('\n\n'), signal))) {
+      throw new ApiError('protocol', { key: 'documentLimitCancelled' })
+    }
+    throwIfAborted(signal)
+    const replacements = new Map<string, string>()
+    const changes = new Map<string, string>()
+    const unreadable: string[] = []
+    let progress = 0
+    try {
+      for (const id of plan.inline) {
+        const file = files.get(id)
+        if (!file) {
+          throw new ApiError('protocol', { key: 'documentTextMissing', params: { name: '?' } })
+        }
+        let text = converted.get(id)
+        if (!text) {
+          const blob = await loadSessionAttachment(sessionId, file.id)
+          throwIfAborted(signal)
+          showToast({ key: 'documentOcrProgress', params: { current: ++progress, total: plan.recognize } })
+          text = blob ? await recognizeFileText(settingsSnapshot.apiKey ?? '', blob, file.name, signal) : ''
+          throwIfAborted(signal)
+          if (!text.trim()) {
+            unreadable.push(id)
+            continue
+          }
+          converted.set(id, text)
+          changes.set(file.id, text)
+        }
+        replacements.set(id, `【文档 OCR：${file.name}】\n${text}`)
+      }
+    } finally {
+      if (changes.size && requestEpoch === historyEpoch && !signal.aborted && getSession(sessionId)) {
+        saveOcrTexts(sessionId, changes)
+      }
+    }
+    if (unreadable.length) {
+      const names = unreadable.map((id) => files.get(id)?.name ?? '?').join('、')
+      if (!(await confirmDocuments(translate('documentUnreadable', { names }), signal))) {
+        throw new ApiError('protocol', { key: 'documentLimitCancelled' })
+      }
+      throwIfAborted(signal)
+    }
+    const skipped = [...plan.skipped, ...unreadable]
+    recordDiagnostic('document_ready', 0, 0, {
+      action: 'chat', sessionTag: sessionTag(sessionId), documents: plan.total,
+      duplicates: plan.duplicates, converted: replacements.size, skipped: skipped.length,
+    })
+    for (const id of skipped) {
+      approvedSkips.add(id)
+      replacements.set(id, `【文档：${files.get(id)?.name ?? '?'}｜本次未发送正文】`)
+    }
+    return replaceDocuments(messages, replacements, (id) =>
+      `【重复附件：${files.get(id)?.name ?? '?'}，参见首次引用】`
+    )
+  }
   const rpCompactionOptions = {
+    fitDocuments,
     signal: controller.signal,
     percent: settingsSnapshot.rpCompressionPercent,
     showCompaction: showRpCompaction,
@@ -4061,6 +4244,8 @@ const runReply = async (
             body.tools = [...tools, ...memoryTools]
           }
         }
+        body.messages = await fitDocuments(body.messages)
+        throwIfAborted(controller.signal)
         if (activeMemory) {
           const [latest, latestSession] = await Promise.all([
             readOptionalMemory(loadMemoryProfile),
@@ -4070,7 +4255,7 @@ const runReply = async (
             activeMemory = undefined
             offeredMemory = false
             body.system = baseSystem
-            body.messages = makeMessages(false).messages
+            body.messages = await fitDocuments(makeMessages(false).messages)
             body.tools = tools.length > 0 ? tools : undefined
           }
         }

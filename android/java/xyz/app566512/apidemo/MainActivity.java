@@ -457,8 +457,8 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
-                diagnosticLog.recordNativeEvent(
-                        detail != null && detail.didCrash() ? "webview_crash" : "webview_terminated", 0);
+                diagnosticLog.recordMemory(MainActivity.this,
+                        detail != null && detail.didCrash() ? "webview_crash" : "webview_terminated", -1);
                 Log.e("ApiDemoWebView", "WebView render process gone, didCrash="
                         + (detail != null && detail.didCrash()));
                 stopTiltSensor();
@@ -930,6 +930,12 @@ public class MainActivity extends Activity {
     protected void onPause() {
         stopTiltSensor();
         super.onPause();
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (diagnosticLog != null) diagnosticLog.recordMemory(this, "memory_trim", level);
     }
 
     @Override
@@ -3338,6 +3344,11 @@ public class MainActivity extends Activity {
                 }
                 dispatchExportJson(payload);
             }
+        }
+
+        @JavascriptInterface
+        public void appendDiagnosticDetails(String event, int status, int durationMs, String fields) {
+            diagnosticLog.recordWebEvent(event, status, durationMs, fields);
         }
 
         @JavascriptInterface

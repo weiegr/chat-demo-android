@@ -36,6 +36,7 @@ import { ensureApiKey, openSettingsPage } from '../components/settings/settingsD
 import { SettingsDialog } from '../components/settings/SettingsDialog.js'
 import { ImagePreview } from '../components/messages/ImagePreview.js'
 import { closeImagePreview } from '../components/messages/imagePreviewState.js'
+import { DocumentApproval } from '../components/chatInput/DocumentApproval.js'
 import { Toast } from '../components/base/Toast.js'
 import { showToast } from '../components/base/toastState.js'
 import { isUsingMemoryStorage } from '../services/chat/db.js'
@@ -393,6 +394,7 @@ export const App = () => {
       <SettingsDialog />
       <BillingDialog />
       <ImagePreview />
+      <DocumentApproval />
       <Toast />
     </RpContextProgress>
   )

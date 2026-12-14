@@ -109,6 +109,7 @@ export const prepareRpTurn = async ({
   manual = false,
   signal,
   showCompaction,
+  fitDocuments,
   saveSummary,
 }: {
   apiKey: string
@@ -119,6 +120,7 @@ export const prepareRpTurn = async ({
   percent: number
   manual?: boolean
   signal: AbortSignal
+  fitDocuments: (messages: MessageParam[]) => Promise<MessageParam[]>
   showCompaction: (active: boolean) => void
   saveSummary: (replyId: string, summary: string) => boolean
 }): Promise<{
@@ -183,7 +185,7 @@ export const prepareRpTurn = async ({
             {
               model: 'deepseek-flash',
               system,
-              messages,
+              messages: await fitDocuments(messages),
               max_tokens: Math.min(summaryLimit, available),
               thinking: { type: 'disabled' },
             },
@@ -213,6 +215,9 @@ export const prepareRpTurn = async ({
           summaryFailed = true
         } catch (error) {
           signal.throwIfAborted()
+          if (error instanceof ApiError && error.localMessage?.key === 'documentLimitCancelled') {
+            throw error
+          }
           if (manual) {
             throw error instanceof ApiError
               ? error

@@ -21,4 +21,7 @@ pnpm run test:billing:ui
 node checks/ui.mjs dist tmp/billing-ui/zh
 node checks/ui.mjs dist tmp/billing-ui/en --en
 node checks/ui.mjs dist tmp/billing-ui/time --time
+node checks/ui.mjs dist tmp/edit-fast --edit-reply
+node checks/ui.mjs dist tmp/edit-expert --edit-reply --expert
+node checks/ui.mjs dist tmp/edit-rp --edit-reply --rp
 ```

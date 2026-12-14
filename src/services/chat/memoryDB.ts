@@ -43,6 +43,10 @@ class MemoryStore {
     return this.records.get(key)
   }
 
+  async getKey(key: string): Promise<string | undefined> {
+    return this.records.has(key) ? key : undefined
+  }
+
   async getAll(): Promise<unknown[]> {
     return [...this.records.values()]
   }

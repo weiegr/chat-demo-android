@@ -32,7 +32,9 @@ const getModeForVideo = (sessionId: string | null) =>
     : (useChatStore.getState().sessionCache[sessionId]?.mode ?? 'fast')
 
 const getEditForDraft = (draftKey: string | null, edit: ActiveUserEdit | null) =>
-  edit && getEditDraftKey(edit.sessionId, edit.messageId) === draftKey ? edit : null
+  edit?.kind === 'user' && getEditDraftKey(edit.sessionId, edit.messageId) === draftKey
+    ? edit
+    : null
 
 type Work =
   | { kind: 'frames'; controller: AbortController }

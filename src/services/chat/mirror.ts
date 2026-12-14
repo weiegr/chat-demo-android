@@ -1,4 +1,4 @@
-import { recordDiagnostic } from '../diagnostics.js'
+import { recordDiagnostic, sessionTag } from '../diagnostics.js'
 import type { Session } from './types.js'
 
 type MirrorBridge = {
@@ -26,7 +26,11 @@ const getBridge = () => {
 export const hasSessionMirror = () => Boolean(getBridge())
 
 // 原生失败不能让已提交的 IndexedDB 操作报错。诊断中不带会话 ID 或内容。
-const write = (operation: (bridge: MirrorBridge) => boolean) => {
+const write = (
+  operation: (bridge: MirrorBridge) => boolean,
+  action: 'save' | 'delete' | 'other' = 'other',
+  id?: string
+) => {
   const bridge = getBridge()
   if (!bridge) {
     return
@@ -38,14 +42,14 @@ const write = (operation: (bridge: MirrorBridge) => boolean) => {
   } catch {
     // 过桥异常与原生写入失败统一记录。
   }
-  recordDiagnostic('mirror_error')
+  recordDiagnostic('mirror_error', 0, 0, { action, sessionTag: id ? sessionTag(id) : undefined })
 }
 
 export const mirrorSession = (session: Session) =>
-  write((bridge) => bridge.mirrorPutSession(session.id, session.updatedAt, JSON.stringify(session)))
+  write((bridge) => bridge.mirrorPutSession(session.id, session.updatedAt, JSON.stringify(session)), 'save', session.id)
 
 export const mirrorDeleteSessions = (ids: readonly string[]) =>
-  write((bridge) => bridge.mirrorDelete(JSON.stringify(ids)))
+  write((bridge) => bridge.mirrorDelete(JSON.stringify(ids)), 'delete', ids.length === 1 ? ids[0] : undefined)
 
 export const clearMirroredSessions = () => write((bridge) => bridge.mirrorClearSessions())
 
@@ -82,7 +86,7 @@ export const listMirroredSessions = (): Map<string, number> | undefined => {
   } catch {
     // 读取失败不能当作空镜像。
   }
-  recordDiagnostic('mirror_error')
+  recordDiagnostic('mirror_error', 0, 0, { action: 'list' })
   return undefined
 }
 
@@ -103,6 +107,6 @@ export const readMirroredSession = (id: string): Session | undefined => {
   } catch {
     // 单条损坏不妨碍其他会话恢复。
   }
-  recordDiagnostic('mirror_error')
+  recordDiagnostic('mirror_error', 0, 0, { action: 'read', sessionTag: sessionTag(id) })
   return undefined
 }
