@@ -380,6 +380,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-shrink: 0;
   margin: 6px 6px 0;
   padding: 6px 8px 6px 14px;
   border-radius: 20px;
@@ -393,6 +394,17 @@
   [data-ds-dark-theme] [data-chat-bg='true'] & {
     background-color: rgba(255, 255, 255, 0.1);
   }
+}
+
+.editBannerReply {
+  padding: 5px 6px 5px 14px;
+}
+
+.editBannerActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .editBannerTitle {
@@ -430,6 +442,50 @@
   svg {
     width: 13px;
     height: 13px;
+  }
+}
+
+.editBannerAction {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.editBannerConfirm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-static-neutral-bluish-00);
+  cursor: pointer;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  transition:
+    background 0.2s ease,
+    opacity 0.2s ease;
+
+  svg {
+    width: 14px;
+    height: 14px;
+  }
+
+  &:focus-visible {
+    outline: 2px solid var(--dsw-alias-button-primary-fill);
+    outline-offset: 2px;
+  }
+
+  @media (hover: hover) {
+    &:not(.disabled):hover {
+      background: var(--dsw-alias-button-primary-hover);
+    }
+  }
+
+  &.disabled {
+    opacity: 0.38;
+    cursor: not-allowed;
   }
 }
 
@@ -706,6 +762,11 @@
   max-height: 336px;
 }
 
+.replyEditing .textarea,
+.replyEditing .mirror {
+  padding-bottom: 14px;
+}
+
 @media not all and (min-width: 768px) {
   .wrapper {
     --input-padding-top: 15px;
@@ -724,6 +785,11 @@
   .mirror {
     min-height: calc(var(--line-height) + var(--input-padding-top) + 2px);
     padding: var(--input-padding-top) 16px 2px 18px;
+  }
+
+  .replyEditing .textarea,
+  .replyEditing .mirror {
+    padding-bottom: 16px;
   }
 
   .textareaWrapper {

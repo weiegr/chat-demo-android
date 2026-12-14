@@ -1611,6 +1611,7 @@ const Input = ({
           styles.wrapper,
           sessionId === null ? styles.home : styles.session,
           activeEdit && styles.editing,
+          replyEdit && styles.replyEditing,
           voiceActive && styles.voiceActive
         )}
         onClick={(event) => {
@@ -1620,19 +1621,46 @@ const Input = ({
         }}
       >
         {activeEdit ? (
-          <div className={styles.editBanner}>
-            <span className={styles.editBannerTitle}>
-              {t(replyEdit ? 'editReply' : 'editInputTitle')}
-            </span>
-            <button
-              type="button"
-              className={styles.editBannerClose}
-              aria-label={t('close')}
-              onClick={cancelUserEdit}
-            >
-              <IconCloseOutline16 />
-            </button>
-          </div>
+          replyEdit ? (
+            <div className={clsx(styles.editBanner, styles.editBannerReply)}>
+              <span className={styles.editBannerTitle}>{t('editReply')}</span>
+              <div className={styles.editBannerActions}>
+                <button
+                  type="button"
+                  className={clsx(styles.editBannerClose, styles.editBannerAction)}
+                  aria-label={t('close')}
+                  onClick={cancelUserEdit}
+                >
+                  <IconCloseOutline16 />
+                </button>
+                <button
+                  type="button"
+                  className={clsx(
+                    styles.editBannerConfirm,
+                    styles.editBannerAction,
+                    !canSend && styles.disabled
+                  )}
+                  aria-label={t('saveReplyVersion')}
+                  disabled={!canSend}
+                  onClick={send}
+                >
+                  <IconCheckOutline16 />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className={styles.editBanner}>
+              <span className={styles.editBannerTitle}>{t('editInputTitle')}</span>
+              <button
+                type="button"
+                className={styles.editBannerClose}
+                aria-label={t('close')}
+                onClick={cancelUserEdit}
+              >
+                <IconCloseOutline16 />
+              </button>
+            </div>
+          )
         ) : null}
         {!replyEdit ? (
           <DraftAttachments
@@ -1735,136 +1763,122 @@ const Input = ({
             />
           ) : null}
         </DraftTextarea>
-        <div ref={controlsParallaxRef} className={styles.functionRow}>
-          {replyEdit ? null : (
+        {!replyEdit ? (
+          <div ref={controlsParallaxRef} className={styles.functionRow}>
             <ChatModeToggles mode={activeMode} sessionId={sessionId} disabled={switching} />
-          )}
-          <div className={styles.right}>
-            {replyEdit ? (
-              <button
-                type="button"
-                className={clsx(styles.sendButton, !canSend && styles.disabled)}
-                aria-label={t('saveReplyVersion')}
-                disabled={!canSend}
-                onClick={send}
-              >
-                <IconCheckOutline16 />
-              </button>
-            ) : (
-              <>
-                {isMobile ? (
-                  <button
-                    type="button"
-                    className={styles.plusButton}
-                    aria-label={attachMenuOpen ? t('collapseAttachments') : t('expandAttachments')}
-                    aria-expanded={attachMenuOpen}
-                    disabled={importingHistory}
-                    onPointerDown={prewarmAttachMotion}
-                    onClick={toggleAttachMenu}
-                  >
-                    <IconPlusCircleOutline24 open={attachMenuOpen} />
-                  </button>
-                ) : callAction || videoAction ? (
-                  <Menu
-                    align="end"
-                    onOpenChange={setDesktopAttachMenuOpen}
-                    options={[fileAction, videoAction, callAction]
-                      .filter((item) => item !== null)
-                      .map(({ onClick, ...item }) => ({ ...item, onSelect: onClick }))}
-                  >
-                    {({ open, toggle }) => (
-                      <IconButton
-                        size="m"
-                        tone="primary"
-                        icon={<IconPaperclipOutline16 />}
-                        tooltip={t('expandAttachments')}
-                        aria-haspopup="menu"
-                        aria-expanded={open}
-                        disabled={importingHistory}
-                        onClick={toggle}
-                      />
-                    )}
-                  </Menu>
-                ) : (
-                  <IconButton
-                    size="m"
-                    tone="primary"
-                    icon={<IconPaperclipOutline16 />}
-                    tooltip={t('uploadFile')}
-                    disabled={importingHistory}
-                    onClick={fileAction.onClick}
-                  />
-                )}
-                <input
-                  ref={cameraInputRef}
-                  type="file"
-                  accept="image/*"
-                  capture="environment"
-                  hidden
-                  onChange={handleFilesSelected}
+            <div className={styles.right}>
+              {isMobile ? (
+                <button
+                  type="button"
+                  className={styles.plusButton}
+                  aria-label={attachMenuOpen ? t('collapseAttachments') : t('expandAttachments')}
+                  aria-expanded={attachMenuOpen}
+                  disabled={importingHistory}
+                  onPointerDown={prewarmAttachMotion}
+                  onClick={toggleAttachMenu}
+                >
+                  <IconPlusCircleOutline24 open={attachMenuOpen} />
+                </button>
+              ) : callAction || videoAction ? (
+                <Menu
+                  align="end"
+                  onOpenChange={setDesktopAttachMenuOpen}
+                  options={[fileAction, videoAction, callAction]
+                    .filter((item) => item !== null)
+                    .map(({ onClick, ...item }) => ({ ...item, onSelect: onClick }))}
+                >
+                  {({ open, toggle }) => (
+                    <IconButton
+                      size="m"
+                      tone="primary"
+                      icon={<IconPaperclipOutline16 />}
+                      tooltip={t('expandAttachments')}
+                      aria-haspopup="menu"
+                      aria-expanded={open}
+                      disabled={importingHistory}
+                      onClick={toggle}
+                    />
+                  )}
+                </Menu>
+              ) : (
+                <IconButton
+                  size="m"
+                  tone="primary"
+                  icon={<IconPaperclipOutline16 />}
+                  tooltip={t('uploadFile')}
+                  disabled={importingHistory}
+                  onClick={fileAction.onClick}
                 />
-                {videoAllowed ? (
-                  <input
-                    ref={videoInputRef}
-                    type="file"
-                    accept="video/*"
-                    hidden
-                    onChange={(event) => {
-                      const files = Array.from(event.target.files ?? [])
-                      event.target.value = ''
-                      void video.add(files)
-                    }}
-                  />
-                ) : null}
+              )}
+              <input
+                ref={cameraInputRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                hidden
+                onChange={handleFilesSelected}
+              />
+              {videoAllowed ? (
                 <input
-                  ref={albumInputRef}
+                  ref={videoInputRef}
                   type="file"
-                  accept="image/*"
-                  multiple
+                  accept="video/*"
                   hidden
-                  onChange={handleFilesSelected}
+                  onChange={(event) => {
+                    const files = Array.from(event.target.files ?? [])
+                    event.target.value = ''
+                    void video.add(files)
+                  }}
                 />
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  multiple
-                  hidden
-                  accept={audioAllowed ? `${ACCEPT},${AUDIO_ACCEPT}` : ACCEPT}
-                  onChange={handleFilesSelected}
+              ) : null}
+              <input
+                ref={albumInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={handleFilesSelected}
+              />
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                hidden
+                accept={audioAllowed ? `${ACCEPT},${AUDIO_ACCEPT}` : ACCEPT}
+                onChange={handleFilesSelected}
+              />
+              {streaming && sessionId ? (
+                <button
+                  type="button"
+                  className={styles.sendButton}
+                  aria-label={t('chatInputStopButtonTooltip')}
+                  onClick={() => {
+                    stopReadAloud()
+                    stopReply(sessionId)
+                  }}
+                >
+                  <IconStopFill16 />
+                </button>
+              ) : canSend ? (
+                <button
+                  type="button"
+                  className={styles.sendButton}
+                  aria-label={t('send')}
+                  onClick={send}
+                >
+                  <IconSendOutline16 />
+                </button>
+              ) : processingAudio ? null : (
+                <VoiceButton
+                  active={voiceActive}
+                  mobile={isMobile}
+                  disabled={!voice.available}
+                  onClick={toggleVoiceMode}
                 />
-                {streaming && sessionId ? (
-                  <button
-                    type="button"
-                    className={styles.sendButton}
-                    aria-label={t('chatInputStopButtonTooltip')}
-                    onClick={() => {
-                      stopReadAloud()
-                      stopReply(sessionId)
-                    }}
-                  >
-                    <IconStopFill16 />
-                  </button>
-                ) : canSend ? (
-                  <button
-                    type="button"
-                    className={styles.sendButton}
-                    aria-label={t('send')}
-                    onClick={send}
-                  >
-                    <IconSendOutline16 />
-                  </button>
-                ) : processingAudio ? null : (
-                  <VoiceButton
-                    active={voiceActive}
-                    mobile={isMobile}
-                    disabled={!voice.available}
-                    onClick={toggleVoiceMode}
-                  />
-                )}
-              </>
-            )}
+              )}
+            </div>
           </div>
-        </div>
+        ) : null}
         {!replyEdit && dragging ? <DragMask /> : null}
       </div>
       {isMobile && !replyEdit ? (

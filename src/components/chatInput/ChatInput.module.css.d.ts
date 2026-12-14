@@ -18,9 +18,14 @@ declare const styles: {
   readonly home: string
   readonly voiceActive: string
   readonly editing: string
+  readonly replyEditing: string
   readonly editBanner: string
+  readonly editBannerReply: string
+  readonly editBannerActions: string
   readonly editBannerTitle: string
   readonly editBannerClose: string
+  readonly editBannerAction: string
+  readonly editBannerConfirm: string
   readonly attachments: string
   readonly attachment: string
   readonly attachmentFailed: string
