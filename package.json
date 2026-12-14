@@ -11,6 +11,8 @@
     "build:single": "rm -rf dist-single && SINGLE_FILE=1 NODE_ENV=production rspack build -c rspack.config.ts && node scripts/inline-dist.mjs",
     "build:apk": "rspack build --node-env production -c rspack.config.ts && node scripts/build-apk.mjs",
     "type": "tsc -p tsconfig.json",
+    "test:billing": "tsc --noEmit false --outDir .billing-test && node --test checks/billing.test.mjs",
+    "test:billing:ui": "rspack build --node-env production -c rspack.config.ts && node checks/ui.mjs && node checks/ui.mjs --en && node checks/ui.mjs --time",
     "lint": "oxlint src rspack.config.ts",
     "format": "oxfmt --write ."
   },
