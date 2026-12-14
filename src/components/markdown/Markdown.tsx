@@ -31,6 +31,7 @@ export const Markdown = memo(function Markdown({
   disableLink,
   sources,
   renderHtml = false,
+  selectScope,
 }: {
   content: string
   loading: boolean
@@ -39,6 +40,7 @@ export const Markdown = memo(function Markdown({
   disableLink: boolean
   sources?: Source[]
   renderHtml?: boolean
+  selectScope?: string
 }) {
   const scrollToBottom = useScrollToBottom()
   const throttledMarkdown = useThrottleMarkdownRender(content, loading)
@@ -98,7 +100,11 @@ export const Markdown = memo(function Markdown({
   if (mixedSegments && splitResult) {
     const lastIndex = mixedSegments.length - 1
     return (
-      <div key={cacheKey} className={clsx('ds-markdown', className)}>
+      <div
+        key={cacheKey}
+        className={clsx('ds-markdown', className)}
+        data-select-scope={selectScope}
+      >
         {mixedSegments.map((seg, index) =>
           seg.type === 'html' ? (
             <HtmlBlock
@@ -129,6 +135,7 @@ export const Markdown = memo(function Markdown({
       ast={ast}
       loading={loading}
       renderHtml={renderHtml}
+      selectScope={selectScope}
       onUpdate={scrollToBottom}
     />
   ) : null

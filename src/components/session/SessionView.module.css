@@ -82,6 +82,8 @@
   padding: 10px 18px 6px;
   box-sizing: border-box;
   background: var(--dsw-alias-bg-base);
+  -webkit-user-select: none;
+  user-select: none;
 
   [data-chat-bg='true'] & {
     background: transparent;
@@ -246,6 +248,8 @@
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
   color: var(--dsw-alias-label-secondary);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .switchStatus button {

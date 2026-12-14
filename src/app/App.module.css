@@ -99,6 +99,8 @@
   color: var(--dsw-alias-label-primary);
   background-color: var(--dsw-alias-bg-base);
   font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .restoreNotice {
@@ -113,6 +115,8 @@
   background-color: var(--dsw-alias-bg-base);
   border-bottom: 1px solid var(--dsw-alias-border-l1);
   font-size: 14px;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .restoreNoticeActions {
@@ -140,6 +144,8 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 14px;
   text-align: center;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 @media not all and (min-width: 768px) {

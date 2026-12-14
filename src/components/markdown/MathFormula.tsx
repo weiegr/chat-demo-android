@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { ensureKatex, type Katex } from '../../services/markdown/katex.js'
 import { normalizeKatexCompat } from '../../services/markdown/katexCompat.js'
+import { layoutMathCard } from './mathCard.js'
 
 /** renderToString 外层包裹的标签，组件自己渲染外层，这里切掉 */
 const KATEX_WRAPPER = {
@@ -10,7 +11,7 @@ const KATEX_WRAPPER = {
 
 type MathHtmlResult = {
   html: string
-  renderMode: 'katex' | 'fallback'
+  renderMode: 'katex' | 'card' | 'fallback'
 }
 
 const noop = () => {}
@@ -67,9 +68,19 @@ const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
     const render = (source: string) => {
       const [prefix, suffix] = KATEX_WRAPPER[isInline ? 'inline' : 'display']
       const html = katex
-        .renderToString(source, { throwOnError: true, strict: false, displayMode: !isInline })
+        .renderToString(source, {
+          throwOnError: true,
+          strict: false,
+          displayMode: !isInline,
+          // 块级 array 默认行距略微舒展（1.25），避免中文卡片与 \hline 紧贴；每次新建对象防止公式内 \gdef 跨公式污染
+          ...(isInline ? {} : { macros: { '\\arraystretch': '1.25' } }),
+        })
         .slice(prefix.length, -suffix.length)
-      const result: MathHtmlResult = { html, renderMode: 'katex' }
+      const card =
+        !isInline && source.includes('colorbox') && source.includes('\\begin{array}')
+          ? layoutMathCard(html)
+          : null
+      const result: MathHtmlResult = { html: card ?? html, renderMode: card ? 'card' : 'katex' }
       previousResultRef.current = result
       setCachedMath(cacheKey, result)
       return result
@@ -86,10 +97,7 @@ const useMathHtml = (input: string, isInline: boolean): MathHtmlResult => {
           lastError = secondError
         }
       }
-      if (
-        lastError instanceof Error &&
-        lastError.message.includes('Font metrics not found')
-      ) {
+      if (lastError instanceof Error && lastError.message.includes('Font metrics not found')) {
         const normalizedNoBold = normalizeKatexCompat(input, { avoidBoldMath: true })
         if (normalizedNoBold !== input && normalizedNoBold !== normalized) {
           try {
@@ -111,7 +119,10 @@ export const MathBlock = memo(function MathBlock({ value }: { value: string }) {
   }
   return (
     <span className="katex-display ds-markdown-math">
-      <span className="katex" dangerouslySetInnerHTML={{ __html: html }}></span>
+      <span
+        className={renderMode === 'card' ? 'katex ds-math-responsive' : 'katex'}
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
     </span>
   )
 })

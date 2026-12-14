@@ -229,15 +229,101 @@
   overflow-x: auto;
 }
 
-.ds-markdown-math.katex-display {
+/*
+ * 覆盖按需加载的 katex.min.css（1.21em + 衬线中文）：
+ * 收紧整体字号与正文对齐，中文改用无衬线正文字体并按视觉字高微缩，
+ * 避免公式与 LaTeX 卡片在移动端显得过大、行间拥挤。
+ */
+.ds-markdown .katex {
+  font-size: 1.03em;
+  line-height: 1.3;
+}
+
+.ds-markdown .katex:not(.ds-math-responsive) .cjk_fallback {
+  font-family: var(--dsw-font-family);
+  font-size: 0.88em;
+}
+
+.ds-markdown .katex:not(.ds-math-responsive) .textbf.cjk_fallback {
+  font-weight: 600;
+}
+
+.ds-markdown .katex .boxpad {
+  padding: 0 0.42em;
+}
+
+.ds-markdown .ds-markdown-math.katex-display {
   display: flex;
-  justify-content: safe center;
   box-sizing: border-box;
   overflow-y: hidden;
-  padding: 4px;
+  overscroll-behavior-x: contain;
+  margin: 12px 0;
+  padding: 4px 0;
 
   > .katex {
     flex: none;
+    /* 空间不足时从左侧开始滚动，兼容不支持 safe center 的 WebView。 */
+    margin: 0 auto;
+  }
+
+  > .ds-math-responsive {
+    width: 100%;
+    max-width: 26em;
+    font-size: 0.95em;
+    line-height: 1.55;
+    white-space: normal;
+    text-align: left;
+  }
+}
+
+.ds-markdown .katex .ds-math-card {
+  display: block;
+  border: 1px solid transparent;
+  padding: 0.35em 5%;
+  padding-inline: clamp(0.55em, 12% - 1em, 1em);
+  overflow-wrap: anywhere;
+  word-break: normal;
+
+  .ds-math-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    position: relative;
+    min-height: 1.55em;
+    padding: 0.33em 0;
+  }
+
+  .ds-math-row::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 100%;
+    border-top: 1px var(--row-rule, none) var(--card-rule, currentColor);
+    opacity: 0.35;
+  }
+
+  .ds-math-heading {
+    padding-bottom: 0.5em;
+  }
+
+  .ds-math-row > span {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .ds-math-row > span + span {
+    margin-left: 0.7em;
+    margin-left: clamp(0.35em, 5% - 0.2em, 0.7em);
+  }
+
+  .ds-math-numbered > span:first-child {
+    min-width: 1.2em;
+    text-align: center;
+  }
+
+  .ds-math-numbered > span:nth-child(2) {
+    flex: 1 1 3em;
+    text-wrap: balance;
   }
 }
 
@@ -248,14 +334,12 @@
   padding-block: 2px;
 }
 
-.ds-markdown > * .ds-markdown-math {
-  margin: 16px 0;
-}
-
+.ds-markdown > .ds-markdown-math:first-child,
 .ds-markdown > * .ds-markdown-math:first-child {
   margin-top: 0;
 }
 
+.ds-markdown > .ds-markdown-math:last-child,
 .ds-markdown > * .ds-markdown-math:last-child {
   margin-bottom: 0;
 }

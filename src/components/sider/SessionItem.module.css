@@ -254,6 +254,8 @@
   font: inherit;
   font-size: 14px;
   outline: none;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 @media not all and (min-width: 768px) {

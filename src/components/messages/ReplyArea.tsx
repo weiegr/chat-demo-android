@@ -321,6 +321,7 @@ function CompactionTimeline({
       cacheKey={id + '-compaction'}
       loading={false}
       disableLink
+      selectScope="compaction"
     />
   )
   return (
@@ -1230,6 +1231,7 @@ const StepItem = memo(function StepItem({
             loading={thinking}
             cacheKey={`${message.id}-${step.key}`}
             disableLink
+            selectScope="thinking"
           />
         </ContentItem>
       )
@@ -1244,6 +1246,7 @@ const StepItem = memo(function StepItem({
             disableLink={false}
             sources={sources}
             renderHtml={toolRenderHtmlEnabled}
+            selectScope="thinking-text"
           />
         </ContentItem>
       )

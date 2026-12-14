@@ -385,12 +385,14 @@ export const MarkdownAstRenderer = memo(function MarkdownAstRenderer({
   loading = false,
   renderHtml = false,
   bare = false,
+  selectScope,
 }: {
   ast: Root
   className?: string
   loading?: boolean
   renderHtml?: boolean
   bare?: boolean
+  selectScope?: string
   /**
    * layoutEffect 之后触发 -> 进行页面滚动
    */
@@ -414,10 +416,10 @@ export const MarkdownAstRenderer = memo(function MarkdownAstRenderer({
       return content
     }
     return (
-      <div className={clsx('ds-markdown', className)}>
+      <div className={clsx('ds-markdown', className)} data-select-scope={selectScope}>
         {/* 解析器在根节点下产出块级内容。 */}
         {content}
       </div>
     )
-  }, [className, ast.children, loading, renderHtml, bare])
+  }, [className, ast.children, loading, renderHtml, bare, selectScope])
 })

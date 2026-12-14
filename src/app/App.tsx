@@ -7,6 +7,7 @@ import { initApiKey, useSettings } from '../services/settings.js'
 import { useActiveChatBackgroundUrl } from '../services/chatBackground.js'
 import { initGlobalMemory } from '../services/chat/globalMemory.js'
 import { useIsMobile, useMobileViewport, usePreventPageScroll } from './viewport.js'
+import { bindSelectionScope, clearSelectionScope } from './selectionScope.js'
 import {
   bindChatPersistence,
   createLiveSession,
@@ -127,6 +128,7 @@ export const App = () => {
     [ready, importingHistory]
   )
   useEffect(bindAutoBackup, [])
+  useEffect(bindSelectionScope, [])
   useEffect(() => {
     if (snapshotRestoreCount) {
       setLiveCall(null)
@@ -134,11 +136,14 @@ export const App = () => {
       closeBilling()
       closeImagePreview()
       stopReadAloud()
+      clearSelectionScope()
     }
   }, [snapshotRestoreCount])
 
   // 搜索结果面板只属于当前会话
   useEffect(closeSearchPanel, [activeId])
+  // 切换会话时清除消息选择边界锁
+  useEffect(clearSelectionScope, [activeId])
   // 切换会话时收起单轮用量弹窗
   useEffect(closeBilling, [activeId])
   // 切换会话时收起图片预览

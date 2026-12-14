@@ -2,9 +2,10 @@
  * KaTeX 0.16 文本模式兼容修复：
  * 仅在原始 renderToString 抛错后作为二次尝试调用，不影响任何标准数学公式。
  * 解决官方导出 / RP 样式模板中常见的两类 KaTeX 文本模式报错：
- * 1. `\textsf{}` / `\textbf{}` / `\text{}` / `\colorbox{}{}` 内的中文中圆点 `·`（U+00B7）
+ * 1. `\textsf{}` / `\textbf{}` / `\text{}` / `\colorbox{}{}` / `\fcolorbox{}{}{}` 内的中文中圆点 `·`（U+00B7）
  *    在 KaTeX 文本模式下映射为未定义的 `\cdotp`，以及部分数学 Unicode 符号报错；
- * 2. 文本模式内直接嵌套 `\substack{...}` 或常见数学符号命令（如 `\cdot`、`\bullet`）触发的
+ * 2. 文本模式内直接嵌套 `\begin{array}...\end{array}` 等数学环境、`\substack{...}` 等数学排版命令，
+ *    或常见数学符号命令（如 `\cdot`、`\bullet`）触发的
  *    `Can't use function '\begin' in text mode` / `Undefined control sequence`。
  */
 
@@ -19,12 +20,51 @@ const TEXT_MODE_COMMANDS: Record<string, number> = {
   textup: 0,
   textnormal: 0,
   textmd: 0,
+  emph: 0,
   hbox: 0,
   mbox: 0,
+  fbox: 0,
   raisebox: 1,
   colorbox: 1,
   fcolorbox: 2,
 }
+
+/** 文本模式下允许自动切入内联数学模式渲染的 KaTeX 数学环境 */
+const MATH_MODE_ENVIRONMENTS = new Set([
+  'array',
+  'darray',
+  'matrix',
+  'pmatrix',
+  'bmatrix',
+  'Bmatrix',
+  'vmatrix',
+  'Vmatrix',
+  'matrix*',
+  'pmatrix*',
+  'bmatrix*',
+  'Bmatrix*',
+  'vmatrix*',
+  'Vmatrix*',
+  'smallmatrix',
+  'subarray',
+  'cases',
+  'dcases',
+  'rcases',
+  'drcases',
+  'align',
+  'align*',
+  'aligned',
+  'split',
+  'gathered',
+  'gather',
+  'gather*',
+  'alignat',
+  'alignat*',
+  'alignedat',
+  'equation',
+  'equation*',
+  'CD',
+])
 
 /** 文本模式下允许自动切入内联数学模式渲染的排版命令 -> 必填花括号参数数量 */
 const MATH_MODE_COMMANDS: Record<string, number> = {
@@ -376,6 +416,52 @@ const findClosingParenMath = (input: string, from: number): number => {
   return -1
 }
 
+/** 从 `\begin{env}` 之后查找配对的 `\end{env}`（支持同名嵌套），未闭合返回 null */
+const findMatchingEnvironmentEnd = (
+  input: string,
+  from: number,
+  envName: string
+): { bodyEnd: number; end: number } | null => {
+  let i = from
+  let depth = 1
+  while (i < input.length) {
+    if (input[i] !== '\\') {
+      i++
+      continue
+    }
+    const next = input[i + 1]
+    if (!next) {
+      return null
+    }
+    if (!isAsciiLetter(next)) {
+      i += 2
+      continue
+    }
+    let cmdEnd = i + 2
+    while (cmdEnd < input.length && isAsciiLetter(input[cmdEnd])) {
+      cmdEnd++
+    }
+    const cmd = input.slice(i + 1, cmdEnd)
+    if (cmd === 'begin' || cmd === 'end') {
+      const nameGroup = readBracedGroup(input, cmdEnd)
+      if (nameGroup && nameGroup.inner.trim() === envName) {
+        if (cmd === 'begin') {
+          depth++
+        } else {
+          depth--
+          if (depth === 0) {
+            return { bodyEnd: i, end: nameGroup.end }
+          }
+        }
+        i = nameGroup.end
+        continue
+      }
+    }
+    i = cmdEnd
+  }
+  return null
+}
+
 const wrapInlineMath = (mathBody: string, wrapNoBold: boolean): string =>
   wrapNoBold ? `\\textmd{$${mathBody}$}` : `$${mathBody}$`
 
@@ -485,7 +571,13 @@ const transformSegment = (input: string, ctx: CompatContext): string => {
             restoreBold: false,
             avoidBoldMath: ctx.avoidBoldMath,
           })
-          const wrappedBody = shouldRestoreBold ? `\\textbf{${transformedBody}}` : transformedBody
+          // 多行盒装容器（如 \fcolorbox{...}{...}{\n\begin{array}...\end{array}\n}）去掉首尾格式换行空白，防止两侧多出不对称空格
+          const cleanedBody =
+            (cmd === 'fcolorbox' || cmd === 'colorbox' || cmd === 'fbox') &&
+            /[\r\n]/.test(transformedBody)
+              ? transformedBody.replace(/^[ \t]*\r?\n\s*/, '').replace(/\s*\r?\n[ \t]*$/, '')
+              : transformedBody
+          const wrappedBody = shouldRestoreBold ? `\\textbf{${cleanedBody}}` : cleanedBody
           out += `\\${cmd}${prefixText}${gap}{${wrappedBody}}`
           i = body.end
           continue
@@ -504,6 +596,31 @@ const transformSegment = (input: string, ctx: CompatContext): string => {
           out += `\\${cmd}`
           i = end
           continue
+        }
+
+        // 文本模式下直接嵌套的数学环境（如 \fcolorbox{...}{...}{\begin{array}{l}...\end{array}}）：切入内联数学模式并递归修复内部
+        if (cmd === 'begin') {
+          const nameGroup = readBracedGroup(input, end)
+          const envName = nameGroup ? nameGroup.inner.trim() : ''
+          if (nameGroup && MATH_MODE_ENVIRONMENTS.has(envName)) {
+            const matched = findMatchingEnvironmentEnd(input, nameGroup.end, envName)
+            if (matched) {
+              const wrapNoBold = ctx.avoidBoldMath && boldActive
+              const childCtx: CompatContext = {
+                inTextMode: false,
+                inBold: wrapNoBold ? false : boldActive,
+                restoreBold: wrapNoBold,
+                avoidBoldMath: ctx.avoidBoldMath,
+              }
+              const beginPrefix = input.slice(i, nameGroup.end)
+              const inner = input.slice(nameGroup.end, matched.bodyEnd)
+              const endSuffix = input.slice(matched.bodyEnd, matched.end)
+              const transformedInner = transformSegment(inner, childCtx)
+              out += wrapInlineMath(`${beginPrefix}${transformedInner}${endSuffix}`, wrapNoBold)
+              i = matched.end
+              continue
+            }
+          }
         }
 
         // 文本模式下嵌套的纯数学排版命令（如 \overset、\underset、\substack、\frac 等）：切入内联数学模式渲染
@@ -582,9 +699,33 @@ const transformSegment = (input: string, ctx: CompatContext): string => {
   return out
 }
 
+// 从 Markdown 复制的数组有时每行都带硬换行标记，行分隔符也被二次转义。
+// 仅在完整的这类输入中还原，保留普通数组的换行和显式空行。
+const restoreArrayLines = (input: string): string => {
+  if (!input.includes('\\begin{array}') || !input.includes('\\end{array}')) {
+    return input
+  }
+  const lines = input
+    .trimEnd()
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+  if (lines.length < 3 || !lines.every((line) => !line || line.endsWith('\\'))) {
+    return input
+  }
+  return lines
+    .map((line) => {
+      const slashes = line.match(/\\+$/)?.[0].length
+      if (slashes === 1 || slashes === 3) {
+        return line.slice(0, -1)
+      }
+      return slashes === 5 ? line.slice(0, -3) : line
+    })
+    .join('\n')
+}
+
 /** 对 KaTeX 原样渲染失败的表达式尝试做文本模式兼容归一化 */
 export const normalizeKatexCompat = (input: string, options: KatexCompatOptions = {}): string =>
-  transformSegment(input, {
+  transformSegment(restoreArrayLines(input), {
     inTextMode: false,
     inBold: false,
     restoreBold: false,

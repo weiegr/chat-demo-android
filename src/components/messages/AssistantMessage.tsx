@@ -225,7 +225,10 @@ export const AssistantMessage = memo(function AssistantMessage({
         </div>
       ) : null}
       {answer && verifiedWriting ? (
-        <div className={clsx('ds-assistant-message-main-content ds-markdown', styles.writingBody)}>
+        <div
+          data-select-scope="assistant"
+          className={clsx('ds-assistant-message-main-content ds-markdown', styles.writingBody)}
+        >
           {answer.text}
         </div>
       ) : answer ? (
@@ -237,6 +240,7 @@ export const AssistantMessage = memo(function AssistantMessage({
           disableLink={false}
           sources={view.sources}
           renderHtml={toolRenderHtmlEnabled}
+          selectScope="assistant"
         />
       ) : null}
       {!refused && view.finalImages.length > 0
@@ -267,9 +271,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           loading={false}
           cacheKey={`${message.id}-template`}
           disableLink={false}
+          selectScope="notice"
         />
       ) : notice ? (
-        <div className={styles.notice}>
+        <div className={styles.notice} data-select-scope="notice">
           <IconWarningOutline16 />
           <span>
             {notice.text}

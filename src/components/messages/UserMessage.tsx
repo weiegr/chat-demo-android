@@ -121,6 +121,7 @@ export const UserMessage = memo(function UserMessage({
       ) : null}
       {message.content ? (
         <div
+          data-select-scope="user"
           className={clsx(
             styles.bubble,
             clickable && styles.clickableBubble,
@@ -129,6 +130,10 @@ export const UserMessage = memo(function UserMessage({
           onClick={
             clickable
               ? () => {
+                  const selection = window.getSelection()
+                  if (selection && !selection.isCollapsed) {
+                    return
+                  }
                   if (!useChatStore.getState().streaming[sessionId]) {
                     startUserEdit(sessionId, message)
                   }

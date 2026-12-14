@@ -32,6 +32,8 @@
   padding: 6px 12px var(--safe-bottom);
   border-right: 1px solid var(--dsw-alias-border-l1);
   background-color: var(--dsw-specific-sidebar-fill);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 /* 无昵称悬浮纯头像模式：列表一路延展到底部边缘，头像悬浮于左下角、右侧完全透明可透视并操作历史会话 */

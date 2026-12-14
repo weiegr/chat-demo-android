@@ -18,6 +18,35 @@ html {
 }
 
 /*
+ * 单消息选择边界锁：
+ * 选区进入某条消息的 [data-select-scope] 时，锁定页面其余内容不可选，
+ * 确保系统“全选”与选择手柄严格停留在当前消息边界内。
+ * 仅使用 Selectors Level 3 基础语法，兼容旧版 Android WebView。
+ */
+html[data-select-scoped='true'] body {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+html[data-select-scoped='true'] [data-select-scope]:not([data-select-active='true']),
+html[data-select-scoped='true'] [data-select-scope]:not([data-select-active='true']) * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+html[data-select-scoped='true'] [data-select-active='true'] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
+
+html[data-select-scoped='true'] input,
+html[data-select-scoped='true'] textarea,
+html[data-select-scoped='true'] [contenteditable='true'] {
+  -webkit-user-select: text !important;
+  user-select: text !important;
+}
+
+/*
  * 抽屉拖动期间临时关掉文本选择：输入框聚焦时，横向滑动会被浏览器当成选字或移光标，
  * 触摸序列被它接管后抽屉手势就断了。只在拖动判定成立后的这一小段时间生效。
  */

@@ -21,6 +21,8 @@
 .compactingStatus {
   color: var(--dsw-alias-label-tertiary);
   font: var(--dsw-font-xs-13);
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .writingStatus {
@@ -31,6 +33,8 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 13px;
   line-height: 20px;
+  -webkit-user-select: none;
+  user-select: none;
 
   svg {
     flex-shrink: 0;
@@ -138,6 +142,8 @@
   gap: 10px;
   padding-top: 12px;
   padding-bottom: 10px;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .actions {
