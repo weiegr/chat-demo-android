@@ -119,7 +119,7 @@ await context.route('**/*', async (route) => {
     }
     if (url.pathname === '/anthropic/v1/messages') {
       const params = req.postDataJSON()
-      if (documents || editReplies) bodies.push(params)
+      if (documents || editReplies || process.argv.includes('--share')) bodies.push(params)
       calls.push(params.model)
       return route.fulfill({
         status: 200,
@@ -332,6 +332,9 @@ try {
     await exact('找回乙').first().click()
     await exact('正文1').first().waitFor()
     log('PASS: recovered sessions visible immediately and after reload')
+  } else if (process.argv.includes('--share')) {
+    const { checkShareImport } = await import('./shareImport.mjs')
+    await checkShareImport({ page, btn, exact, dbSessions, shot, host, send, bodies })
   } else if (process.argv.includes('--append')) {
     const { checkHistoryImport } = await import('./historyImport.mjs')
     await checkHistoryImport({ page, btn, exact, dbSessions, shot, zipSync, strToU8, host })

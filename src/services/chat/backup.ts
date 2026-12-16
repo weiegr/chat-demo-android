@@ -531,17 +531,8 @@ export const parseArchiveDownloadUrl = (raw: string): string => {
 
 export type HistoryUrlImportProgress = { percent: number } | { downloadedBytes: number }
 
-/**
- * 通过 DeepSeek 历史对话导出 URL 直接下载 ZIP 并导入。
- * Android WebView 下通过同源原生代理绕过跨站 CORS 限制，校验通过后再写入本地数据。
- */
-export const importHistoryFromUrl = async (
-  rawUrl: string,
-  signal?: AbortSignal,
-  onProgress?: (progress: HistoryUrlImportProgress) => void,
-  mode: HistoryImportMode = 'replace'
-): Promise<number> => {
-  const targetUrl = parseArchiveDownloadUrl(rawUrl)
+/** WebView 通过同源原生代理下载，分享内容与历史 ZIP 共用网络错误处理。 */
+const downloadHistory = async (targetUrl: string, signal?: AbortSignal) => {
   const useAndroidProxy = Boolean(getAndroidDownloadBridge()?.hasUrlDownloadProxy?.())
   const fetchUrl = useAndroidProxy
     ? `${window.location.origin}/__android_proxy__?url=${encodeURIComponent(targetUrl)}`
@@ -563,6 +554,42 @@ export const importHistoryFromUrl = async (
     }
     throw new BackupError('historyUrlHttpFailed', { status: response.status })
   }
+  return { response, useAndroidProxy }
+}
+
+export const importSharedChat = async (rawUrl: string, signal: AbortSignal): Promise<number> => {
+  // 允许直接粘贴 Markdown 链接或分享文案。只取分享 ID，绝不转发原始 URL 或查询参数。
+  const match = /(?:^|[\s([<「【：])https:\/\/chat\.deepseek\.com\/share\/([a-z0-9_-]+)\/?(?=$|[\s?#)\]>」】。，！])/i.exec(rawUrl)
+  if (!match) {
+    throw new BackupError('shareUrlInvalid')
+  }
+  const shareId = match[1]
+  const { response } = await downloadHistory(
+    `https://chat.deepseek.com/api/v0/share/content?share_id=${shareId}`,
+    signal
+  )
+  const { readSharedChat } = await import('./history/sharedChat.js')
+  const payload: unknown = await response.json().catch(() => null)
+  signal.throwIfAborted()
+  const session = await readSharedChat(shareId, payload)
+  return enqueueBackup(() =>
+    importStagedHistory('append', async (stage) => {
+      signal.throwIfAborted()
+      await db.addStagingSessions(stage, [session])
+      signal.throwIfAborted()
+      return new Map()
+    })
+  )
+}
+
+/** 通过 DeepSeek 历史对话导出 URL 直接下载 ZIP 并导入。 */
+export const importHistoryFromUrl = async (
+  rawUrl: string,
+  signal?: AbortSignal,
+  onProgress?: (progress: HistoryUrlImportProgress) => void,
+  mode: HistoryImportMode = 'replace'
+): Promise<number> => {
+  const { response, useAndroidProxy } = await downloadHistory(parseArchiveDownloadUrl(rawUrl), signal)
 
   // 下载与归档读取共用一条进度，成功导入后才报 100%。
   const downloadWeight = 70

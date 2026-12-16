@@ -16,6 +16,7 @@ export type SettingsSearchItemId =
   | 'memoryFile'
   | 'historyImport'
   | 'historyImportFromUrl'
+  | 'shareImport'
   | 'snapshotImport'
   | 'exportAll'
   | 'snapshotExport'
@@ -288,12 +289,27 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         'url 导入',
         '导入链接',
         '历史链接',
-        '分享链接',
         '导入信息',
         'import from deepseek',
         'import url',
         'import from url',
         'link',
+      ],
+    },
+    {
+      id: 'shareImport',
+      title: t('shareImport'),
+      path: importPath,
+      keywords: [
+        '分享链接',
+        '分享会话',
+        '单个对话',
+        '导入信息',
+        '链接导入',
+        'DeepSeek',
+        'chat.deepseek.com/share',
+        'share link',
+        'import chat',
       ],
     },
     {

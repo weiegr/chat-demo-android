@@ -1,5 +1,3 @@
-import { RecoveryPanel } from './RecoveryPanel.js'
-declare const __RECOVERY__: boolean
 import clsx from 'clsx'
 import { useState } from 'react'
 import { useIsMobile } from '../../app/viewport.js'
@@ -15,6 +13,7 @@ import { Button } from '../base/Button.js'
 import { IconDownloadOutline16 } from '../base/icons.js'
 import { ExportDetails } from './ExportDetails.js'
 import { MobileActionCard } from './MobileActionCard.js'
+import { RecoveryPanel } from './RecoveryPanel.js'
 import styles from './Settings.module.css'
 
 let latestLogExport: ExportRecord | undefined
@@ -60,11 +59,9 @@ export const DebugSettingsPage = () => {
   if (isMobile) {
     return (
       <div className={clsx(styles.content, styles.mobileDataContent)}>
-        {__RECOVERY__ ? <RecoveryPanel /> : null}
-        <div className={clsx(styles.mobileActionGroup, __RECOVERY__ && styles.mobileGroup)}>
-          {__RECOVERY__ ? (
-            <div className={styles.mobileGroupTitle}>{t('settingsDebugLogLabel')}</div>
-          ) : null}
+        <RecoveryPanel />
+        <div className={clsx(styles.mobileActionGroup, styles.mobileGroup)}>
+          <div className={styles.mobileGroupTitle}>{t('settingsDebugLogLabel')}</div>
           <MobileActionCard
             dataSettingId="debugLog"
             label={t('settingsDebugExport')}
@@ -86,7 +83,7 @@ export const DebugSettingsPage = () => {
 
   return (
     <div className={styles.desktopSubScroll}>
-      {__RECOVERY__ ? <RecoveryPanel /> : null}
+      <RecoveryPanel />
       <div className={styles.desktopGroup}>
         <div data-setting-id="debugLog" className={clsx(styles.cell, styles.row)}>
           <div className={styles.text}>

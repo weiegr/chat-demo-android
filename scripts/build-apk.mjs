@@ -208,7 +208,7 @@ if (!existsSync(keystorePath)) {
   ])
 }
 
-const finalApk = path.join(outDir, beta ? 'abyss-beta.apk' : process.env.RECOVERY === '1' ? 'abyss-recovery.apk' : 'abyss.apk')
+const finalApk = path.join(outDir, beta ? 'abyss-beta.apk' : 'abyss.apk')
 run(apksigner, [
   'sign',
   '--ks',

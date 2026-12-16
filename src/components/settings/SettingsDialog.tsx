@@ -36,8 +36,8 @@ import {
   getLastExportRecord,
   importHistory,
   importHistoryFromUrl,
+  importSharedChat,
   openExportFolder,
-  parseArchiveDownloadUrl,
   type ExportRecord,
   type HistoryImportMode,
   type HistoryImportProgress,
@@ -1733,6 +1733,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
           return
         case 'historyImport':
         case 'historyImportFromUrl':
+        case 'shareImport':
         case 'snapshotImport':
           openMobileSettingStack([__BETA__ ? 'importSessions' : 'data'], id)
           return
@@ -1902,6 +1903,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       case 'nicknameForReply':
       case 'historyImport':
       case 'historyImportFromUrl':
+      case 'shareImport':
       case 'snapshotImport':
       case 'exportAll':
       case 'snapshotExport':
@@ -2800,6 +2802,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} />
+                    <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} share />
                     <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
@@ -2862,6 +2865,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                   <div className={clsx(styles.content, styles.mobileDataContent)}>
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} />
+                    <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} share />
                     <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                   </div>
                 ) : renderedL1 === 'exportInfo' ? (
@@ -3313,6 +3317,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
                     />
                     <ImportHistory historyImport={historyImport} disabled={historyBusy} />
                     <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} />
+                    <ImportHistoryFromUrl urlImport={historyUrlImport} disabled={historyBusy} share />
                     <SnapshotAction kind="import" snapshot={snapshot} disabled={historyBusy} />
                     <ExportHistory disabled={historyBusy} />
                     <SnapshotAction kind="export" snapshot={snapshot} disabled={historyBusy} />
@@ -4776,9 +4781,10 @@ const ImportHistory = ({
   )
 }
 
-/** 通过粘贴 DeepSeek 历史导出下载链接直接下载并导入 */
+/** 历史下载和单会话分享共用链接输入框，分享链接始终只追加。 */
 const useHistoryUrlImport = () => {
   const [open, setOpen] = useState(false)
+  const [share, setShare] = useState(false)
   const [url, setUrl] = useState('')
   const [progress, setProgress] = useState<HistoryUrlImportProgress | null>(null)
   const importing = useRef(false)
@@ -4786,7 +4792,8 @@ const useHistoryUrlImport = () => {
 
   useEffect(() => () => abortRef.current?.abort(), [])
 
-  const openModal = () => {
+  const openModal = (isShare: boolean) => {
+    setShare(isShare)
     setUrl('')
     setOpen(true)
   }
@@ -4801,28 +4808,23 @@ const useHistoryUrlImport = () => {
     if (importing.current) {
       return
     }
-    try {
-      parseArchiveDownloadUrl(url)
-    } catch (error) {
-      showToast(
-        { key: error instanceof BackupError ? error.key : 'historyUrlInvalid' },
-        { placement: 'center' }
-      )
-      return
-    }
     const controller = new AbortController()
     abortRef.current = controller
     importing.current = true
     setProgress({ percent: 0 })
     try {
-      const count = await importHistoryFromUrl(url, controller.signal, (nextProgress) => {
-        if (!controller.signal.aborted) {
-          setProgress(nextProgress)
-        }
-      }, mode)
+      const count = share
+        ? await importSharedChat(url, controller.signal)
+        : await importHistoryFromUrl(url, controller.signal, (nextProgress) => {
+            if (!controller.signal.aborted) {
+              setProgress(nextProgress)
+            }
+          }, mode)
       setOpen(false)
       setUrl('')
-      showToast(importSuccess(mode, count), { placement: 'center' })
+      showToast(share && !count ? { key: 'shareAlreadyImported' } : importSuccess(mode, count), {
+        placement: 'center',
+      })
     } catch (error) {
       if (controller.signal.aborted) {
         return
@@ -4841,40 +4843,35 @@ const useHistoryUrlImport = () => {
     }
   }
 
-  return { open, url, setUrl, busy: progress !== null, progress, openModal, closeModal, submit }
+  return { open, share, url, setUrl, busy: progress !== null, progress, openModal, closeModal, submit }
 }
 
 /** 从 DeepSeek 链接导入历史会话入口（数据管理卡片 / 桌面设置行） */
 const ImportHistoryFromUrl = ({
   urlImport,
   disabled,
-  embedded = false,
+  share = false,
 }: {
   urlImport: ReturnType<typeof useHistoryUrlImport>
   disabled: boolean
-  embedded?: boolean
+  share?: boolean
 }) => {
   const t = useTranslate()
   const isMobile = useIsMobile()
+  const props = {
+    dataSettingId: share ? 'shareImport' : 'historyImportFromUrl',
+    label: t(share ? 'shareImport' : 'historyImportFromUrl'),
+    description: t(share ? 'shareImportDescription' : 'historyImportFromUrlDescription'),
+  } as const
+  const openModal = () => urlImport.openModal(share)
 
   if (isMobile) {
-    return (
-      <MobileActionCard
-        embedded={embedded}
-        dataSettingId="historyImportFromUrl"
-        label={t('historyImportFromUrl')}
-        description={t('historyImportFromUrlDescription')}
-        disabled={disabled}
-        onAction={urlImport.openModal}
-      />
-    )
+    return <MobileActionCard {...props} disabled={disabled} onAction={openModal} />
   }
 
   return (
     <SettingCell
-      dataSettingId="historyImportFromUrl"
-      label={t('historyImportFromUrl')}
-      description={t('historyImportFromUrlDescription')}
+      {...props}
       infoAsModal
       status={null}
       action={
@@ -4883,7 +4880,7 @@ const ImportHistoryFromUrl = ({
           size="m"
           className={styles.cellButton}
           disabled={disabled}
-          onClick={urlImport.openModal}
+          onClick={openModal}
         >
           {t('historyImportFromUrlAction')}
         </Button>
@@ -4898,19 +4895,22 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
   const isMobile = useIsMobile()
   const sheetPresence = usePresence(urlImport.open && isMobile, 280)
   const modalPresence = usePresence(urlImport.open && !isMobile, 220)
-  const { progress } = urlImport
+  const { progress, share } = urlImport
+  const title = t(share ? 'shareImport' : 'historyUrlModalTitle')
   const progressLabel =
     progress === null
       ? null
-      : 'percent' in progress
-        ? t('historyUrlImporting', { percent: progress.percent })
-        : t('historyUrlDownloaded', { size: formatSize(progress.downloadedBytes) })
+      : share
+        ? t('shareImporting')
+        : 'percent' in progress
+          ? t('historyUrlImporting', { percent: progress.percent })
+          : t('historyUrlDownloaded', { size: formatSize(progress.downloadedBytes) })
 
   const inputNode = (
     <textarea
-      aria-label={t('historyUrlModalTitle')}
+      aria-label={title}
       className={styles.urlInput}
-      placeholder={t('historyUrlPlaceholder')}
+      placeholder={t(share ? 'shareUrlPlaceholder' : 'historyUrlPlaceholder')}
       rows={4}
       spellCheck={false}
       // 移动端不自动聚焦：抽屉滑入与软键盘同时进行会整段掉帧，交给用户点
@@ -4922,12 +4922,16 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
   )
   const actions = progressLabel ? (
     <div role="status">{progressLabel}</div>
+  ) : share ? (
+    <Button size="m" disabled={!urlImport.open || !urlImport.url.trim()} onClick={() => void urlImport.submit('append')}>
+      {t('historyImportFromUrlAction')}
+    </Button>
   ) : (
     <ImportActions disabled={!urlImport.open} onImport={urlImport.submit} />
   )
   const hint = (
     <div className={styles.appendHint}>
-      {t('historyImportConfirmDescription')} {t('historyAppendDescription')}
+      {share ? t('shareImportHint') : t('historyImportConfirmDescription') + ' ' + t('historyAppendDescription')}
     </div>
   )
 
@@ -4937,7 +4941,7 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
     }
     return (
       <Modal
-        title={t('historyUrlModalTitle')}
+        title={title}
         closable
         visible={sheetPresence.visible}
         className={clsx(styles.urlSheet, sheetPresence.visible && styles.sheetVisible)}
@@ -4957,7 +4961,7 @@ const UrlImportDialog = ({ urlImport }: { urlImport: ReturnType<typeof useHistor
 
   return (
     <Modal
-      title={t('historyUrlModalTitle')}
+      title={title}
       visible={modalPresence.visible}
       className={styles.urlModal}
       onClose={urlImport.closeModal}
