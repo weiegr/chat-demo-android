@@ -39,6 +39,7 @@ export type SettingsSearchItemId =
   | 'modeHints'
   | 'thinkingChain'
   | 'autoCollapseThinking'
+  | 'structuredThinking'
   | 'systemPrompt'
   | 'fastSystemPrompt'
   | 'expertSystemPrompt'
@@ -97,6 +98,7 @@ export interface SettingsSearchContext {
   liquidGlassEnabled: boolean
   modeHintsEnabled: boolean
   autoCollapseThinking: boolean
+  structuredThinking: boolean
   memoryEnabled: boolean
   toolReadLinkEnabled: boolean
   toolCurrentTimeEnabled: boolean
@@ -620,7 +622,6 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
         id: 'thinkingChain',
         title: t('settingsThinkingChain'),
         path: personalizationLabel,
-        valueText: onOff(ctx.autoCollapseThinking),
         keywords: [
           '思考链',
           '思考过程',
@@ -648,6 +649,13 @@ export const buildSettingsSearchItems = (ctx: SettingsSearchContext): SettingsSe
           'collapse thinking',
           'thinking chain',
         ],
+      },
+      {
+        id: 'structuredThinking',
+        title: t('settingsStructuredThinking'),
+        path: joinSettingsPath(personalizationLabel, t('settingsThinkingChain')),
+        valueText: onOff(ctx.structuredThinking),
+        keywords: ['结构化思考', '分点', '思考链', '思维链', '深度思考', 'structured thinking', 'reasoning'],
       }
     )
   }

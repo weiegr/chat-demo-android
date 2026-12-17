@@ -238,7 +238,20 @@ export type MessageUsage = {
   /** message_start 中为 0，message_delta 中为全轮累计值 */
   output_tokens: number
   /** 仅当 message_delta 中有对外输出的搜索结果块时出现 */
-  server_tool_use?: { web_search_requests: number; tool_search: number }
+  server_tool_use?: {
+    web_search_requests?: number
+    tool_search?: number
+    tool_fetch?: number
+    tool_image_search?: number
+  }
+  output_tokens_details?: { thinking_tokens?: number; safety_tokens?: number }
+}
+
+/** Chat Completions 在末帧补发链接签名和按 Unicode 码点定位的正文引用。 */
+export type ChatMetadata = {
+  type: 'chat_metadata'
+  signatures: Map<string, string>
+  citations: { end: number; url: string; title: string | null }[]
 }
 
 /** content_block_start 携带的初始内容块；工具块已是完整内容 */
@@ -253,6 +266,7 @@ export type ContentBlockDelta =
 
 /** 流式事件：SSE 的 event 名与 JSON 的 type 相同，以 message_stop 结束，不发送 [DONE] */
 export type MessageStreamEvent =
+  | ChatMetadata
   | {
       type: 'message_start'
       /** id 为不带 msg_ 前缀的 UUID，等于响应头 x-ds-request-id */

@@ -960,6 +960,8 @@ export const en = {
   toolImageSaved: 'Image saved to Downloads',
   toolImageSaveFail: 'Save failed, please retry',
   settingsLiquidGlass: 'Liquid Glass',
+  settingsGlassUnsupported: 'This device uses standard controls for graphics compatibility.',
+  settingsGlassPaused: 'A rendering problem was detected. Standard controls will be used for this session. Your preference is saved.',
   settingsLiquidGlassDesc: 'Show refraction and highlights on mode controls, search fields, back buttons, thinking and search toggles, conversation checkboxes, and settings switches. Turn off to use plain controls.',
   settingsModeHints: 'Mode Hints',
   settingsModeHintsDesc:
@@ -968,6 +970,9 @@ export const en = {
   settingsAutoCollapseThinking: 'Auto-collapse thinking chain',
   settingsAutoCollapseThinkingDesc:
     'When enabled, the thinking process in Fast, Expert, and RP modes shows in a compact live preview while generating and collapses automatically once the reply starts, generation ends, or you open a past chat. Tap the thinking header or preview area anytime to expand the full process.',
+  settingsStructuredThinking: 'Structured thinking',
+  settingsStructuredThinkingDesc:
+    'With DeepThink on, encourage the model to use numbered steps and headings from the start of its reasoning in text-only Fast, Expert, and RP chats. This may increase token usage and response time.',
   settingsContextCompression: 'Context compression',
   settingsAutoCompress: 'Auto-compress context at',
   settingsContextCompressionDesc:

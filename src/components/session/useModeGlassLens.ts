@@ -3,6 +3,7 @@
  * Copyright (c) 2026 Bilal Abdullah Gürşen. See THIRD_PARTY_NOTICES.md.
  */
 import { useCallback, useEffect, useRef, type RefObject } from 'react'
+import { blockGlass } from '../../app/glassGuard.js'
 import { subscribeImeMotion } from '../../app/imeMotion.js'
 import { useActiveChatBackgroundUrl } from '../../services/chatBackground.js'
 import {
@@ -57,7 +58,7 @@ export const useModeGlassLens = (trackRef: RefObject<HTMLElement>, count: number
     let h = 0
     let trackWidth = 0
     let trackHeight = 0
-    const sample = () => {
+    const sampleStrip = () => {
       if (!wallpaper || !strip || !wallpaper.naturalWidth || !wallpaper.naturalHeight) {
         return
       }
@@ -68,7 +69,7 @@ export const useModeGlassLens = (trackRef: RefObject<HTMLElement>, count: number
       }
       const ctx = strip.getContext('2d')
       if (!ctx) {
-        return
+        return blockGlass('draw')
       }
       const scale = Math.max(box.width / wallpaper.naturalWidth, box.height / wallpaper.naturalHeight)
       const dw = wallpaper.naturalWidth * scale
@@ -84,6 +85,16 @@ export const useModeGlassLens = (trackRef: RefObject<HTMLElement>, count: number
       if (viewRef.current) {
         thumb.dataset.glassReady = 'true'
         viewRef.current.invalidate()
+      }
+    }
+    const sample = () => {
+      if (disposed) {
+        return
+      }
+      try {
+        sampleStrip()
+      } catch {
+        blockGlass('draw')
       }
     }
     const measure = () => {

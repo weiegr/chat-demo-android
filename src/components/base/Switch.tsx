@@ -6,8 +6,7 @@
  */
 import clsx from 'clsx'
 import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react'
-import { isLowPerfTier } from '../../app/perfTier.js'
-import { useSettings } from '../../services/settings.js'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import {
   drawRoundRect,
   getGlassControlRuntime,
@@ -58,7 +57,7 @@ export const Switch = ({
   ariaLabel: string
   onChange: (checked: boolean) => void
 }) => {
-  const glass = useSettings((state) => state.liquidGlassEnabled) && !isLowPerfTier()
+  const glass = useLiquidGlass()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<GlassViewHandle | null>(null)
   const checkedRef = useRef(checked)

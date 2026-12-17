@@ -3,6 +3,7 @@ package xyz.app566512.apidemo;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.ActivityNotFoundException;
 import android.app.DownloadManager;
 import android.content.ClipData;
@@ -112,6 +113,9 @@ public class MainActivity extends Activity {
     private static final String APP_PAGE = APP_ORIGIN + "/index.html";
     private static final String MEDIA_PREFIX = "/__android_media__/";
     private static final String PROXY_PATH = "/__android_proxy__";
+    private static final String PREF_RENDER = "render_recovery";
+    private static final String KEY_RENDER_EXIT = "last_renderer_exit";
+    private static final long GLASS_RECOVERY_MS = 10 * 60 * 1000L;
     private static final String PREF_IME_LAYOUT = "ime_layout_prefs";
     private static final String KEY_LAST_IME_RAISE_CSS = "last_ime_raise_css";
     private static final String PREF_THEME_LAYOUT = "theme_layout_prefs";
@@ -464,6 +468,9 @@ public class MainActivity extends Activity {
                 stopTiltSensor();
                 mainHandler.removeCallbacksAndMessages(null);
                 if (view == webView) {
+                    // 仅主页面退出时启用短期保护。重建 Activity 后也不能马上再创建 WebGL。
+                    getSharedPreferences(PREF_RENDER, MODE_PRIVATE).edit()
+                            .putLong(KEY_RENDER_EXIT, System.currentTimeMillis()).apply();
                     GenerationService.setActive(MainActivity.this, generationOwner, false);
                     destroyWebViewSafely(view);
                     webView = null;
@@ -2630,6 +2637,34 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public boolean hasUrlDownloadProxy() {
             return true;
+        }
+
+        @JavascriptInterface
+        public boolean isGlassRecoveryMode() {
+            long lastExit = getSharedPreferences(PREF_RENDER, MODE_PRIVATE).getLong(KEY_RENDER_EXIT, 0L);
+            long now = System.currentTimeMillis();
+            if (lastExit > 0 && lastExit <= now && now - lastExit < GLASS_RECOVERY_MS) {
+                return true;
+            }
+            // GPU 服务在应用进程内。原生崩溃可能跳过 onRenderProcessGone，仅按时间短暂保护，
+            // 不将崩溃归因于玻璃，也不将普通后台回收、更新、强停视为图形故障。
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    ActivityManager am = getSystemService(ActivityManager.class);
+                    if (am == null) return false;
+                    String pkg = getPackageName();
+                    for (ApplicationExitInfo exit : am.getHistoricalProcessExitReasons(pkg, 0, 8)) {
+                        long age = now - exit.getTimestamp();
+                        if (age >= 0 && age < GLASS_RECOVERY_MS && pkg.equals(exit.getProcessName())
+                                && exit.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                            return true;
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                    // 部分系统不提供退出历史，仍保留上面的 WebView 退出保护。
+                }
+            }
+            return false;
         }
 
         @JavascriptInterface

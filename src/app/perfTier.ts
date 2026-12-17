@@ -1,6 +1,7 @@
 export type PerfTier = 'high' | 'low'
 
 interface AndroidPerfHost {
+  isGlassRecoveryMode?: () => boolean
   getAndroidSdkInt?: () => number
   getWebViewMajorVersion?: () => number
   getWebViewPackageName?: () => string
@@ -86,37 +87,49 @@ export const isWeakMobileGpu = (renderer: string): boolean => {
   return WEAK_ADRENO_PATTERN.test(normalized) || OTHER_WEAK_GPU_PATTERN.test(normalized)
 }
 
-const detectWeakMobileGpu = (): boolean => {
-  if (typeof document === 'undefined') {
-    return false
+export const isGlassRecoveryMode = (): boolean => {
+  try {
+    return getAndroidPerfHost()?.isGlassRecoveryMode?.() === true
+  } catch {
+    return true
+  }
+}
+
+// 只有用户允许且设备通过基础分级后才创建 WebGL 上下文。
+export const probeGlassGpu = (): { supported: boolean; model?: string } => {
+  if (!getAndroidPerfHost() && !/Android|Mobile/i.test(navigator.userAgent)) {
+    return { supported: true }
   }
   try {
     const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
     const gl = canvas.getContext('webgl')
     if (!gl) {
-      return false
+      return { supported: false }
     }
-    let renderer = ''
     try {
-      const debugExt = gl.getExtension('WEBGL_debug_renderer_info')
-      if (debugExt) {
-        const value: unknown = gl.getParameter(debugExt.UNMASKED_RENDERER_WEBGL)
-        if (typeof value === 'string') {
-          renderer = value
-        }
+      const ext = gl.getExtension('WEBGL_debug_renderer_info')
+      const name: unknown = gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER)
+      if (typeof name !== 'string') {
+        return { supported: false }
       }
-      if (!renderer) {
-        const fallback: unknown = gl.getParameter(gl.RENDERER)
-        if (typeof fallback === 'string') {
-          renderer = fallback
-        }
+      // 不记录完整驱动字符串。仅接受能识别型号的移动 GPU，通用 WebKit WebGL 也按未知处理。
+      const match =
+        /\b(Adreno|Mali|Xclipse|Immortalis|PowerVR)(?:\s*\(TM\))?[ -]+([a-z]{0,3}\d{2,4}[a-z]?)(?!\d)/i.exec(
+          name
+        )
+      const model = match ? match[1].toLowerCase() + '-' + match[2].toLowerCase() : undefined
+      if (isWeakMobileGpu(name)) {
+        cachedTier = 'low'
+        document.documentElement.dataset.perfTier = 'low'
+        return { supported: false, model }
       }
+      return { supported: !!model, model }
     } finally {
       gl.getExtension('WEBGL_lose_context')?.loseContext()
     }
-    return isWeakMobileGpu(renderer)
   } catch {
-    return false
+    return { supported: false }
   }
 }
 
@@ -146,7 +159,7 @@ const detectPerfTier = (): PerfTier => {
         return 'low'
       }
     } catch {
-      // 忽略宿主桥接读取异常，继续走通用检测
+      return 'low'
     }
   }
 
@@ -155,7 +168,12 @@ const detectPerfTier = (): PerfTier => {
   if (isAndroidOrMobile) {
     const chromeMatch = /Chrome\/(\d+)/i.exec(ua)
     const chromeMajor = chromeMatch ? Number(chromeMatch[1]) : 0
-    if (/Android/i.test(ua) && Number.isFinite(chromeMajor) && chromeMajor > 0 && chromeMajor < 105) {
+    if (
+      /Android/i.test(ua) &&
+      Number.isFinite(chromeMajor) &&
+      chromeMajor > 0 &&
+      chromeMajor < 105
+    ) {
       return 'low'
     }
     if (
@@ -177,10 +195,6 @@ const detectPerfTier = (): PerfTier => {
     ) {
       return 'low'
     }
-  }
-
-  if ((isAndroidOrMobile || Boolean(host)) && detectWeakMobileGpu()) {
-    return 'low'
   }
 
   return 'high'

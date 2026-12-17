@@ -4,6 +4,7 @@ import { App } from './app/App.js'
 import { ErrorBoundary } from './app/ErrorBoundary.js'
 import { setupTheme } from './app/theme.js'
 import { setupFontScale } from './app/fontScale.js'
+import { setupGlassGuard } from './app/glassGuard.js'
 import { setupPerfTier } from './app/perfTier.js'
 import { reportStorageError } from './services/chat/db.js'
 import { initChat } from './services/chat/store.js'
@@ -26,6 +27,7 @@ void initPortableData()
   })
   .then(() => {
     // 先确定快照版本，再让会话摘要读取与 React 首次挂载并行。
+    setupGlassGuard()
     void initChat()
     createRoot(document.getElementById('root') as HTMLElement).render(
       <ErrorBoundary>

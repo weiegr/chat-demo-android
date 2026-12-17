@@ -923,6 +923,8 @@ export const zh = {
   toolImageSaved: '图片已保存到下载目录',
   toolImageSaveFail: '保存失败，请重试',
   settingsLiquidGlass: '液态玻璃',
+  settingsGlassUnsupported: '当前设备未通过图形兼容性检测，已使用普通样式。',
+  settingsGlassPaused: '检测到渲染异常，本次运行已改用普通样式。你的偏好已保留。',
   settingsLiquidGlassDesc: '为模式切换、搜索框、返回按钮、思考与搜索开关、会话多选框和设置开关添加折射与高光。关闭后使用普通样式。',
   settingsModeHints: '模式提示语',
   settingsModeHintsDesc:
@@ -931,6 +933,9 @@ export const zh = {
   settingsAutoCollapseThinking: '自动收起思考链',
   settingsAutoCollapseThinkingDesc:
     '开启后，快速模式、专家模式和 RP 模式下的思考过程在生成时仅展示一小块实时预览区域，开始输出正文、生成结束或打开历史对话时会自动收起；点击思考标题或预览区可随时展开完整内容。',
+  settingsStructuredThinking: '结构化思考',
+  settingsStructuredThinkingDesc:
+    '在快速、专家和 RP 模式的纯文本对话中，开启深度思考后，引导模型从第一步开始用编号和小标题分点思考。可能增加 Token 用量和等待时间。',
   settingsContextCompression: '上下文压缩',
   settingsAutoCompress: '自动触发压缩上下文',
   settingsContextCompressionDesc:

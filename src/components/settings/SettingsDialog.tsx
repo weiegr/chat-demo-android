@@ -47,6 +47,7 @@ import { runAutoBackup, setAutoBackupEnabled, useAutoBackup } from '../../servic
 import type { SnapshotExportMode, SnapshotProgress } from '../../services/chat/snapshot/service.js'
 import { formatSize } from '../../services/attachments.js'
 import { useFontScale } from '../../app/fontScale.js'
+import { useGlassGuard } from '../../app/glassGuard.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { getImeMotionState, hasNativeImeMotion, subscribeImeMotion } from '../../app/imeMotion.js'
@@ -62,6 +63,7 @@ import { useChatStore } from '../../services/chat/store.js'
 import { useGlobalMemory } from '../../services/chat/globalMemory.js'
 import {
   setAutoCollapseThinking,
+  setStructuredThinking,
   setAutoHideProfileEditButtons,
   setAutoReadAloud,
   setAllowVideoUpload,
@@ -697,6 +699,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
   const liquidGlassEnabled = useSettings((state) => state.liquidGlassEnabled)
   const modeHintsEnabled = useSettings((state) => state.modeHintsEnabled)
   const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
+  const structuredThinking = useSettings((state) => state.structuredThinking)
   const toolReadLinkEnabled = useSettings((state) => state.toolReadLinkEnabled)
   const toolCurrentTimeEnabled = useSettings((state) => state.toolCurrentTimeEnabled)
   const toolBalanceEnabled = useSettings((state) => state.toolBalanceEnabled)
@@ -1240,6 +1243,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         liquidGlassEnabled,
         modeHintsEnabled,
         autoCollapseThinking,
+        structuredThinking,
         memoryEnabled,
         toolReadLinkEnabled,
         toolCurrentTimeEnabled,
@@ -1278,6 +1282,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
       liquidGlassEnabled,
       modeHintsEnabled,
       autoCollapseThinking,
+      structuredThinking,
       memoryEnabled,
       toolReadLinkEnabled,
       toolCurrentTimeEnabled,
@@ -1781,6 +1786,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
           openMobileSubPage('thinkingChain')
           return
         case 'autoCollapseThinking':
+        case 'structuredThinking':
           openMobileSettingStack(['thinkingChain'], id)
           return
         case 'systemPrompt':
@@ -1981,6 +1987,7 @@ const SettingsContent = ({ open, visible }: { open: boolean; visible: boolean })
         setDesktopSubPage('thinkingChain')
         return
       case 'autoCollapseThinking':
+      case 'structuredThinking':
         setSection('data')
         setDesktopSubPage('thinkingChain')
         setPendingFocusSettingId(id)
@@ -3745,7 +3752,10 @@ const AppearanceSwitchPage = ({ page }: { page: 'liquidGlass' | 'modeHints' }) =
   const glass = page === 'liquidGlass'
   const checked = useSettings((state) => glass ? state.liquidGlassEnabled : state.modeHintsEnabled)
   const label = t(glass ? 'settingsLiquidGlass' : 'settingsModeHints')
-  const description = t(glass ? 'settingsLiquidGlassDesc' : 'settingsModeHintsDesc')
+  const blocked = useGlassGuard((state) => state.blocked)
+  const description = glass && checked && blocked
+    ? t(blocked === 'device' || blocked === 'gpu' ? 'settingsGlassUnsupported' : 'settingsGlassPaused')
+    : t(glass ? 'settingsLiquidGlassDesc' : 'settingsModeHintsDesc')
   const action = (
     <Switch
       checked={checked}
@@ -3774,47 +3784,53 @@ const AppearanceSwitchPage = ({ page }: { page: 'liquidGlass' | 'modeHints' }) =
   )
 }
 
-/** 独立的「思考链」页面：控制快速/专家/RP 三模式下思考链是否自动收起 */
 const ThinkingChainPage = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
   const autoCollapseThinking = useSettings((state) => state.autoCollapseThinking)
-  const label = t('settingsAutoCollapseThinking')
-  const description = t('settingsAutoCollapseThinkingDesc')
-
-  if (isMobile) {
-    return (
-      <div className={clsx(styles.content, styles.mobileLocationContent)}>
-        <div className={styles.mobileCard}>
-          <div data-setting-id="autoCollapseThinking" className={clsx(styles.cell, styles.switchHeader)}>
-            <span className={styles.label}>{label}</span>
-            <Switch
-              checked={autoCollapseThinking}
-              ariaLabel={label}
-              onChange={setAutoCollapseThinking}
-            />
-          </div>
-        </div>
-        <p className={styles.mobileCardHint}>{description}</p>
-      </div>
-    )
-  }
+  const structuredThinking = useSettings((state) => state.structuredThinking)
+  const rows = [
+    {
+      id: 'autoCollapseThinking',
+      label: t('settingsAutoCollapseThinking'),
+      description: t('settingsAutoCollapseThinkingDesc'),
+      checked: autoCollapseThinking,
+      onChange: setAutoCollapseThinking,
+    },
+    {
+      id: 'structuredThinking',
+      label: t('settingsStructuredThinking'),
+      description: t('settingsStructuredThinkingDesc'),
+      checked: structuredThinking,
+      onChange: setStructuredThinking,
+    },
+  ] as const
 
   return (
-    <div className={styles.desktopSubScroll}>
-      <SettingCell
-        dataSettingId="autoCollapseThinking"
-        label={label}
-        description={description}
-        status={null}
-        action={
-          <Switch
-            checked={autoCollapseThinking}
-            ariaLabel={label}
-            onChange={setAutoCollapseThinking}
+    <div className={isMobile ? clsx(styles.content, styles.mobileLocationContent) : styles.desktopSubScroll}>
+      {rows.map(({ id, label, description, checked, onChange }) => {
+        const action = <Switch checked={checked} ariaLabel={label} onChange={onChange} />
+        return isMobile ? (
+          <div key={id}>
+            <div className={styles.mobileCard}>
+              <div data-setting-id={id} className={clsx(styles.cell, styles.switchHeader)}>
+                <span className={styles.label}>{label}</span>
+                {action}
+              </div>
+            </div>
+            <p className={styles.mobileCardHint}>{description}</p>
+          </div>
+        ) : (
+          <SettingCell
+            key={id}
+            dataSettingId={id}
+            label={label}
+            description={description}
+            status={null}
+            action={action}
           />
-        }
-      />
+        )
+      })}
     </div>
   )
 }

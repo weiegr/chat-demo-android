@@ -486,10 +486,10 @@ const ENTRIES: AppGuideEntry[] = [
     id: 'thinking-chain',
     title: '思考链',
     summary:
-      '可开启「自动收起思考链」，在快速、专家和 RP 模式下生成思考时仅以小区域实时预览，开始输出正文、生成结束或打开历史会话时自动折叠思考过程。',
+      '「自动收起思考链」可在生成时显示小区域实时预览，开始输出正文、生成结束或打开历史会话时自动折叠。「结构化思考」默认关闭，在快速、专家和 RP 模式的纯文本对话中配合深度思考使用，引导模型用编号和小标题分点思考，可能增加 Token 用量和等待时间。',
     steps: '设置 → 个性化 → 思考链',
     page: 'thinkingChain',
-    keywords: ['思考链', '自动收起思考链', '自动收起', '折叠思考', 'thinking chain', 'auto collapse'],
+    keywords: ['思考链', '自动收起思考链', '自动收起', '折叠思考', '结构化思考', '分点', 'thinking chain', 'auto collapse', 'structured thinking'],
   },
   {
     id: 'personal-center',

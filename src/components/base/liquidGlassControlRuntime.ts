@@ -5,6 +5,8 @@
  * 完整许可文本见仓库根目录 THIRD_PARTY_NOTICES.md。
  */
 
+import { blockGlass, useGlassGuard } from '../../app/glassGuard.js'
+
 export type Spring = {
   x: number
   v: number
@@ -804,7 +806,7 @@ function toPow2Size(size: number, maxDim: number): number {
   return Math.min(p, maxDim)
 }
 
-async function createRuntime(): Promise<GlassControlRuntime> {
+function createRuntime(signal: AbortSignal): GlassControlRuntime {
   const glCanvas = document.createElement('canvas')
   const glContext = glCanvas.getContext('webgl2', {
     alpha: true,
@@ -817,6 +819,17 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     throw new Error('WebGL2 is not available')
   }
   const gl: WebGL2RenderingContext = glContext
+  signal.addEventListener('abort', () => {
+    // 释放上下文也会触发 contextlost。主动关闭或切后台不能被当成设备故障。
+    try {
+      if (!gl.isContextLost()) {
+        gl.getExtension('WEBGL_lose_context')?.loseContext()
+      }
+    } catch {
+      // 部分驱动已经丢失上下文，仍要继续清理 DOM 监听和画布。
+    }
+    glCanvas.width = glCanvas.height = 0
+  })
   const hwMaxTex = Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)) || 1024
   const hwMaxRb = Number(gl.getParameter(gl.MAX_RENDERBUFFER_SIZE)) || 2048
   const maxTexDim = Math.max(64, Math.min(hwMaxTex, 1024))
@@ -829,8 +842,6 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   ) as Record<UniformName, number>
   let block = new Float32Array(0)
   let alive = false
-  let contextLostCount = 0
-  let permanentLoss = false
 
   function setUp(): boolean {
     const compile = (type: number, src: string): WebGLShader | null => {
@@ -938,7 +949,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     if (!target) {
       target = gl.createTexture()
       if (!target) {
-        return null
+        throw new Error('Glass texture allocation failed')
       }
       gl.bindTexture(gl.TEXTURE_2D, target)
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
@@ -958,6 +969,10 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, v.bgCanvas)
     }
     gl.generateMipmap(gl.TEXTURE_2D)
+    // WebGL 分配失败通常只设置错误码。只在分配时检查，避免每帧同步 GPU。
+    if (needAllocate && gl.getError() !== gl.NO_ERROR) {
+      throw new Error('Glass texture upload failed')
+    }
     return target
   }
 
@@ -966,41 +981,20 @@ async function createRuntime(): Promise<GlassControlRuntime> {
 
   let raf = 0
   const wake = () => {
-    if (views.size && !raf && !permanentLoss) {
+    if (views.size && !raf && alive && !signal.aborted) {
       raf = requestAnimationFrame(tick)
     }
   }
 
-  glCanvas.addEventListener('webglcontextlost', (e) => {
-    alive = false
-    contextLostCount += 1
-    if (contextLostCount <= 3) {
-      e.preventDefault()
-    } else {
-      permanentLoss = true
-    }
-  })
-  glCanvas.addEventListener('webglcontextrestored', () => {
-    if (permanentLoss) {
-      return
-    }
-    for (const v of views) {
-      v.bgTex = null
-      v.texAllocatedW = 0
-      v.texAllocatedH = 0
-      v.dirty = true
-    }
-    glW = glCanvas.width
-    glH = glCanvas.height
-    try {
-      alive = setUp()
-    } catch {
-      alive = false
-      permanentLoss = true
-      return
-    }
-    wake()
-  })
+  glCanvas.addEventListener(
+    'webglcontextlost',
+    () => {
+      if (!signal.aborted) {
+        blockGlass('context')
+      }
+    },
+    { signal }
+  )
 
   const io = new IntersectionObserver((entries) => {
     for (const entry of entries) {
@@ -1020,13 +1014,41 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     }
     wake()
   }
-  new MutationObserver(themeChanged).observe(document.documentElement, {
+  const themes = new MutationObserver(themeChanged)
+  themes.observe(document.documentElement, {
     attributes: true,
     attributeFilter: ['data-theme', 'class'],
   })
-  new MutationObserver(themeChanged).observe(document.body, {
+  themes.observe(document.body, {
     attributes: true,
     attributeFilter: ['data-ds-dark-theme', 'data-ds-dark-tone', 'class'],
+  })
+
+  function disposeView(view: View) {
+    if (!views.delete(view)) {
+      return
+    }
+    io.unobserve(view.canvas)
+    if (view.bgTex && !signal.aborted && !gl.isContextLost()) {
+      gl.deleteTexture(view.bgTex)
+    }
+    view.bgTex = null
+    view.bgCanvas.width = view.bgCanvas.height = 0
+    view.canvas.width = view.canvas.height = 0
+    if (!views.size && raf) {
+      cancelAnimationFrame(raf)
+      raf = 0
+      last = 0
+    }
+  }
+
+  signal.addEventListener('abort', () => {
+    alive = false
+    io.disconnect()
+    themes.disconnect()
+    for (const view of views) {
+      disposeView(view)
+    }
   })
 
   function resizeLayers(v: View, spec: GlassViewSpec): void {
@@ -1065,7 +1087,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       pointer.moved = true
       wake()
     },
-    { passive: true }
+    { signal, passive: true }
   )
   window.addEventListener(
     'scroll',
@@ -1076,18 +1098,22 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       pointer.moved = true
       wake()
     },
-    { passive: true, capture: true }
+    { signal, passive: true, capture: true }
   )
-  document.documentElement.addEventListener('pointerleave', () => {
-    if (!pointer.active) {
-      return
-    }
-    pointer.active = false
-    pointer.moved = true
-    wake()
-  })
+  document.documentElement.addEventListener(
+    'pointerleave',
+    () => {
+      if (!pointer.active) {
+        return
+      }
+      pointer.active = false
+      pointer.moved = true
+      wake()
+    },
+    { signal }
+  )
   for (const type of ['pointerdown', 'pointerup', 'pointercancel'] as const) {
-    window.addEventListener(type, wake, { passive: true, capture: true })
+    window.addEventListener(type, wake, { signal, passive: true, capture: true })
   }
 
   const beam = { x: 0, y: 0, over: null as EventTarget | null, id: -1 }
@@ -1101,7 +1127,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       beam.y = e.clientY
       beam.over = e.target
     },
-    { passive: true, capture: true }
+    { signal, passive: true, capture: true }
   )
   window.addEventListener(
     'pointerdown',
@@ -1114,7 +1140,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       beam.over = e.target
       beam.id = e.pointerId
     },
-    { passive: true, capture: true }
+    { signal, passive: true, capture: true }
   )
   const lift = (e: PointerEvent) => {
     if (e.pointerId !== beam.id) {
@@ -1125,8 +1151,8 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       v.light.press = false
     }
   }
-  window.addEventListener('pointerup', lift, { passive: true, capture: true })
-  window.addEventListener('pointercancel', lift, { passive: true, capture: true })
+  window.addEventListener('pointerup', lift, { signal, passive: true, capture: true })
+  window.addEventListener('pointercancel', lift, { signal, passive: true, capture: true })
 
   const handleKey = (e: KeyboardEvent) => {
     if (e.key !== ' ' && e.key !== 'Enter') {
@@ -1160,8 +1186,8 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     }
     wake()
   }
-  window.addEventListener('keydown', handleKey, true)
-  window.addEventListener('keyup', handleKey, true)
+  window.addEventListener('keydown', handleKey, { signal, capture: true })
+  window.addEventListener('keyup', handleKey, { signal, capture: true })
   window.addEventListener(
     'focusout',
     () => {
@@ -1170,7 +1196,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       }
       wake()
     },
-    true
+    { signal, capture: true }
   )
 
   function pointerLight(
@@ -1326,12 +1352,8 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     block.set(u.light, at.uLight)
     gl.bufferSubData(gl.UNIFORM_BUFFER, 0, block)
     gl.drawArrays(gl.TRIANGLES, 0, 6)
-    try {
-      v.ctx.clearRect(0, 0, v.devW, v.devH)
-      v.ctx.drawImage(glCanvas, 0, 0, v.devW, v.devH, 0, 0, v.devW, v.devH)
-    } catch {
-      // 上下文切换或画布失效时跳过本帧拷贝，避免未捕获异常中断动画循环
-    }
+    v.ctx.clearRect(0, 0, v.devW, v.devH)
+    v.ctx.drawImage(glCanvas, 0, 0, v.devW, v.devH, 0, 0, v.devW, v.devH)
   }
 
   function render(v: View, refresh: boolean, refreshSurface: boolean): void {
@@ -1345,7 +1367,7 @@ async function createRuntime(): Promise<GlassControlRuntime> {
     if (alive && !gl.isContextLost() && (refresh || !v.bgTex)) {
       const bg = v.bgCanvas.getContext('2d')
       if (!bg) {
-        return
+        throw new Error('Glass backdrop unavailable')
       }
       bg.setTransform(1, 0, 0, 1, 0, 0)
       bg.clearRect(0, 0, v.texW, v.texH)
@@ -1420,6 +1442,20 @@ async function createRuntime(): Promise<GlassControlRuntime> {
   let last = 0
   function tick(now: number): void {
     raf = 0
+    if (!alive || signal.aborted) {
+      return
+    }
+    try {
+      if (gl.isContextLost()) {
+        return blockGlass('context')
+      }
+      drawFrame(now)
+    } catch {
+      blockGlass('draw')
+    }
+  }
+
+  function drawFrame(now: number): void {
     const dt = last ? Math.min((now - last) / 1000, 1 / 30) : 1 / 60
     last = now
     const mixTarget = pointer.active ? 1 : 0
@@ -1469,8 +1505,12 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       canvas: HTMLCanvasElement,
       spec: () => GlassViewSpec
     ): Promise<GlassViewHandle> {
+      if (signal.aborted) {
+        throw new Error('Glass inactive')
+      }
       const ctx = canvas.getContext('2d', { willReadFrequently: false })
       if (!ctx) {
+        blockGlass('init')
         throw new Error('2D canvas context unavailable')
       }
       const view: View = {
@@ -1499,45 +1539,42 @@ async function createRuntime(): Promise<GlassControlRuntime> {
       }
       views.add(view)
       io.observe(canvas)
-      resizeLayers(view, spec())
       wake()
       return {
         invalidate: () => {
           view.dirty = true
           wake()
         },
-        dispose: () => {
-          views.delete(view)
-          io.unobserve(canvas)
-          if (view.bgTex) {
-            if (!gl.isContextLost()) {
-              gl.deleteTexture(view.bgTex)
-            }
-            view.bgTex = null
-          }
-          view.texAllocatedW = 0
-          view.texAllocatedH = 0
-          view.bgCanvas.width = 0
-          view.bgCanvas.height = 0
-          if (views.size === 0 && raf) {
-            cancelAnimationFrame(raf)
-            raf = 0
-            last = 0
-          }
-        },
+        dispose: () => disposeView(view),
       }
     },
   }
 }
 
-let runtime: Promise<GlassControlRuntime> | null = null
+let runtime: GlassControlRuntime | null = null
+let lifetime: AbortController | null = null
 
-export function getGlassControlRuntime(): Promise<GlassControlRuntime> {
+useGlassGuard.subscribe(({ active }) => {
+  if (active) {
+    return
+  }
+  lifetime?.abort()
+  lifetime = null
+  runtime = null
+})
+
+export async function getGlassControlRuntime(): Promise<GlassControlRuntime> {
+  if (!useGlassGuard.getState().active) {
+    throw new Error('Glass inactive')
+  }
   if (!runtime) {
-    runtime = createRuntime().catch((error) => {
-      runtime = null
+    try {
+      lifetime = new AbortController()
+      runtime = createRuntime(lifetime.signal)
+    } catch (error) {
+      blockGlass('init')
       throw error
-    })
+    }
   }
   return runtime
 }

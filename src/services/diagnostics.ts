@@ -12,6 +12,9 @@ type DiagnosticEvent =
   | 'document_limit'
   | 'document_ready'
   | 'app_start'
+  | 'glass_start'
+  | 'glass_preference'
+  | 'glass_fallback'
   | 'render_error'
   | 'script_error'
   | 'unhandled_rejection'
@@ -29,6 +32,8 @@ type DiagnosticEvent =
   | 'log_export_error'
 
 const numericKeys = [
+  'enabled',
+  'active',
   'sessionTag',
   'sessions',
   'summaries',
@@ -101,7 +106,10 @@ const reasons = [
   'ocr',
   'other',
 ] as const
+const glassReasons = ['device', 'recovery', 'gpu', 'init', 'context', 'draw'] as const
 type Details = Partial<Record<(typeof numericKeys)[number], number>> & {
+  gpu?: string
+  glass?: (typeof glassReasons)[number]
   action?: (typeof actions)[number]
   reason?: (typeof reasons)[number]
 }
@@ -174,6 +182,15 @@ export const recordDiagnostic = (
         if (value !== undefined && Number.isSafeInteger(value) && value >= 0) {
           fields[key] = value
         }
+      }
+      if (
+        details.gpu &&
+        /^(adreno|mali|xclipse|immortalis|powervr)-[a-z]{0,3}\d{2,4}[a-z]?$/.test(details.gpu)
+      ) {
+        fields.gpu = details.gpu
+      }
+      if (details.glass && glassReasons.includes(details.glass)) {
+        fields.glass = details.glass
       }
       if (details.action && actions.includes(details.action)) {
         fields.action = details.action

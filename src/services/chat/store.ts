@@ -4282,7 +4282,8 @@ const runReply = async (
           apiKey ?? '',
           messageBody,
           controller.signal,
-          toolRound > 0 ? 'toolReply' : request.prefix ? 'continue' : request.live ? 'live' : 'chat'
+          toolRound > 0 ? 'toolReply' : request.prefix ? 'continue' : request.live ? 'live' : 'chat',
+          settingsSnapshot.structuredThinking
         )
         const blockIndexes = new Map<number, number>()
         try {

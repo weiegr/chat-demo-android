@@ -19,8 +19,7 @@ import {
   type RefObject,
   type TouchEventHandler,
 } from 'react'
-import { useSettings } from '../../services/settings.js'
-import { isLowPerfTier } from '../../app/perfTier.js'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import { Tooltip, type TooltipPlacement } from './Tooltip.js'
 import { drawBackdropRegion } from './liquidGlassBackdrop.js'
 import {
@@ -166,7 +165,7 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
     },
     forwardedRef
   ) {
-    const enabled = useSettings((state) => state.liquidGlassEnabled)
+    const enabled = useLiquidGlass()
     const active = enabled && visible
     const resolvedSize = size ?? 36
     const buttonRef = useRef<HTMLButtonElement | null>(null)
@@ -510,7 +509,7 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
     useEffect(() => {
       const button = buttonRef.current
       const canvas = canvasRef.current
-      if (!button || !canvas || surface !== 'glass' || !active || isLowPerfTier()) {
+      if (!button || !canvas || surface !== 'glass' || !active) {
         setGlassReady(false)
         delete button?.dataset.glassReady
         return
@@ -667,7 +666,7 @@ export const LiquidGlassButton = forwardRef<HTMLButtonElement, LiquidGlassButton
     // 监听下层滚动区域并节流重采背景，使用 capture 兼容嵌套滚动容器
     useEffect(() => {
       const scrollEl = backdropScrollRef?.current
-      if (!scrollEl || surface !== 'glass' || !active || isLowPerfTier()) {
+      if (!scrollEl || surface !== 'glass' || !active) {
         return
       }
       let lastRefreshAt = 0

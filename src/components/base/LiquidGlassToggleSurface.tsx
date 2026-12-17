@@ -3,8 +3,7 @@
  * See THIRD_PARTY_NOTICES.md. 只绘制玻璃底板，由原有按钮或 label 处理焦点与切换。
  */
 import { useEffect, useRef } from 'react'
-import { useSettings } from '../../services/settings.js'
-import { isLowPerfTier } from '../../app/perfTier.js'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import {
   getGlassControlRuntime,
   lerp,
@@ -27,7 +26,7 @@ export const LiquidGlassToggleSurface = ({
   checked: boolean
   checkbox?: boolean
 }) => {
-  const enabled = useSettings((state) => state.liquidGlassEnabled)
+  const enabled = useLiquidGlass()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const viewRef = useRef<GlassViewHandle | null>(null)
   const checkedRef = useRef(checked)
@@ -40,7 +39,7 @@ export const LiquidGlassToggleSurface = ({
   useEffect(() => {
     const canvas = canvasRef.current
     const host = canvas?.parentElement
-    if (!enabled || !canvas || !host || isLowPerfTier()) {
+    if (!enabled || !canvas || !host) {
       return
     }
     const pressHost = checkbox ? host.closest('label') : host

@@ -1,11 +1,13 @@
 import { isOcrSupportedAttachment } from '../api/ocr.js'
 import type {
   AssistantBlockParam,
+  ChatMetadata,
   FileBlockParam,
   InlineImageBlockParam,
   MessageParam,
   MessageStreamEvent,
   OutputBlockStart,
+  TextBlock,
   TextBlockParam,
   ToolResultBlockParam,
 } from '../api/types.js'
@@ -101,6 +103,44 @@ const updateBlock = (
   return { ...reply, blocks }
 }
 
+/** 正文已逐字显示。仅在末帧把引用还原到对应的文本块，避免按 UTF-16 拆开 emoji。 */
+const applyChatMetadata = (blocks: ReplyBlock[], { signatures, citations }: ChatMetadata) => {
+  const lastText = blocks.findLastIndex((block) => block.type === 'text')
+  return blocks.flatMap((block, index): ReplyBlock[] => {
+    if (block.type === 'web_fetch_tool_result' && block.kind === 'read_link') {
+      const signature = signatures.get(block.tool_use_id)
+      if (signature) {
+        return [{ ...block, signature }]
+      }
+    }
+    if (index !== lastText || block.type !== 'text' || !citations.length) {
+      return [block]
+    }
+    const chars = Array.from(block.text)
+    const parts: TextBlock[] = []
+    let offset = 0
+    for (const { end, url, title } of citations) {
+      if (end > chars.length) {
+        break
+      }
+      if (end > offset) {
+        parts.push({ type: 'text', text: chars.slice(offset, end).join(''), citations: [] })
+        offset = end
+      }
+      const part = parts.at(-1)
+      if (part?.citations && !part.citations.some((c) => c.url === url)) {
+        part.citations.push({
+          type: 'web_search_result_location', url, title, cited_text: part.text.trim(), encrypted_index: '',
+        })
+      }
+    }
+    if (offset < chars.length) {
+      parts.push({ type: 'text', text: chars.slice(offset).join('') })
+    }
+    return parts
+  })
+}
+
 /**
  * 把一个流式事件合并进回复：只追加可识别的内容块，用本次请求的临时索引映射处理增量。
  * 跳过的块不占位；续写直接追加到已有内容之后，message_delta 更新结束原因与累计用量。
@@ -174,6 +214,8 @@ export const applyEvent = (
         return block
       })
     }
+    case 'chat_metadata':
+      return { ...next, blocks: applyChatMetadata(next.blocks, event) }
     case 'message_delta':
       return {
         ...next,

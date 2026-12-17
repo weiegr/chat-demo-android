@@ -1,10 +1,12 @@
 import { observeMessage, withToolBilling } from '../billing/capture.js'
 import type { ModelCall } from '../billing/model.js'
 import { translate, type TranslationMessage } from '../../i18n/index.js'
+import { throwIfAborted } from '../../utils/abort.js'
 import { resizeUploadImage } from '../../utils/resizeUploadImage.js'
 import { recordDiagnostic } from '../diagnostics.js'
 import { readMessageEvent } from './parseEvent.js'
 import { readServerSentEvents } from './sse.js'
+import { buildStructuredRequest, createStructuredStream } from './structuredThinking.js'
 import type {
   ApiErrorBody,
   CreateMessageRequest,
@@ -84,8 +86,13 @@ const readErrorResponse = async (
 
 export const request = async (url: string, init: RequestInit): Promise<Response> => {
   const started = performance.now()
-  const action = url.endsWith('/files') ? 'upload' : url.endsWith('/messages') ? 'chat'
-    : url.endsWith('/ocr') ? 'ocr' : 'other'
+  const action = url.endsWith('/files')
+    ? 'upload'
+    : url.endsWith('/messages') || url.endsWith('/beta/chat/completions')
+      ? 'chat'
+      : url.endsWith('/ocr')
+        ? 'ocr'
+        : 'other'
   let response: Response
   try {
     response = await fetch(url, init)
@@ -173,26 +180,44 @@ const hasFile = (body: CreateMessageRequest) =>
       )
   )
 
-/**
- * POST /anthropic/v1/messages（stream: true），逐个产出流式事件，收到 message_stop 时结束。
- * ping、保活注释与无法解析的内容不产出；中止请求时抛出 signal 的 AbortError。
- */
+/** 默认走 Messages。仅在明确开启结构化思考且本轮可转换时使用 Chat Prefix Completion。 */
 export async function* streamMessage(
   apiKey: string,
   body: CreateMessageRequest,
   signal: AbortSignal,
-  purpose: ModelCall = 'chat'
+  purpose: ModelCall = 'chat',
+  structuredThinking = false
 ): AsyncGenerator<MessageStreamEvent> {
   const meter = observeMessage(purpose, signal, body.model)
   let response: Response | undefined
+  let adapter: ReturnType<typeof createStructuredStream> | undefined
   try {
-    response = await request(`${ANTHROPIC_BASE_URL}/messages`, {
+    throwIfAborted(signal)
+    const structured = structuredThinking && purpose === 'chat' && buildStructuredRequest(body)
+    const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
+    if (structured) {
+      try {
+        response = await request(`${API_ORIGIN}/beta/chat/completions`, {
+          method: 'POST',
+          headers: { ...headers, Authorization: `Bearer ${apiKey}` },
+          body: JSON.stringify(structured),
+          signal,
+        })
+        adapter = createStructuredStream(Boolean(body.title?.enabled))
+      } catch (error) {
+        // 只在服务端明确拒绝该端点或参数时回退，不重发已开始生成、网络失败或取消的请求。
+        if (
+          signal.aborted ||
+          !(error instanceof ApiError) ||
+          (error.status !== 400 && error.status !== 404 && error.status !== 422)
+        ) {
+          throw error
+        }
+      }
+    }
+    response ??= await request(`${ANTHROPIC_BASE_URL}/messages`, {
       method: 'POST',
-      headers: {
-        ...anthropicHeaders(apiKey, hasFile(body)),
-        'Content-Type': 'application/json',
-        Accept: 'text/event-stream',
-      },
+      headers: { ...headers, ...anthropicHeaders(apiKey, hasFile(body)) },
       body: JSON.stringify({ ...body, stream: true }),
       signal,
     })
@@ -202,9 +227,13 @@ export async function* streamMessage(
       throw await readErrorResponse(response, 'protocol', '')
     }
     for await (const { event: eventName, data } of readServerSentEvents(response.body, signal)) {
+      throwIfAborted(signal)
+      const done = adapter && data.trim() === '[DONE]'
       let payload: unknown
       try {
-        payload = JSON.parse(data)
+        if (!done) {
+          payload = JSON.parse(data)
+        }
       } catch {
         if (eventName !== 'error') {
           continue
@@ -216,22 +245,32 @@ export async function* streamMessage(
       if (eventName === 'error') {
         throw new ApiError('stream', data)
       }
-      const event = readMessageEvent(payload)
-      if (!event) {
-        continue
+      const events = adapter
+        ? done
+          ? adapter.finish()
+          : adapter.push(payload)
+        : [readMessageEvent(payload)]
+      for (const event of events) {
+        if (!event) {
+          continue
+        }
+        if (
+          event.type === 'message_start' ||
+          event.type === 'message_delta' ||
+          event.type === 'content_block_start'
+        ) {
+          meter.event(adapter ? event : payload)
+        }
+        yield event
+        if (event.type === 'message_stop') {
+          return
+        }
       }
-      if (
-        event.type === 'message_start' ||
-        event.type === 'message_delta' ||
-        event.type === 'content_block_start'
-      ) {
-        meter.event(payload)
-      }
-      yield event
-      if (event.type === 'message_stop') {
-        return
+      if (done) {
+        break
       }
     }
+    throwIfAborted(signal)
     // 服务端没有提供错误内容时保持为空，不推测断流原因。
     throw new ApiError('interrupted', '')
   } catch (error) {

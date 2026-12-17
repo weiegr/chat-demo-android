@@ -71,6 +71,9 @@ final class DiagnosticLog {
             case "document_limit":
             case "document_ready":
             case "app_start":
+            case "glass_start":
+            case "glass_preference":
+            case "glass_fallback":
             case "render_error":
             case "script_error":
             case "unhandled_rejection":
@@ -115,6 +118,7 @@ final class DiagnosticLog {
     }
 
     private static final String[] NUMERIC_KEYS = {
+            "enabled", "active",
             "sessionTag", "sessions", "summaries", "mirrors", "missingBody", "missingIndex", "missingMirror", "mirrorOnly", "restored", "messages", "files", "pending", "usageMiB", "quotaMiB", "previousVersion", "dbVersion", "documents", "duplicates", "converted", "skipped", "sizeKiB", "backups"
     };
 
@@ -128,6 +132,10 @@ final class DiagnosticLog {
                 if (number >= 0 && number <= 0xffffffffL) entry.put(key, number);
             }
         }
+        String gpu = raw.optString("gpu");
+        if (gpu.matches("(adreno|mali|xclipse|immortalis|powervr)-[a-z]{0,3}[0-9]{2,4}[a-z]?")) entry.put("gpu", gpu);
+        String glass = raw.optString("glass");
+        if (glass.matches("device|recovery|gpu|init|context|draw")) entry.put("glass", glass);
         String action = raw.optString("action");
         String reason = raw.optString("reason");
         if (action.matches("save|read|list|rename|pin|delete|fork|replace|append|recover|startup|export|inventory|upload|ocr|chat|other")) entry.put("action", action);

@@ -7,9 +7,10 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import { isLowPerfTier } from '../../app/perfTier.js'
 import { useTranslate } from '../../i18n/index.js'
-import { useSettings, type ChatMode } from '../../services/settings.js'
+import type { ChatMode } from '../../services/settings.js'
 import { CHAT_MODE_OPTIONS } from './chatModeMeta.js'
 import { useModeGlassLens } from './useModeGlassLens.js'
 import styles from './ModeSwitch.module.css'
@@ -228,7 +229,7 @@ export const ModeSwitch = ({
   const trackRef = useRef<HTMLDivElement>(null)
   const thumbSlotRef = useRef<HTMLDivElement>(null)
   const thumbRef = useRef<HTMLDivElement>(null)
-  const glass = useSettings((state) => state.liquidGlassEnabled) && !isLowPerfTier()
+  const glass = useLiquidGlass()
   const { canvasRef, updateLens } = useModeGlassLens(trackRef, OPTION_COUNT, glass)
   const activeLayerRef = useRef<HTMLDivElement>(null)
   const dragRef = useRef<DragState | null>(null)

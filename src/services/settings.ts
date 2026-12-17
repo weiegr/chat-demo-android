@@ -108,6 +108,8 @@ type Settings = {
   modeHintsEnabled: boolean
   /** 是否在快速、专家和 RP 模式下自动收起思考链 */
   autoCollapseThinking: boolean
+  /** 深度思考时引导模型按编号和小标题组织思考过程 */
+  structuredThinking: boolean
   /** 快速模式内置工具：阅读链接 */
   toolReadLinkEnabled: boolean
   /** 快速模式内置工具：读取设备当前时间 */
@@ -253,6 +255,7 @@ const readPortableSettings = (): Omit<Settings, 'apiKey' | 'apiKeyStorageMode'> 
     liquidGlassEnabled: read(KEYS.liquidGlassEnabled) !== 'false',
     modeHintsEnabled: read(KEYS.modeHintsEnabled) !== 'false',
     autoCollapseThinking: read(KEYS.autoCollapseThinking) === 'true',
+    structuredThinking: read(KEYS.structuredThinking) === 'true',
     toolReadLinkEnabled: read(KEYS.toolReadLinkEnabled) !== 'false',
     toolCurrentTimeEnabled: read(KEYS.toolCurrentTimeEnabled) !== 'false',
     toolBalanceEnabled: read(KEYS.toolBalanceEnabled) !== 'false',
@@ -444,6 +447,11 @@ export const setModeHintsEnabled = (modeHintsEnabled: boolean) => {
 export const setAutoCollapseThinking = (autoCollapseThinking: boolean) => {
   write(KEYS.autoCollapseThinking, String(autoCollapseThinking))
   useSettings.setState({ autoCollapseThinking })
+}
+
+export const setStructuredThinking = (structuredThinking: boolean) => {
+  write(KEYS.structuredThinking, String(structuredThinking))
+  useSettings.setState({ structuredThinking })
 }
 
 export const setToolReadLinkEnabled = (toolReadLinkEnabled: boolean) => {

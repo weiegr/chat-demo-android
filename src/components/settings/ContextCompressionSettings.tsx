@@ -4,7 +4,7 @@
  */
 import clsx from 'clsx'
 import { useEffect, useRef, useState } from 'react'
-import { isLowPerfTier } from '../../app/perfTier.js'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import {
@@ -132,7 +132,7 @@ const GlassTrack = ({ fraction }: { fraction: number }) => {
 export const ContextCompressionPage = () => {
   const t = useTranslate()
   const mobile = useIsMobile()
-  const glass = useSettings((s) => s.liquidGlassEnabled) && !isLowPerfTier()
+  const glass = useLiquidGlass()
   const saved = useSettings((s) => s.rpCompressionPercent)
   const [value, setValue] = useState(saved)
   const dragging = useRef(false)

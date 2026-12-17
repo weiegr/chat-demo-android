@@ -22,8 +22,7 @@ import {
   type RefObject,
   type TouchEventHandler,
 } from 'react'
-import { useSettings } from '../../services/settings.js'
-import { isLowPerfTier } from '../../app/perfTier.js'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import { drawBackdropRegion } from './liquidGlassBackdrop.js'
 import {
   DROPLET_IN,
@@ -117,7 +116,7 @@ const useLiquidGlassCapsule = ({
   useEffect(() => {
     const host = hostRef.current
     const canvas = canvasRef.current
-    if (!host || !canvas || !active || isLowPerfTier()) {
+    if (!host || !canvas || !active) {
       setGlassReady(false)
       host?.removeAttribute('data-glass-ready')
       return
@@ -304,7 +303,7 @@ const useLiquidGlassCapsule = ({
   // 滚动画布下方的列表内容时节流重采背景，产生真实的液态玻璃折射流动
   useEffect(() => {
     const scrollEl = backdropScrollRef?.current
-    if (!scrollEl || !active || isLowPerfTier()) {
+    if (!scrollEl || !active) {
       return
     }
     let lastRefreshAt = 0
@@ -394,7 +393,7 @@ export const LiquidGlassSearchBar = ({
 }: LiquidGlassSearchBarProps) => {
   const hostRef = useRef<HTMLDivElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const enabled = useSettings((state) => state.liquidGlassEnabled)
+  const enabled = useLiquidGlass()
   const glassReady = useLiquidGlassCapsule({
     hostRef,
     canvasRef,
@@ -508,7 +507,7 @@ export const LiquidGlassSearchEntry = ({
 }: LiquidGlassSearchEntryProps) => {
   const hostRef = useRef<HTMLButtonElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
-  const enabled = useSettings((state) => state.liquidGlassEnabled)
+  const enabled = useLiquidGlass()
   const glassReady = useLiquidGlassCapsule({
     hostRef,
     canvasRef,

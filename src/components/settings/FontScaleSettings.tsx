@@ -15,7 +15,7 @@ import {
   type RefObject,
 } from 'react'
 import { useSystemFontScale } from '../../app/fontScale.js'
-import { isLowPerfTier } from '../../app/perfTier.js'
+import { useLiquidGlass } from '../../app/glassGuard.js'
 import { useIsMobile } from '../../app/viewport.js'
 import { useTranslate } from '../../i18n/index.js'
 import {
@@ -505,7 +505,7 @@ const FontScaleSlider = ({
 export const FontScalePage = () => {
   const t = useTranslate()
   const isMobile = useIsMobile()
-  const glass = useSettings((state) => state.liquidGlassEnabled) && !isLowPerfTier()
+  const glass = useLiquidGlass()
   const followSystem = useSettings((state) => state.fontScaleFollowSystem)
   const manualScale = useSettings((state) => state.fontScale)
   const systemScale = useSystemFontScale()
