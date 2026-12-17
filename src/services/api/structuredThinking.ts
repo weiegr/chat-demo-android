@@ -11,6 +11,10 @@ import type {
 // 我们只给思考预填首个数字。服务端会从其后续写，不会把这个数字回显在增量里。
 const PREFIX = '1'
 
+/** RP 模式保持角色扮演原有的思考风格，不启用结构化前缀。 */
+export const canStructureThinking = (enabled: boolean, mode: 'fast' | 'expert' | 'rp') =>
+  enabled && mode !== 'rp'
+
 /** 只转换可无损表示的纯文本新轮次。附件、阅读链接的签名历史和续接均保留 Messages 协议。 */
 export const buildStructuredRequest = (body: CreateMessageRequest) => {
   if (

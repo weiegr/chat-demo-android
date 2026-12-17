@@ -78,6 +78,14 @@ test('the optional preference accepts only a serialized boolean', () => {
   assert.throws(() => parsePortablePreferences({ [key]: '1' }))
 })
 
+test('RP chats keep their original reasoning style even when the preference is on', async () => {
+  const { canStructureThinking } = await import('../.billing-test/src/services/api/structuredThinking.js')
+  assert.equal(canStructureThinking(true, 'rp'), false)
+  assert.equal(canStructureThinking(true, 'fast'), true)
+  assert.equal(canStructureThinking(true, 'expert'), true)
+  assert.equal(canStructureThinking(false, 'expert'), false)
+})
+
 test('only prefill the first thought, never the answer or history, and bill one request', async (t) => {
   const body = {
     ...base,

@@ -21,6 +21,7 @@ import { parseUtilityCommand, utilityCommandError } from './utilityCommands.js'
 import { withGenerationService } from './generationService.js'
 import { fetchAccountBalance, formatBalanceSummary, isBalanceQuery } from '../api/balance.js'
 import { ApiError, streamMessage } from '../api/client.js'
+import { canStructureThinking } from '../api/structuredThinking.js'
 import { parseImageCommand, requestsCloudImage } from '../image/planGeneration.js'
 import { imageTurnAttachments, runImageTurn } from '../image/turn.js'
 import type { ReportImageProgress } from '../image/trace.js'
@@ -4283,7 +4284,7 @@ const runReply = async (
           messageBody,
           controller.signal,
           toolRound > 0 ? 'toolReply' : request.prefix ? 'continue' : request.live ? 'live' : 'chat',
-          settingsSnapshot.structuredThinking
+          canStructureThinking(settingsSnapshot.structuredThinking, sessionMode)
         )
         const blockIndexes = new Map<number, number>()
         try {
